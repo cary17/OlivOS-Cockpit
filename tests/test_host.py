@@ -91,9 +91,19 @@ class SDK:
 
 
 class Database:
-    def __init__(self):
+    def __init__(self, existing=None):
         self.calls = []
+        self.reads = []
         self.result = True
+        self.existing = existing
+
+    def get_config(self, namespace, key, pkl=False):
+        self.reads.append((namespace, key, pkl))
+        if isinstance(self.existing, BaseException):
+            raise self.existing
+        return self.existing
+
+    _original_get_config = get_config
 
     def set_config(self, namespace, key, value, pkl=False):
         self.calls.append((namespace, key, value, pkl))
@@ -113,7 +123,7 @@ class Proc:
 
     def set_restart(self):
         self.requests.append('restart')
-        return True
+        return None  # 已核实的原生 set_restart 返回 None
 
 
 def make(bots=None, plugins=None, olivos=None):
@@ -559,10 +569,34 @@ class ReloadTests(unittest.TestCase):
     def test_reload_deferred(self):
         ctx, _, proc = authorized()
         out = self.spec.handler(ctx, {'confirm': True})
-        self.assertEqual(out.data, {'accepted': True, 'scope': 'all_plugins'})
+        self.assertEqual(out.data,
+                         {'accepted': True, 'scope': 'all_plugins', 'queued': 'unknown'})
         self.assertEqual(proc.requests, [])
         out.after_send()
         self.assertEqual(proc.requests, ['restart'])
+
+    def test_reload_native_none_receipt_is_normal(self):
+        ctx, _, proc = authorized()
+        out = self.spec.handler(ctx, {'confirm': True})
+        out.after_send()
+        self.assertEqual(proc.requests, ['restart'])
+
+    def test_reload_full_queue_reports_rejection(self):
+        import queue as queue_module
+
+        ctx, _, proc = authorized()
+
+        def full():
+            raise queue_module.Full('queue is full')
+
+        proc.set_restart = full
+        out = self.spec.handler(ctx, {'confirm': True})
+        self.assertEqual(out.data,
+                         {'accepted': True, 'scope': 'all_plugins', 'queued': 'unknown'})
+        self.assertEqual(proc.requests, [])
+        with self.assertLogs(full_only.LOGGER, level='WARNING') as captured:
+            out.after_send()  # 不得抛出
+        self.assertIn('queue is full', ' '.join(captured.output))
 
     def test_reload_skips_when_permission_revoked_after_send(self):
         ctx, _, proc = authorized()
@@ -722,6 +756,79 @@ class PluginConfigSetTests(unittest.TestCase):
         out = self.spec.handler(ctx, {'namespace': 'Example', 'key': 'k', 'value': 1})
         self.assertTrue(out.is_error)
         self.assertEqual(proc.database.calls, [])
+
+    def test_writes_over_existing_scalar_without_pickle_decode(self):
+        for existing in (7, 'text', 1.5, True, False, 0):
+            with self.subTest(existing=existing):
+                proc = Proc(BOTS)
+                proc.database = Database(existing=existing)
+                ctx, sdk, _ = authorized()
+                ctx = Context(proc=proc, root=self.root,
+                              data_root=os.path.join(self.root, 'plugin', 'data'),
+                              olivos=sdk, config=ctx.config, permission_mode='full')
+                out = self.spec.handler(
+                    ctx, {'namespace': 'Example', 'key': 'k', 'value': 'new'})
+                self.assertFalse(out.is_error, out.data)
+                self.assertEqual(proc.database.reads, [('Example', 'k', False)])
+                self.assertEqual(proc.database.calls, [('Example', 'k', 'new', False)])
+
+    def test_rejects_opaque_binary_existing_value_without_decoding(self):
+        import pickle as pickle_module
+
+        payload = pickle_module.dumps({'pickle': 'payload'})
+        proc = Proc(BOTS)
+        proc.database = Database(existing=payload)
+        ctx, sdk, _ = authorized()
+        ctx = Context(proc=proc, root=self.root,
+                      data_root=os.path.join(self.root, 'plugin', 'data'),
+                      olivos=sdk, config=ctx.config, permission_mode='full')
+        out = self.spec.handler(
+            ctx, {'namespace': 'Example', 'key': 'k', 'value': 'new'})
+        self.assertTrue(out.is_error)
+        self.assertEqual(out.data['error'],
+                         'Existing configuration value is not a plain scalar')
+        self.assertEqual(proc.database.reads, [('Example', 'k', False)])
+        self.assertEqual(proc.database.calls, [])  # 写前被拦截，pickle 不解码
+
+    def test_missing_existing_value_allows_first_write(self):
+        proc = Proc(BOTS)
+        proc.database = Database(existing=None)
+        ctx, sdk, _ = authorized()
+        ctx = Context(proc=proc, root=self.root,
+                      data_root=os.path.join(self.root, 'plugin', 'data'),
+                      olivos=sdk, config=ctx.config, permission_mode='full')
+        out = self.spec.handler(
+            ctx, {'namespace': 'Example', 'key': 'k', 'value': 'new'})
+        self.assertFalse(out.is_error, out.data)
+        self.assertEqual(proc.database.calls, [('Example', 'k', 'new', False)])
+
+    def test_reader_failure_or_unavailable_stops_write(self):
+        for broken in (KeyError('SECRET'), object()):
+            with self.subTest(broken=type(broken).__name__):
+                proc = Proc(BOTS)
+                proc.database = Database(existing=broken)
+                ctx, sdk, _ = authorized()
+                ctx = Context(proc=proc, root=self.root,
+                              data_root=os.path.join(self.root, 'plugin', 'data'),
+                              olivos=sdk, config=ctx.config, permission_mode='full')
+                out = self.spec.handler(
+                    ctx, {'namespace': 'Example', 'key': 'k', 'value': 'new'})
+                self.assertTrue(out.is_error)
+                self.assertEqual(proc.database.calls, [])
+
+    def test_database_without_reader_is_rejected(self):
+        ctx, proc = self.context()
+        proc.database = Database()
+        del Database.get_config
+        try:
+            out = self.spec.handler(
+                ctx, {'namespace': 'Example', 'key': 'k', 'value': 'new'})
+            self.assertTrue(out.is_error)
+            self.assertEqual(out.data['error'],
+                             'Host plugin configuration API unavailable')
+            self.assertEqual(proc.database.calls, [])
+        finally:
+            Database.get_config = Database._original_get_config
 
     def test_setter_failure_is_not_reported_as_success(self):
         ctx, proc = self.context()

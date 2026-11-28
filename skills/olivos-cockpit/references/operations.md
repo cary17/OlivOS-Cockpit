@@ -60,7 +60,7 @@
 
 `cockpit_plugin_config_set` 必填 namespace、key、value，作用于宿主配置数据库，不是任意文件更新。
 
-value 只支持 null、布尔、63-bit 范围整数、有限浮点及不超过 64 KiB 的字符串；不接受对象/数组、SQL、pickle 或路径操作。当前没有对称公开的 `cockpit_plugin_config_get`，不能编造读取工具；无法验证读取或运行生效时如实说明，不能声称读回成功。
+value 只支持 null、布尔、63-bit 范围整数、有限浮点及不超过 64 KiB 的字符串；不接受对象/数组、SQL、pickle 或路径操作。只能写入原生标量键，遇到二进制存储值或无法核实现有值时停止，不改走其他入口。当前没有公开的 `cockpit_plugin_config_get`，不能编造读取工具，也不能把提交成功称为已读回或已运行生效。
 
 ## 6. 重载全部插件加载器
 
@@ -70,7 +70,7 @@ value 只支持 null、布尔、63-bit 范围整数、有限浮点及不超过 6
 {"name":"cockpit_reload","arguments":{"confirm":true}}
 ```
 
-该工具不是单插件热重载，也不是整个 OlivOS 宿主重启。结果只表示请求已接受，HTTP 响应完成后才入队；随后断线属于预期。客户端恢复连接后，旧传统会话可能需重新 initialize；不要因断线再次发 reload。
+该工具不是单插件热重载，也不是整个 OlivOS 宿主重启。`accepted: true` 只表示 Cockpit 已安排尝试，`queued: "unknown"` 表示这份回执不确认宿主入队。HTTP 响应完成后才尝试入队，不确认已重载。断线是可能的结果，不是入队证据。客户端恢复连接后，旧传统会话可能需重新 initialize；不要因断线或未见重启自动重发。
 
 服务恢复可连、加载清单可读，不足以证明每个插件都已完成预期初始化。需要结合日志或目标行为给出有边界的结论。
 

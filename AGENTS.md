@@ -10,7 +10,7 @@ OlivOS 的 MCP 调试工具。以 OPK 插件形态运行在 OlivOS 插件加载�
 
 **开发源码基线**：每次开始开发前，按 §8.0 自动查询上游最新公开 Release；正式版和测试版一起按发布时间选择，以对应 commit 的源码为本次开发基线，不能把下面的历史审阅版本当作永久开发目标。
 
-**当前已审阅基线**：OlivOS Release **1.0.2-beta.3**，commit [`c6a99fc2a3b4`](https://github.com/OlivOS-Team/OlivOS/tree/c6a99fc2a3b4cc7dd1ea8e7b6fe762b7bee7c7d4)（2026-11-11 核实时仍为最新发布版）。对该版本的完整静态阅读台账为仓库根目录的 `interfaces.json`（分区与计数见 docs/reference.md §1）。
+**当前已审阅基线**：OlivOS Release **1.0.2-beta.3**，commit [`c6a99fc2a3b4`](https://github.com/OlivOS-Team/OlivOS/tree/c6a99fc2a3b4cc7dd1ea8e7b6fe762b7bee7c7d4)（2026-11-28 重新核实仍为最新发布版）。对该版本的完整静态阅读台账为仓库根目录的 `interfaces.json`（分区与计数见 docs/reference.md §1）。
 
 **发布版本约定**：Full / Lite 两个 OPK 与配套 skill 使用同一发布版本；`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。任何插件能力、工具 schema、权限或失败语义变更，必须在同一变更中同步 skill 的功能路由与使用指引（`skills/olivos-cockpit/`），并保持现有构建/测试中的版本一致性与 Lite 物理剔除校验。
 
@@ -237,7 +237,7 @@ Lite 写入口          cockpit_terminal_input（虚拟终端输入），不受�
 
 只读所需的 `app.json` 元数据，不整体解包 OPK；默认目录不存在也不切换到其他猜测目录或为读取而创建目录。
 
-`cockpit_data.read` 自动返回全文或首个安全分页，客户端显式用 `cursor` 顺序续读；不增加开关、不提供任意 offset。末页仍标为 `paged`，所有分页片段均不带原 `sha256`，不能当作一次性全文回写。文件修订核验是尽力检测而非跨请求快照；支持格式及拒绝边界见 [插件数据自动续读](docs/reference.md#3-插件数据自动续读cockpit_data)。
+`cockpit_data.read` 自动返回全文或首个安全分页，客户端显式用 `cursor` 顺序续读；不增加开关、不提供任意 offset。末页仍标为 `paged`；分页片段和正文被清洗改写的全文均不带原 `sha256`，不能当作原文回写。文件修订核验是尽力检测而非跨请求快照；支持格式及拒绝边界见 [插件数据自动续读](docs/reference.md#3-插件数据自动续读cockpit_data)。
 
 文件安全（所有文件工具的公共前置）：
 
@@ -310,8 +310,8 @@ OlivOS 框架已有接口覆盖所需语义时直接复用，不另写同功能�
 `cockpit_reload` 的准确契约：上游 `Proc.set_restart()` 是把重启请求入队，效果是重启整个插件加载器并重载全部插件，不是单插件热重载。Cockpit 自身、HTTP 服务与所有内存会话一并结束，响应不承诺重启完成。
 
 ```
-1. HTTP 响应完整发送后，才入队 set_restart()，避免连接被提前切断
-2. 结果只表示"重启请求已接受"，不表示已重载
+1. HTTP 响应完整发送、授权仍有效时，才尝试调用 set_restart()，避免连接被提前切断
+2. 回执只表示 Cockpit 已安排尝试，不确认宿主入队或重载完成
 3. 账号更新、配置变化或宿主自动重启策略也可能打断服务，调用方按断线处理
 ```
 
@@ -550,7 +550,7 @@ C 扩展死循环占满 GIL            → 加载器进程卡死
 配置格式       非 OlivOS- 前缀、长度越界、缺大小写/数字的 api_key 被拒绝
                未知字段、重复键、非布尔开关、越界端口、超长列表被拒绝
                非回环 listen_host 被接受，且 Origin 必须与之一致，否则 403
-reload         HTTP 响应完成后才入队 set_restart；结果仅为"已接受"
+reload         HTTP 响应完成后才尝试 set_restart；回执不确认入队；原生 None 返回不报失败
                整个插件加载器与 Cockpit 重启，传统旧会话回 404 后重新 initialize
 bots           无可靠适配器状态时 connection 为 'unknown'，断线账号不能伪报在线
 文件安全       namespace 含分隔符、路径含 .. 组件、绝对路径、越界链接、FIFO 均拒绝
@@ -558,13 +558,15 @@ bots           无可靠适配器状态时 connection 为 'unknown'，断线账�
                控制目录、控制文件、denied_paths 在脱敏关闭时同样拒绝
 数据续读       Full/Lite、两时代、OPK 清理后首次调用及真实加载器顺序续读
                完整上下文脱敏后分页；字段/认证前缀、PEM、已知值不跨裸片漏洗
-               篡改/过期/修订与配置或清洗上下文变化拒绝；末页不冒充全文 SHA
-受限写入       提交后核验失败不报成功 SHA、不回滚、不删外部对象；目录 fsync 失败如实 durability=unknown
+               篡改/过期/修订与配置或清洗上下文变化拒绝；分页与正文被改写的全文不发原文 SHA
+受限写入       提交前授权与写入使用同一目录句柄；拒绝脱敏占位符以及覆盖数据库二进制值
+               提交后核验失败不报成功 SHA、不回滚、不删外部对象；目录 fsync 失败如实 durability=unknown
                预先存在的同前缀临时文件在成功与失败路径都不被扫描删除
 部署与路径     分别验证源码、目标二进制发行版及容器，不把单种部署结果推广到其他形态
                程序目录与启动 cwd 不同、空格/非 ASCII 路径、目标平台路径规则均须覆盖
                数据路径来自 infoAPI 相对常量 + 宿主 cwd；不猜 Docker WORKDIR，不全盘搜索
 资源限制       超限返回截断标记或结构化错误；响应始终是完整、有效的 JSON-RPC
+               元数据扫描累计源读取 ≤64 MiB；列举截断标记，namespace 扫描不完整拒绝
                并发满立即 503；超时调用未结束前仍占名额，不额外补开线程
 取消           CancelledError 在 finally 清理后传播，不转成工具错误
                同步宿主观察边界转 drop 计数且原调用一次；读侧取消继续传播
@@ -573,7 +575,7 @@ bots           无可靠适配器状态时 connection 为 'unknown'，断线账�
                -32022 固定 supported 按 schema 保留，requested 仍脱敏
                关闭脱敏仍做 JSON/限额校验；未知业务秘密可能漏识别
                原始事件仅覆盖 run_plugin 转换前白名单字段，不宣称流量全覆盖
-               异常/超限无原文降级、不执行 after_send
+               异常/超限无原文降级、不执行 after_send；静态协议响应不依赖宿主凭据快照
 工具集         Full 63 个、Lite 35 个（以注册表导出为准）；全部以 cockpit_ 开头
                Lite 包内与 Full 共用 cockpit_terminal_input，但不含
                full_only / adapter_tools / file_write / account_write / intercept / 安装实现的任何代码
@@ -606,6 +608,7 @@ bots           无可靠适配器状态时 connection 为 'unknown'，断线账�
                同 namespace 覆盖无需旧包 SHA 或替代修订门槛；旧包可能丢失
                commit 必须携带新包 SHA-256 校验上传/落盘，成功结果返回该值供核验
                ZIP 根部为插件目录内容、无外层文件夹、app.json UTF-8 无 BOM；已有 OPK 保字节
+               缺少宿主必填清单字段或 support 条目无效时拒绝，旧包不变
                提交后不自动 reload；单独授权的整加载器 reload 才加载；结构校验非沙箱
                客户端本地打包/路径权限与服务器 MCP 权限分开；不上传本地任意路径、不泄露完整 base64
 插件删除       写∧full_plugin_delete 双授权；Lite 物理不含实现；缺省 false 且旧配置仍有效
@@ -700,6 +703,6 @@ handler（模块内，含权限/只读元数据）→ ToolSpec（schema、requir
 
 `scripts/release.py` 在测试前预留固定 commit 的草稿，上传前后检查原 Release ID，并只发布这份草稿；已公开版本或 tag 指向不同 commit 时拒绝覆盖。测试或构建失败保留草稿；临时故障可重跑原任务，源码修正后需删除旧草稿，从更新后的 main 重新人工触发（已有同版本 tag 必须指向本次 commit）。草稿被删除后旧任务重跑不得重建，重新人工触发才允许创建。
 
-发布说明只写插件与 skill 的功能性新增、优化、修复；首版简述已有功能。后续比较起点来自仍公开的 Release，不能以最近 tag、被撤回版本或草稿代替，撤回版本中的功能变化继续计入下次增量。
+发布说明只写插件与 skill 的功能性新增、优化、修复；首版简述已有功能。后续比较起点来自仍公开的 Release，不能以最近 tag、被撤回版本或草稿代替，撤回版本中的功能变化继续计入下次增量。若上一公开 Release 的 tag 无法解析或不能证实是本次 commit 的祖先，停止发布；先核对并恢复正确的 tag 或历史，再重跑，不改用其他基线。
 
 仅 `feat(plugin):` / `fix(plugin):` / `perf(plugin):` 及相同的 `(skill)` scope 收录为新增、修复、优化，允许 Conventional Commit 的 `!`，标题用面向用户的一句话描述功能变化。例如 `feat(plugin): 支持插件数据续读`、`fix(skill): 修正游标失效后的处理指引`。scope 是明确的功能声明，不是改动路径：混合提交只描述其中用户可见的功能，不罗列伴随的内部维护。README、许可、开发流程、CI、构建、测试、接口台账、纯重构或单纯版本整理不使用这些功能标记；其他类型、scope、无 scope 与未知标题均忽略，不自动归为优化。没有功能条目时说明为空，不用内部改动补齐。

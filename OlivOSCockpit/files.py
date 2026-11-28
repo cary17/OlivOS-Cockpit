@@ -17,6 +17,9 @@ from .contracts import (MAX_FILE, MAX_LOG_LINES, MAX_LOG_SCAN, MAX_MANIFEST,
                         failure, object_schema)
 
 LOG_SUFFIX = '.log'
+# namespace 扫描的累计源字节上限；比逐条预算更窄，只约束清单列举，不影响精确文件名查询。
+MAX_META_SCAN_BYTES = 64 * 1024 * 1024
+_SCAN_INCOMPLETE = 'Namespace scan could not be completed; uniqueness is unknown'
 _CURSOR_KEY = secrets.token_bytes(32)
 _CURSOR_TTL = 300
 _CURSOR_RE = re.compile(r'[A-Za-z0-9_-]{1,1024}\Z')
@@ -164,6 +167,10 @@ def _entry(entry):
             'mtime': entry['mtime']}
 
 
+class _ScanLimit(ToolError):
+    pass
+
+
 def _read_text(data, truncated=False):
     """截断读取时只丢弃末尾不完整的码点，真正非法的 UTF-8 仍然拒绝。"""
     decoder = codecs.getincrementaldecoder('utf-8')()
@@ -214,12 +221,32 @@ def _manifest(raw):
     return result
 
 
+def _scan_manifest(app_fd, entry, remaining):
+    package = entry['type'] == 'file'
+    limit = entry['size'] if package else MAX_MANIFEST
+    if limit > MAX_OPK:
+        raise ToolError('Package too large')
+    # read_at 额外读一个字节探测增长；I/O 失败时不退还无法核实的额度。
+    if limit + 1 > remaining[0]:
+        raise _ScanLimit(_SCAN_INCOMPLETE)
+    remaining[0] -= limit + 1
+    name = entry['name'] if package else entry['name'] + '/app.json'
+    data, _, truncated = fs.read_at(app_fd, name, limit)
+    remaining[0] += limit - len(data)
+    if truncated:
+        raise ToolError('Package changed during scan' if package else 'Manifest too large')
+    if package:
+        return fs.package_manifest(data), data
+    return data, None
+
+
 def cockpit_plugins(ctx, args):
     app_fd = fs.open_package_root(ctx)
     try:
         entries, more = fs.list_dir(app_fd)
         items = []
         used = 0
+        remaining = [MAX_META_SCAN_BYTES]
         for entry in entries:
             if entry['type'] not in ('file', 'dir'):
                 continue
@@ -233,16 +260,17 @@ def cockpit_plugins(ctx, args):
                 fs.close(check_fd)
                 if kind != 'file':
                     continue
+            record = {'filename': entry['name']}
             if entry['type'] == 'file' and entry['size'] > MAX_OPK:
-                record = {'filename': entry['name'], 'error': 'Package too large'}
+                record['error'] = 'Package too large'
             else:
-                record = {'filename': entry['name'], 'mtime': entry['mtime']}
+                record['mtime'] = entry['mtime']
                 try:
-                    if entry['type'] == 'file':
-                        raw = fs.package_manifest(fs.read_package(app_fd, entry['name']))
-                    else:
-                        raw = _read_manifest(app_fd, entry['name'] + '/app.json')
+                    raw, _ = _scan_manifest(app_fd, entry, remaining)
                     record['manifest'] = _manifest(raw)
+                except _ScanLimit:
+                    more = True
+                    break
                 except ToolError as exc:
                     record['error'] = str(exc)
             size = len(json.dumps(record, ensure_ascii=True, allow_nan=False,
@@ -400,36 +428,30 @@ def cockpit_data(ctx, args):
         fs.close(base_fd)
 
 
-def _find_manifest(app_fd, namespace, ctx):
-    entries, _ = fs.list_dir(app_fd)
+def _find_manifest(app_fd, namespace):
+    entries, truncated = fs.list_dir(app_fd)
     found = []
+    remaining = [MAX_META_SCAN_BYTES]
     for entry in entries:
-        record = {'filename': entry['name']}
-        if entry['type'] == 'file' and entry['name'].endswith('.opk'):
-            if entry['size'] > MAX_OPK:
-                continue
-            try:
-                package = fs.read_package(app_fd, entry['name'])
-                raw = fs.package_manifest(package)
-            except ToolError:
-                continue
-            record.update(size=len(package), sha256=hashlib.sha256(package).hexdigest())
-        elif entry['type'] == 'dir':
-            try:
-                raw = _read_manifest(app_fd, entry['name'] + '/app.json')
-            except ToolError:
-                continue
-        else:
+        if entry['type'] != 'dir' and not (
+                entry['type'] == 'file' and entry['name'].endswith('.opk')):
             continue
         try:
+            raw, package = _scan_manifest(app_fd, entry, remaining)
             manifest = _manifest(raw)
+        except _ScanLimit:
+            raise
         except ToolError:
             continue
         if manifest.get('namespace') == namespace:
-            record['manifest'] = manifest
+            record = {'filename': entry['name'], 'manifest': manifest}
+            if package is not None:
+                record.update(size=len(package), sha256=hashlib.sha256(package).hexdigest())
             found.append(record)
             if len(found) == 2:
-                break
+                return found
+    if truncated:
+        raise _ScanLimit(_SCAN_INCOMPLETE)
     return found
 
 
@@ -447,7 +469,7 @@ def cockpit_meta(ctx, args):
     app_fd = fs.open_package_root(ctx)
     try:
         if namespace is not None:
-            found = _find_manifest(app_fd, namespace, ctx)
+            found = _find_manifest(app_fd, namespace)
             if not found:
                 raise ToolError('No package matches the namespace')
             if len(found) > 1:

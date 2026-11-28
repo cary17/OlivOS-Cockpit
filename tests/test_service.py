@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from OlivOSCockpit import config, files, plugin_delete, protocol, service  # noqa: E402
+from OlivOSCockpit import config, files, plugin_delete, protocol, redaction, service  # noqa: E402
 from OlivOSCockpit.contracts import (  # noqa: E402
     CALL_TIMEOUT,
     MAX_RESPONSE,
@@ -270,6 +270,37 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                          [tool['name'] for tool in second['tools']])
         self.assertEqual([tool['name'] for tool in first['tools']], ['gate', 'echo'])
         self.assertEqual((first['ttlMs'], first['cacheScope']), (0, 'private'))
+
+    async def test_static_methods_survive_overbudget_host_snapshot_both_eras(self):
+        # 宿主账号携带超预算凭据；应用查询关闭，静态方法照常发布。
+        credential = 'x' * (redaction.MAX_SECRET + 1)
+        self.service.context = replace(CONTEXT, proc=SimpleNamespace(Proc_data={
+            'bot_info_dict': {'fixture': SimpleNamespace(password=credential)}}))
+        body, headers = modern('tools/call', {'arguments': {}}, tool='echo')
+        response = await self.post(body, headers)
+        self.assertEqual(response.status, 200)
+        wire = await response.text()
+        result = json.loads(wire)['result']
+        self.assertTrue(result['isError'])
+        self.assertIn('Host credential snapshot', result['structuredContent']['error'])
+        self.assertNotIn(credential, wire)
+        payload = json.loads(await (await self.post(*modern('server/discover'))).text())
+        self.assertEqual(payload['result']['supportedVersions'], list(protocol.SUPPORTED))
+        response = await self.post(*modern('tools/list'))
+        self.assertEqual(response.status, 200)
+        self.assertEqual(json.loads(await response.text())['result']['resultType'], 'complete')
+        init, init_headers = legacy('initialize', INIT_PARAMS)
+        response = await self.post(init, init_headers)
+        self.assertEqual(response.status, 200)
+        session = response.headers['Mcp-Session-Id']
+        self.assertEqual(json.loads(await response.text())['result']['protocolVersion'], '2025-06-18')
+        response = await self.post(*legacy('ping', session=session))
+        self.assertEqual(response.status, 200)
+        self.assertEqual(json.loads(await response.text())['result'], {})
+        response = await self.post(*legacy('tools/list', session=session))
+        self.assertEqual(response.status, 200)
+        self.assertEqual([tool['name'] for tool in json.loads(await response.text())['result']['tools']],
+                         ['gate', 'echo'])
 
     async def test_modern_header_and_version_errors(self):
         body, headers = modern('tools/call', {'arguments': {}}, tool='echo')

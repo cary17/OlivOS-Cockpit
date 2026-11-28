@@ -95,7 +95,7 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 - 每个请求用必填 `operation` 选择 `begin` / `write` / `commit` / `cancel`，分步接收一个完整包。`begin` 必填 `filename`（纯 `.opk` 文件名，1..255 字符；拒绝 Cockpit/OlivOS 包）、`namespace`（1..64 安全 ASCII Python 标识符，须与根 `app.json` 一致；拒绝 Cockpit/OlivOS namespace）与 `size`（1..8388608），返回 `upload_id`、`offset: 0`、`max_chunk_bytes: 524288` 与 `expires_in_seconds: 300`；`write` 必填 `upload_id`、`offset`（须等于已接收字节数）与严格 base64 的 `chunk`（解码后 1..524288 字节，编码 ≤699052 字符）；`commit` 必填 `upload_id` 与 `sha256`；`cancel` 必填 `upload_id`。单包 ≤8 MiB。全局同时最多一个待上传包，固定 5 分钟过期，并绑定请求 owner 与配置代次。过期、撤销或 `cancel` 会关闭候选；同 owner 的 offset/base64/超限等写入参数错误可能保留原上传，应从原 offset 续传或同 owner `cancel` 后重新 `begin`；其他 owner 的请求只被拒绝，不清除持有者的上传；撤权或归属/代次变化由监督 tick 清除。通过会话与归属校验的 `commit` 会消费该上传（含安装失败）；在外层 schema、参数格式或会话校验阶段即被拒绝的 `commit` 可能保留。结果不确定（超时/断线/核验失败）时不重放。
 - 服务端目标根是宿主 `OlivOS.pluginAPI.plugin_path`，相对初始化上下文根解析；MCP 请求不能传任意绝对路径、扩根或访问控制目录。支持新 `namespace` 安装和**同 namespace 覆盖**；拒绝路径外目标、宿主源码、本插件控制数据与 Cockpit 自身包。
 - 同 namespace 覆盖**明确允许，不需要 `expected_sha256`、旧包 SHA-256、替代的旧内容修订门槛或 force 开关**（这里的 `expected_sha256` 指旧内容前提；`commit.sha256` 是本次新包摘要，见下）。旧包可能因此被替换丢失；多个外部写入方应由使用者协调，服务端不保证跨进程 compare-and-swap。普通文件与账号存档更新的 `expected_sha256` 规则不受影响。
-- `commit` 必须携带客户端计算的本次**新包**完整 SHA-256（64 位十六进制），服务端用它核对上传字节并在落盘后核验最终内容，不匹配即拒绝；成功结果返回同一新包 SHA-256、`persisted`、`durability`、`replaced` 与 `loaded: false` 供结果核验。该要求只针对新包，不是旧包前提。提交前还校验 ZIP 结构、目标身份与边界，通过后才持久化。
+- `commit` 必须携带客户端计算的本次**新包**完整 SHA-256（64 位十六进制），服务端用它核对上传字节并在落盘后核验最终内容，不匹配即拒绝；成功结果返回同一新包 SHA-256、`persisted`、`durability`、`replaced` 与 `loaded: false` 供结果核验。该要求只针对新包，不是旧包前提。提交前还校验 ZIP 结构、目标身份与边界，通过后才持久化。新包清单必须提供与请求精确匹配的 `namespace`、非空 `name`、整数 `priority` 和 `support` 数组；每个支持项必须提供 `sdk`、`platform`、`model` 字符串。
 - 官方包格式为 ZIP 根部直接放置插件目录内容（`app.json`、`__init__.py`、`main.py` 及 `resources` 等），不套外层文件夹，`app.json` 为 UTF-8 无 BOM。已有 `.opk` 保持字节不变；从源码打包时不得导入或执行被安装源码/构建脚本，并排除本地密钥、VCS、缓存、虚拟环境和构建产物。客户端是否需要 OlivOS 取决于其本地打包方式，服务端不要求客户端安装 OlivOS。实现复用现有 MCP 上传与标准库 ZIP，不引入通用 HTTP 客户端或新依赖。
 - 服务端只处理 MCP 上传的字节，不读取客户端本地路径；客户端本地文件读取/打包权限属于客户端环境，与服务端路径权限无关。agent 不应声称远端读取了客户端文件，也不应把完整 base64 包体粘贴到对话中。
 - 上传只完成持久化与校验，**不自动重载或启用插件**。需要加载器重载时，`cockpit_reload` 是另一项需要用户明确授权的整加载器操作，不是单插件热重载；否则由使用者安排宿主重启。
@@ -117,7 +117,7 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 
 ### 插件配置数据库（cockpit_plugin_config_set）
 
-经宿主现有 `set_config(..., pkl=False)` 写入配置数据库。仅支持无损 SQLite/JSON 标量（null、布尔、63-bit 范围整数、有限浮点和 ≤64 KiB 字符串），不接收列表/字典、SQL、pickle 或文件路径。自身 namespace 永久拒绝，已知数据库路径也必须通过路径策略；该预检不能给宿主内部数据库连接增加目录 fd 级竞态保护。
+经宿主现有 `set_config(..., pkl=False)` 写入配置数据库。仅支持无损 SQLite/JSON 标量（null、布尔、63-bit 范围整数、有限浮点和 ≤64 KiB 字符串），不接收列表/字典、SQL、pickle 或文件路径。写前通过宿主 API 读取原生值，拒绝覆盖存储为二进制的现有值，也不尝试解码；读取失败时不写。自身 namespace 永久拒绝，已知数据库路径也必须通过路径策略；预检不能给宿主内部数据库连接增加目录 fd 级竞态保护，也不能与其他写入者原子协调。
 
 ### 账号存档（cockpit_accounts_config / cockpit_accounts_update）
 
@@ -142,7 +142,7 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 默认开启（`redaction_enabled: true`），但它是用户可关的配置项，不是不可绕过的强制层。开启时：
 
 - 字段规则按**完整字段名**、case-insensitive 精确匹配；优先级为 **用户 `allow_fields` > 用户 `redact_fields` > 内置凭据字段**。内置字段覆盖已核实的凭据名（password、token、cookie、private key、secret、api key、app_key/app_secret、qsign 使用的 key、bili_jct、ticket、中文“密码/令牌/私钥”等），并额外接受分隔符不敏感变体；不做泛化的手机号、邮箱、IP、路径、证件号或账号 ID 猜测。
-- 已知凭据只从 `api_key` 与宿主账号白名单中的 `password`、`post_info.access_token` 有界采集（≤500 账号、≤256 条），处理字段名缺失和常见 JSON 转义形式；逐次快照，不缓存历史值。
+- 已知凭据只从 `api_key` 与宿主账号白名单中的 `password`、`post_info.access_token` 有界采集（≤500 账号、≤256 条），处理字段名缺失和常见 JSON 转义形式；逐次快照，不缓存历史值。`initialize`、`ping`、`server/discover` 和 `tools/list` 的固定成功响应不依赖宿主凭据快照，仍受字段规则及服务令牌脱敏约束。其他工具若因宿主凭据超限或采集失败而无法安全编码，返回固定错误，不回传原始结果；写操作收到该错误时不据此认定未执行。
 - 工具结果、日志/文件正文、错误与降级路径使用同一份规则和同一份干净数据；替换标记为 `[REDACTED]`，命中时结果带 `_meta.redacted: true`。
 - 按单一 JSON 文档路径解析的正文会递归脱敏并保持 JSON 语法；普通合法、未修改的 JSON 文本保留原格式。出站文本中的重复键按末值语义规范化，并从干净结构重新编码；带 Unicode 转义且无法安全解析的畸形普通 JSON 文本只遮盖该字符串，不丢工具其余数据；已确定的 JSONL 坏记录则安全失败。配置与协议请求的重复键拒绝策略不变。
 - 字典键保持不变，允许字段不会被后续已知凭据扫描覆盖。协议字段、错误码、请求 ID、schema 与正常握手头保持可用；`hash` / `bot_hash` / `namespace` 作为操作句柄，只匹配已知秘密。自动续读的 `next_cursor` 是清洗后生成的签名操作句柄，保持原值；文件正文中的同名字段仍正常脱敏。
@@ -180,10 +180,10 @@ Cockpit 的发现与维护全部只读：
 - 单次日志扫描 ≤8 MiB、返回 ≤2000 行；单次文件源读取 ≤1 MiB；目录 ≤500 条；单请求体与最终 JSON 响应各 ≤1 MiB。超限结果标记截断或安全失败，不截断已编码的 JSON 字节。
 - OPK 最多读取 8 MiB 快照，在 `ZipFile` 构造前校验实际中央目录 ≤256 KiB / 1024 项，拒绝有歧义的 EOCD 注释；拒绝 ZIP64、多卷、加密包与重复清单；只读取 ≤64 KiB 的 `app.json`，不 `extractall`。
 - 安装上传单包 ≤8 MiB；原始分块 ≤512 KiB（base64 ≤699052 字符）；全局同时最多一个待上传，固定 5 分钟过期，绑定 owner 与配置代次。过期、撤销或取消关闭候选；同 owner 的 offset/base64/超限参数错误可能保留已接收字节，其他 owner 的请求只失败、不清除持有者上传。不保留日志或响应正文缓存。
-- `cockpit_plugins` 按逐条记录的紧凑 ASCII JSON 字节累计聚合预算（响应上限的 1/4），可能早于 500 条截断并标记；文件名和错误记录同样计入，单包 `cockpit_meta` 不因此截短字段。
+- `cockpit_plugins` 与按 namespace 调用的 `cockpit_meta` 每次扫描累计最多读取 64 MiB 包及清单源数据。`cockpit_plugins` 另受聚合响应预算（响应上限的 1/4）约束；到达预算时停止扫描并标记截断。`cockpit_meta` 若受读取或目录预算限制而不能确认唯一匹配，返回扫描不完整错误；可用已核实的精确 `filename` 单独读取，不受累计扫描预算影响。
 - **两套独立 8 名额**：所有 HTTP 请求（含 ping/tools/list）占入口名额，满额立即 503；`tools/call` 另占 worker 名额，超时释放 HTTP 等待不代表尚未结束的 worker 名额已归还。等待预算 10 秒；超时或取消只结束等待，未结束的调用继续占用名额，不补开线程；不会撤销已提交的发送或重启。**写操作超时后不要自动重试**。
 - `cockpit_raw_events` 缓存 ≤256 条、单条 ≤64 KiB、总量 ≤4 MiB、保留 5 分钟；单次返回最多 8 条且 ASCII JSON 合计 ≤256 KiB；裁剪、预算丢弃及采集锁竞争都会标记不完整。意外读取故障返回固定安全工具错误，不伪装正常空快照；服务侧取消继续传播。
-- `cockpit_reload` 在 HTTP 响应写完后才请求 `set_restart()`。响应只表示已接受，重启的是整个插件加载器（含 Cockpit 自身），所有传统会话随之结束。
+- `cockpit_reload` 的回执只表示 Cockpit 已安排在 HTTP 响应写完后尝试调用 `set_restart()`；不确认入队或重启。实际重启范围是整个插件加载器（含 Cockpit 自身），所有传统会话随之结束。
 - 插件与其他插件共用加载器进程。Python 异常兜底不能隔离段错误、C 扩展死循环占满 GIL 或宿主内存耗尽；`BaseException` 捕获也不能终止已阻塞的线程。
 
 ## 8. 服务生命周期与协议边界

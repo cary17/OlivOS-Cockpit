@@ -4,6 +4,7 @@ import asyncio
 import logging
 import math
 import os
+import queue
 from itertools import islice
 
 from . import fs, host
@@ -32,6 +33,9 @@ LOW_LEVEL_PERMISSION = 'low_level_access'
 # 编码成 CQ/OP 串交给适配器再次解析，文本里的段语法可能变成媒体段。
 SAFE_MODES = frozenset(('olivos_para', 'obv12_para', 'milky_para_tx'))
 MILKY_MODELS = ('milky_default', 'llonebot_milky', 'lagrange_milky', 'yogurt_milky')
+# sqlite 原生可无损写入并经 pkl=False 读回的 JSON 标量类型；bytes/bytearray/memoryview
+# 是宿主 pickle 写入的原始载荷，绝不解码。
+_NATIVE_SCALARS = frozenset((type(None), bool, int, float, str))
 # 白名单路径 → 已知宿主取值来源；不提供任意反射入口。
 PATHS = ('plugin_names', 'bot_hashes', 'olivos_version', 'olivos_svn')
 
@@ -243,15 +247,21 @@ def _reload(ctx, args):
             if not host.allowed(ctx, WRITE_PERMISSION):
                 LOGGER.warning('restart request skipped: permission changed')
                 return
-            result = restart()
-            if result is not True:
-                LOGGER.warning('restart request not accepted')
+            try:
+                restart()
+            except queue.Full:
+                # 已核实的 set_restart 使用非阻塞 put；队列满时入队被拒绝。
+                LOGGER.warning('restart request rejected: host restart queue is full')
+                return
+            # set_restart 正常返回 None；不把返回值当作回执。
+            LOGGER.info('restart request queued')
         except asyncio.CancelledError:
             raise
         except BaseException:
             LOGGER.warning('restart request failed safely')
 
-    return Outcome({'accepted': True, 'scope': 'all_plugins'}, after_send=after_send)
+    return Outcome({'accepted': True, 'scope': 'all_plugins', 'queued': 'unknown'},
+                   after_send=after_send)
 
 
 def _bounded(value, depth=0):
@@ -338,9 +348,18 @@ def _plugin_config_set(ctx, args):
     except ToolError:
         return failure('Plugin configuration path is forbidden')
     database = safe(lambda: getattr(ctx.proc, 'database', None))
+    reader = safe(lambda: getattr(database, 'get_config', None)) if database is not None else None
     setter = safe(lambda: getattr(database, 'set_config', None)) if database is not None else None
-    if setter is MISSING or not callable(setter):
+    if reader is MISSING or not callable(reader) or setter is MISSING or not callable(setter):
         return failure('Host plugin configuration API unavailable')
+    # 已核实契约：pkl=False 的 get_config 只做 sqlite 原生读取，不做 pickle 反序列化；
+    # 用于区分标量值与二进制值，绝不调用 pkl=True，也从不解码读到的字节。
+    existing = safe(lambda: reader(namespace, key, pkl=False))
+    if existing is MISSING:
+        # 读取失败时无法核实现有值，fail-closed 拒绝写入而不是冒险覆盖二进制值。
+        return failure('Existing configuration value could not be verified')
+    if existing is not None and type(existing) not in _NATIVE_SCALARS:
+        return failure('Existing configuration value is not a plain scalar')
     if not host.unchanged(ctx):
         return failure('Configuration changed before plugin configuration update')
     # 已核实契约：pkl=False 时直接写入 sqlite 原生值，成功返回 True。
@@ -374,7 +393,8 @@ TOOLS = (
         description=(
             'Request a restart of the whole plugin loader after the response is sent. '
             'Set confirm=true. All plugins and every Cockpit HTTP session end; '
-            'success only means the restart request was accepted.'
+            'success only means Cockpit accepted the request; the host restart queue '
+            'receipt is deferred and not confirmed, so queued stays unknown.'
         ),
         schema=object_schema({
             'confirm': {'type': 'boolean'},
@@ -399,6 +419,7 @@ TOOLS = (
         name='cockpit_plugin_config_set',
         description=(
             'Write one bounded scalar through the host plugin configuration API. '
+            'Existing binary (pickle-serialized) values are rejected, not decoded. '
             'SQL, pickle, the Cockpit control directory, and arbitrary file paths are rejected.'
         ),
         schema=object_schema({

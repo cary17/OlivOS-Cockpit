@@ -52,6 +52,10 @@ _CLIENT_PRODUCTS = {
 }
 
 
+class _CredentialSnapshotUnavailable(redaction.RedactionError):
+    pass
+
+
 def _client_product(req, headers):
     info = (req.params['_meta'].get(protocol.META_CLIENT, {}) if req.modern
             else req.params['clientInfo'])
@@ -914,27 +918,31 @@ class _Service:
                 return True
         return _value(snapshot, ('redaction_enabled',), True) is not False
 
-    def _known(self, policy=None):
+    def _known(self, policy=None, host_credentials=True):
         policy = policy or self._policy()
         # 关闭脱敏时不需要已知凭据快照，也不因其不可用而阻断响应。
         if not self._redaction_enabled(policy):
             return ()
+        # 固定协议响应不包含宿主数据；仍对服务令牌及字段规则执行正常脱敏。
+        if not host_credentials:
+            return (policy.token,) if policy.token else ()
         known = host.safe(lambda: redaction.credentials(
             policy.token, host.bot_info_dict(self.context.proc)))
         if known is host.MISSING:
-            raise redaction.RedactionError('credential snapshot unavailable')
+            raise _CredentialSnapshotUnavailable
         return known
 
     def _policy_arg(self, policy):
         """仅在协议层支持时传递配置策略快照；否则按旧签名兼容。"""
         return policy.snapshot if policy is not None else None
 
-    def _encode(self, body, modern, status=200, headers=(), policy=None, known=None, page=None):
+    def _encode(self, body, modern, status=200, headers=(), policy=None, known=None, page=None,
+                host_credentials=True):
         policy = policy or self._policy()
         try:
             key = _encode_policy_key()
             if known is None:
-                known = self._known(policy)
+                known = self._known(policy, host_credentials)
             page_key = _supports(protocol.encode_reply, ('page',)) if page is not None else None
             if page is not None and page_key is None:
                 return protocol.safe_reply(
@@ -1003,19 +1011,21 @@ class _Service:
             return self._encode(
                 protocol.result_body(req.ident, result), False,
                 headers=(('Mcp-Session-Id', session),
-                         ('MCP-Protocol-Version', req.version)), policy=policy), None
+                         ('MCP-Protocol-Version', req.version)), policy=policy,
+                host_credentials=False), None
 
         if req.method == 'ping':
             if req.modern:
                 raise protocol.Reject(404, protocol.METHOD_NOT_FOUND, 'Method not found')
-            return self._encode(protocol.result_body(req.ident, {}), False, policy=policy), None
+            return self._encode(protocol.result_body(req.ident, {}), False, policy=policy,
+                                host_credentials=False), None
 
         if req.method == 'server/discover':
             if not req.modern:
                 raise protocol.Reject(404, protocol.METHOD_NOT_FOUND, 'Method not found')
             return self._encode(
                 protocol.result_body(req.ident, protocol.discover_result(), True), True,
-                policy=policy), None
+                policy=policy, host_credentials=False), None
 
         if req.method == 'tools/list':
             if req.params.get('cursor') is not None:
@@ -1024,7 +1034,7 @@ class _Service:
                 'tools': [tool.definition() for tool in self.tools]}
             return self._encode(
                 protocol.result_body(req.ident, result, req.modern), req.modern,
-                policy=policy), None
+                policy=policy, host_credentials=False), None
 
         if req.method == 'tools/call':
             return await self._call(req, policy)
@@ -1086,6 +1096,11 @@ class _Service:
             if task is not None and reply.failed:
                 task.ok = False
             return reply
+        except _CredentialSnapshotUnavailable:
+            if task is not None:
+                task.ok = False
+            return protocol.safe_reply(req.ident, req.modern, tool=True,
+                                       tool_error='Host credential snapshot exceeds a limit or is unavailable')
         except asyncio.CancelledError:
             if task is not None:
                 task.ok = False

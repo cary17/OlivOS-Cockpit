@@ -455,12 +455,13 @@ def _clean_body(body, known, policy=None):
     return clean
 
 
-def safe_reply(ident, modern, status=200, headers=(), tool=False, truncated=False, code=-32603):
+def safe_reply(ident, modern, status=200, headers=(), tool=False, truncated=False, code=-32603,
+               tool_error='Outbound redaction failed safely'):
     """固定降级不再调用脱敏器，防止损坏的脱敏器再次逃逸。"""
     ident = ident if ident is None or type(ident) in (str, int) else None
     code = code if type(code) is int else -32603
     if tool:
-        data = {'error': 'Outbound redaction failed safely', 'redacted': True}
+        data = {'error': tool_error, 'redacted': True}
         if truncated:
             data.update(truncated=True, error='Result exceeded response limit; request a narrower scope')
         result = tool_result(Outcome(data, is_error=True, truncated=truncated), dumps(data))
