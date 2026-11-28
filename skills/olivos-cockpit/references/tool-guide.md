@@ -7,8 +7,8 @@
 | 工具 | 必填参数 | 适用问题与限制 |
 |---|---|---|
 | `cockpit_status` | 无 | 宿主/加载器总览、已加载 namespace、配置账号数量、调试终端状态；读取权限不足的字段可能 unknown |
-| `cockpit_plugins` | 无 | 已安装 OPK/解包目录的安全元数据，不证明已经加载 |
-| `cockpit_meta` | namespace 或 filename 选目标 | 只读取包的 app.json 元数据，不整体解包；先从安装清单取得目标 |
+| `cockpit_plugins` | 无 | 已安装 OPK/解包目录的安全元数据；扫描到达预算会截断，清单不证明已经加载 |
+| `cockpit_meta` | namespace 或 filename 选目标 | 只返回 app.json 元数据，不整体解包；按 namespace 不能完整核对时不等于未安装，改用已核实的精确 filename |
 | `cockpit_plugin_loaded_list` | 无 | 当前加载清单与可取得的详情，注意 available、unknown_fields 和 details_truncated |
 | `cockpit_account_type_catalog` | 无 | 宿主声明的账号类型，不是当前账号清单 |
 | `cockpit_accounts_schema` | 无 | 账号输入 schema，不读取现有凭据 |

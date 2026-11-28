@@ -404,7 +404,8 @@ with tempfile.TemporaryDirectory() as directory:
         loader.Proc_info.control_queue = previous_queue
         for revision, modern_call in enumerate((False, True)):
             package_manifest = dict(manifest.data['manifest'], namespace='InstallerSmoke',
-                                    name='Installer smoke', version='v0.0.' + str(revision))
+                                    name='Installer smoke', version='v0.0.' + str(revision),
+                                    support=[{'sdk': 'all', 'platform': 'all', 'model': 'all'}])
             package_manifest.pop('svn', None)  # 上传第三方包不强制本插件自己的清单约定。
             archive = io.BytesIO()
             with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as bundle:

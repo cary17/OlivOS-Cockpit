@@ -68,9 +68,15 @@ def notes(repo, version, commit):
     previous = previous_release(releases(repo), version)
     if previous is None:
         return FIRST_RELEASE
-    base = git('rev-parse', '--verify', '--end-of-options',
-               f'refs/tags/{previous["tag_name"]}^{{commit}}')
-    subprocess.run(['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', base, commit], check=True)
+    tag = previous['tag_name']
+    try:
+        base = git('rev-parse', '--verify', '--quiet', '--end-of-options', f'refs/tags/{tag}^{{commit}}')
+    except subprocess.CalledProcessError:
+        raise ValueError(f'Cannot resolve previous public release tag {tag!r}; '
+                         'restore its verified tag before rerunning') from None
+    if subprocess.run(['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', base, commit]).returncode:
+        raise ValueError(f'Cannot verify previous public release tag {tag!r} as an ancestor; '
+                         'check the tag and release commit history before rerunning')
     subjects = git('log', '--no-merges', '--reverse', '--format=%s', f'{base}..{commit}').splitlines()
     return render_notes(subjects)
 

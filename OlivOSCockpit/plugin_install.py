@@ -404,6 +404,20 @@ def _manifest(raw):
     return data, namespace
 
 
+def _required_manifest(data):
+    """宿主加载器直接索引的清单字段必须存在；只约束新安装，旧包删除不经过这里。"""
+    if type(data.get('name')) is not str or not data['name']:
+        raise ToolError('Manifest name must be a non-empty string')
+    if type(data.get('priority')) is not int or data['priority'] < 0:
+        raise ToolError('Manifest priority must be a non-negative integer')
+    support = data.get('support')
+    if type(support) is not list:
+        raise ToolError('Manifest support must be a list')
+    for item in support:
+        if any(type(item.get(key)) is not str for key in ('sdk', 'platform', 'model')):
+            raise ToolError('Manifest support entries must provide sdk, platform and model strings')
+
+
 def _existing_namespace(raw, fallback):
     """只取已有包的有效 namespace；形状异常按扫描不完整处理。"""
     if bytes(raw).startswith(b'\xef\xbb\xbf'):
@@ -535,6 +549,7 @@ def _validate_package(data, requested):
             _data, namespace = _manifest(manifest_raw)
             if namespace != requested:
                 raise ToolError('Manifest namespace does not match the declared namespace')
+            _required_manifest(_data)
             return namespace
     except ToolError:
         raise

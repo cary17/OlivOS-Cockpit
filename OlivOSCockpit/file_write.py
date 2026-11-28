@@ -204,7 +204,7 @@ def cockpit_plugin_file_update(ctx, args):
         try:
             if kind != 'dir':
                 raise ToolError('Configuration parent is not a directory')
-            fs.authorize_path(ctx, os.path.join(parent.path, posixpath.basename(relative)), write=True)
+            # 路径策略在 _replace 入口对同一目录句柄复核，这里不重复做按名预检。
             outcome = _replace(ctx, parent, posixpath.basename(relative), content,
                                args['expected_sha256'].lower(), generation)
             outcome.data.update(namespace=namespace, path=relative)

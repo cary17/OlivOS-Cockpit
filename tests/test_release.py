@@ -87,6 +87,19 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn('后续修复', body)
             self.assertNotIn('首次功能', body)
 
+    def test_notes_fail_with_recovery_guidance_for_invalid_previous_tag(self):
+        with patch.object(release, 'releases', return_value=[row('v0.0.1')]), patch.object(
+                release, 'git', side_effect=subprocess.CalledProcessError(1, 'git')) as git, patch.object(
+                release.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)) as git_run:
+            with self.assertRaisesRegex(ValueError, r"v0\.0\.1.*restore"):
+                release.notes(REPO, VERSION, COMMIT)
+            git_run.assert_not_called()
+            git.side_effect = None
+            git.return_value = 'b' * 40
+            with self.assertRaisesRegex(ValueError, r"v0\.0\.1.*ancestor.*history"):
+                release.notes(REPO, VERSION, COMMIT)
+            self.assertEqual(git.call_count, 2)  # 两次都未进入 git log。
+
     def test_prepare_rejects_version_mismatch_before_network_or_state_write(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
                 release, 'release_version', return_value=VERSION), patch.object(release, 'api') as api:

@@ -1202,6 +1202,53 @@ class PluginBudgetTests(SafeError):
             self.assertSafe(files.cockpit_meta, make_ctx(self.root), {'namespace': 'Same'})
         self.assertEqual(spy.call_count, 2)
 
+    def test_namespace_scan_cumulative_budget_stops_before_reading_next_package(self):
+        ctx = make_ctx(self.root)
+        sizes = []
+        for namespace in ('One', 'Two'):
+            path = os.path.join(self.app, namespace + '.opk')
+            make_opk(path, namespace=namespace)
+            sizes.append(os.path.getsize(path))
+        with patch.object(files, 'MAX_META_SCAN_BYTES', max(sizes) + 1), patch.object(
+                fs, 'read_at', wraps=fs.read_at) as read:
+            outcome = files.cockpit_plugins(ctx, {})
+            self.assertTrue(outcome.truncated)
+            self.assertEqual(len(outcome.data['plugins']), 1)
+            read.assert_called_once()
+            namespace = outcome.data['plugins'][0]['manifest']['namespace']
+            read.reset_mock()
+            with self.assertRaisesRegex(ToolError, 'uniqueness is unknown'):
+                files.cockpit_meta(ctx, {'namespace': namespace})
+            read.assert_called_once()
+            exact = files.cockpit_meta(ctx, {'filename': 'One.opk'})
+            self.assertEqual(exact.data['manifest']['namespace'], 'One')
+
+    def test_namespace_scan_counts_bytes_of_invalid_packages(self):
+        for name in ('A.opk', 'B.opk'):
+            touch(os.path.join(self.app, name), b'not a zip')
+        ctx = make_ctx(self.root)
+        with patch.object(files, 'MAX_META_SCAN_BYTES', len(b'not a zip') + 1), patch.object(
+                fs, 'read_at', wraps=fs.read_at) as read:
+            with self.assertRaisesRegex(ToolError, 'uniqueness is unknown'):
+                files.cockpit_meta(ctx, {'namespace': 'Missing'})
+            read.assert_called_once()
+
+    def test_namespace_scan_does_not_claim_absence_after_directory_truncation(self):
+        ctx = make_ctx(self.root)
+        with patch.object(fs, 'list_dir', return_value=([], True)):
+            with self.assertRaisesRegex(ToolError, 'uniqueness is unknown'):
+                files.cockpit_meta(ctx, {'namespace': 'Missing'})
+
+    def test_namespace_scan_error_records_within_budget_still_list(self):
+        # 坏包在预算内：错误记录照常出现在列表里，truncated 只反映字节预算。
+        make_opk(os.path.join(self.app, 'Broken.opk'), namespace='Broken')
+        with open(os.path.join(self.app, 'Broken.opk'), 'wb') as fp:
+            fp.write(b'not a zip')
+        outcome = files.cockpit_plugins(make_ctx(self.root), {})
+        self.assertFalse(outcome.truncated)
+        self.assertIn('error', outcome.data['plugins'][0])
+        self.assertSafe(files.cockpit_meta, make_ctx(self.root), {'namespace': 'Broken'})
+
 
 class PrimitiveTests(unittest.TestCase):
     def test_unsupported_platform_fails_safely(self):

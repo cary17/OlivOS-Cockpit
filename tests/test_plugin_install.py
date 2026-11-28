@@ -25,6 +25,7 @@ ToolError = contracts.ToolError
 MANIFEST = {
     'name': 'Demo', 'namespace': 'Demo', 'version': '1.0.0',
     'svn': 1, 'info': 'x', 'author': 'a', 'compatible_svn': 190, 'priority': 10,
+    'support': [{'sdk': 'all', 'platform': 'all', 'model': 'all'}],
 }
 
 
@@ -474,6 +475,32 @@ class ArchiveValidationTests(Base):
             {'namespace': 'Demo', 'svn': '1'}).encode()))
         payload = json.dumps({'namespace': 'Demo', 'pad': 'x' * contracts.MAX_MANIFEST}).encode()
         self.assert_rejected(build_entries([], manifest_raw=payload))
+
+    def test_manifest_required_loader_fields(self):
+        # 宿主加载器直接索引 name/priority/support；缺失或形状错误拒绝安装。
+        for values in (
+                {'name': ''}, {'name': 1}, {'priority': '10'}, {'priority': -1},
+                {'priority': 1.5}, {'support': None}, {'support': 'all'},
+                {'support': [1]}, {'support': [{'sdk': 'all', 'platform': 'all'}]},
+                {'support': [{'sdk': 'all', 'platform': 'all', 'model': 1}]}):
+            data = manifest()
+            for key, value in values.items():
+                if value is None:
+                    del data[key]
+                else:
+                    data[key] = value
+            with self.subTest(values=values):
+                self.assert_rejected(build_entries(
+                    [], manifest_raw=json.dumps(data).encode()))
+        # 缺失 support 不再是可安装包。
+        data = {key: value for key, value in manifest().items() if key != 'support'}
+        self.assert_rejected(build_entries([], manifest_raw=json.dumps(data).encode()))
+        # 已有包的清单形状不受影响：坏清单旧包可被覆盖替换（不删除）。
+        self.write_existing('Demo.opk', build_entries(
+            [], manifest_raw=json.dumps({'namespace': 'Demo'}).encode()))
+        outcome = self.install()
+        self.assertFalse(outcome.is_error, outcome.data)
+        self.assertTrue(outcome.data['replaced'])
 
     def test_encrypted_zip64_multidisk_and_compression(self):
         valid = package(compression=zipfile.ZIP_STORED)
