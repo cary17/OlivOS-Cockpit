@@ -675,7 +675,7 @@ gh api "repos/OlivOS-Team/OlivOS/commits/$upstream_tag" --jq '{sha, html_url}'
 python -m unittest discover -s tests -p 'test_service_core.py'
 ```
 
-全量验证由 CI 承担：`.github/workflows/test.yml` 只在 push 到永久分支 `testing` 时运行完整测试、临时目录 Full/Lite/skill 构建及 Lite 剔除核对，矩阵为 Linux x64/ARM64、Windows x86/x64/ARM64 与 macOS x64/ARM64 七个平台；不设 pull_request 或 main 触发，日常合入 main 不触发 CI。工作流只读仓库，不发布归档；CI 通过结果不替代真实 OlivOS 宿主、目标发行包或容器验收。
+全量验证由 CI 承担：`.github/workflows/test.yml` 只在 push 到永久分支 `testing` 时运行完整测试、临时目录 Full/Lite/skill 构建及 Lite 剔除核对，矩阵为 Linux x64/ARM64、Windows x86/x64/ARM64 与 macOS x64/ARM64 七个平台。工作流只读仓库，不发布归档；CI 通过结果不替代真实 OlivOS 宿主、目标发行包或容器验收。自动发布复用同一 commit 的 CI 结果，不在 `main` 重跑测试；发布用的版本提交只是该 commit 的仅含版本字段子提交（见 §8.5）。
 
 手动合入 main：把 `testing` 上已通过 CI 的同一 commit 用 fast-forward（`--ff-only`）推进到 main，不 squash；若 main 与 `testing` 已分叉，先把 main 合入 `testing` 并等 CI 重新通过，再推进该新 SHA。`testing` 为永久分支，不删除。
 
@@ -693,15 +693,16 @@ handler（模块内，含权限/只读元数据）→ ToolSpec（schema、requir
 - 同步宿主回调边界与服务私有 loop 的取消语义不同（§2.1）；不要在 BaseException 前统一加取消透传。
 - 写工具的报告口径：超时/失败不承诺"没有副作用"，提交后核验失败明确"可能已替换"。
 
-### 8.5 人工发布与版本同步
+### 8.5 自动发布与版本同步
 
-`.github/workflows/release.yml` 仅允许 `workflow_dispatch`；待发布源码放到 GitHub 的 main 后，在 **Actions → Release → Run workflow** 选择 main 并人工运行。日常合入 main 不触发任何自动测试；Release 工作流在打包前自行运行全量测试，测试失败即中止发布。发布版本由工作流从 `OlivOSCockpit/app.json` 读取并校验，不再接受人工输入版本。不添加 push、tag、release 或定时发版触发器。`scripts/build_opk.py` 复用同一打包入口生成 Full/Lite OPK 与完整 skill ZIP，只有这三个附件；构建输出用临时目录，不把归档、dist 或缓存提交到仓库，也不捆绑宿主或其他插件。
+1. **版本规则。** 自动算号取最近仍公开的 Release 为基线，且该版须为正式 `vX.Y.Z`。用 `feat(plugin)` 或 `feat(skill)` 标记功能增删，升 `Y` 并重置 `Z`；没有功能增删但有 `fix(plugin)` 或 `fix(skill)` 时升 `Z`；仅 `perf` 或内部维护不产生候选版本，不发布。确需升 `X` 时在 `testing` 上使用非合并的 `chore(release)!: <标题>` 提交，升 `X` 并重置 `Y` 和 `Z`；该提交不进发布说明，普通 `feat!` 不升主版本。插件整数 `svn` 与宿主 `compatible_svn` 均独立于发布版本。
+2. **手动快进，自动发布。** 按 §8.2 将通过 CI 的同一 SHA 快进推到 `main`；送测前不必升版。发布工作流从该 SHA 算号，无候选版本则跳过。有候选版本且本仓库 `test.yml` 对该 SHA 的最近一次 `testing` push 已成功，才生成版本子提交，仅更新 `app.json`、`contracts.VERSION` 和 skill `metadata.version`。工作流将该子提交快进写回 `main`，再从它预留草稿、构建并发布；若 `main` 已推进到其他提交，则停止，不覆盖。版本子提交不重跑全量测试。
+3. **同步回 `testing`。** 写回 `main` 的版本提交须在下次晋升前同步回 `testing`，否则无法再快进合入 `main`。
+4. **手动恢复入口。** 首版、预发布（源码或基线为预发布版）或需人工恢复时，使用 **Actions → Release → Run workflow** 选择 `main`。手动入口不算号、不写回分支，有独立全量测试预检，按已经写入源码的版本发布。
 
-本项目代码与配套 skill 采用 `AGPL-3.0-or-later`，根 `LICENSE` 为完整许可证文本；两个 OPK 的 `LICENSE` 与 skill ZIP 的 `olivos-cockpit/LICENSE` 必须携带同一副本。README 首次提及 OlivOS 时链接上游以声明来源；第三方项目及素材仍遵循各自许可。
+发布只附 `scripts/build_opk.py` 生成的 Full OPK、Lite OPK 和完整 skill ZIP。构建输出用临时目录，不提交归档、dist 或缓存，不捆绑宿主或其他插件。根 `LICENSE` 为 `AGPL-3.0-or-later` 完整许可证文本，三份归档必须携带同一副本。README 首次提及 OlivOS 时链接上游以声明来源；第三方项目及素材仍遵循各自许可。
 
-发版时同步 `OlivOSCockpit/app.json` 的 version、`contracts.VERSION`、`skills/olivos-cockpit/SKILL.md` 的 metadata.version 与版本文案，再更新 README 版本说明和相关测试；三者必须完全一致，发布版本取自 `OlivOSCockpit/app.json`。版本使用 `vX.Y.Z` 或带预发布后缀的形式。`app.json` 的 `svn` 是插件自身整数清单字段（当前 `2`），不随版本号推导，也不得删除或改成字符串；`compatible_svn` 仍是独立的宿主兼容闸门，与插件自身 `svn`、发布版本互不替代。
-
-`scripts/release.py` 在测试前预留固定 commit 的草稿，上传前后检查原 Release ID，并只发布这份草稿；已公开版本或 tag 指向不同 commit 时拒绝覆盖。测试或构建失败保留草稿；临时故障可重跑原任务，源码修正后需删除旧草稿，从更新后的 main 重新人工触发（已有同版本 tag 必须指向本次 commit）。草稿被删除后旧任务重跑不得重建，重新人工触发才允许创建。
+`scripts/release.py` 在打包前为固定 commit 预留草稿，上传前后检查原 Release ID，并只发布这份草稿；已公开版本或 tag 指向不同 commit 时拒绝覆盖。测试或构建失败保留草稿，已写回的版本提交不回滚。临时故障可在草稿仍存在时重跑原任务；源码修正需删除旧草稿，从更新后的 `main` 发起新运行（已有同名 tag 必须指向本次 commit）。旧任务重跑不得重建被删除的草稿；`main` 已更新到版本提交但没有草稿时，走手动恢复入口。
 
 发布说明只写插件与 skill 的功能性新增、优化、修复；首版简述已有功能。后续比较起点来自仍公开的 Release，不能以最近 tag、被撤回版本或草稿代替，撤回版本中的功能变化继续计入下次增量。若上一公开 Release 的 tag 无法解析或不能证实是本次 commit 的祖先，停止发布；先核对并恢复正确的 tag 或历史，再重跑，不改用其他基线。
 

@@ -40,7 +40,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-opk, mode, token = sys.argv[1], sys.argv[2], sys.argv[3]
+opk, mode, token, version = sys.argv[1:]
 FULL_ONLY = {'cockpit_send', 'cockpit_reload', 'cockpit_proc_get'}
 with tempfile.TemporaryDirectory() as directory:
     # 只有测试子进程切换 cwd；插件代码不能 chdir。
@@ -158,7 +158,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert not loaded['truncated'] and len(loaded['plugins']) == 1, loaded
         detail = loaded['plugins'][0]
         assert detail['namespace'] == 'OlivOSCockpit', detail
-        assert detail['version'] == 'v0.5.0', detail
+        assert detail['version'] == version, detail
         assert 'model' not in detail
         native = loader.plugin_models_dict['OlivOSCockpit']
         for key in ('priority', 'priority_default', 'priority_user', 'priority_effective'):
@@ -181,7 +181,7 @@ with tempfile.TemporaryDirectory() as directory:
     # 插件自身 svn 与宿主 compatible_svn 是两个独立字段。
     manifest = files.cockpit_meta(main._context, {'filename': Path(opk).name})
     assert not manifest.is_error, manifest.data
-    assert manifest.data['manifest']['version'] == 'v0.5.0', manifest.data
+    assert manifest.data['manifest']['version'] == version, manifest.data
     assert manifest.data['manifest']['compatible_svn'] == 190, manifest.data
     assert type(manifest.data['manifest']['svn']) is int, manifest.data
     assert manifest.data['manifest']['svn'] == 2, manifest.data
@@ -447,11 +447,12 @@ with tempfile.TemporaryDirectory() as directory:
         assert not report.is_error and report.data['counts']['sdk_in_drop'] == 1, report.data
     print('real loader, both MCP eras, raw events, terminal callbacks, and file continuation passed:', expected)
 '''
+        version = builder.release_version(ROOT)
         with tempfile.TemporaryDirectory() as directory:
             for path in builder.build(directory, ROOT):
                 result = subprocess.run(
                     [sys.executable, '-I', '-B', '-c', script, str(path),
-                     'lite' if 'Lite' in path.name else 'full', TOKEN],
+                     'lite' if 'Lite' in path.name else 'full', TOKEN, version],
                     capture_output=True, text=True, timeout=20,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + '\n' + result.stderr)

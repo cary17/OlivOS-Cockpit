@@ -1,46 +1,76 @@
 name: Release
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: manual-release
+  group: release-main
   cancel-in-progress: false
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event.deleted != true
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
-      - name: Install test dependency
-        run: python -m pip install aiohttp
-      - name: Reserve release draft
+      - name: Select and stage release version
+        id: version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          version="$(python -c 'from scripts.build_opk import release_version; print(release_version())')"
-          echo "Release version: $version"
-          python scripts/release.py prepare --version "$version" --state "$RUNNER_TEMP/cockpit-release.json"
-      - name: Test
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            version="$(python scripts/release.py stage-promotion --before "$BEFORE")"
+          else
+            version="$(python -c 'from scripts.build_opk import release_version; print(release_version())')"
+          fi
+          if [[ -z "$version" ]]; then
+            echo 'No changes requiring a version bump; skipping release.'
+          else
+            printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install manual release test dependency
+        if: github.event_name == 'workflow_dispatch'
+        run: python -m pip install aiohttp
+      - name: Reserve release draft
+        if: steps.version.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # push 模式下 prepare 先做受保护的 fast-forward 写回版本提交，再预留草稿。
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            python scripts/release.py prepare --version "$RELEASE_VERSION" --promoted "$GITHUB_SHA" --state "$RUNNER_TEMP/cockpit-release.json"
+          else
+            python scripts/release.py prepare --version "$RELEASE_VERSION" --state "$RUNNER_TEMP/cockpit-release.json"
+          fi
+      - name: Test manual release
+        if: github.event_name == 'workflow_dispatch'
         run: python -m unittest discover -s tests
       - name: Build Full, Lite and skill
+        if: steps.version.outputs.version != ''
         run: python scripts/build_opk.py --output "$RUNNER_TEMP/cockpit-release"
       - name: Upload and publish the reserved release
+        if: steps.version.outputs.version != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python scripts/release.py publish --state "$RUNNER_TEMP/cockpit-release.json" --assets "$RUNNER_TEMP/cockpit-release"

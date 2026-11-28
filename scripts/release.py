@@ -1,4 +1,4 @@
-"""人工发布辅助：草稿占位、简短变更说明及撤版检查；仅由工作流调用。"""
+"""发布辅助：准备版本、核验晋升条件、预留并发布草稿。"""
 
 import argparse
 import json
@@ -10,6 +10,14 @@ import subprocess
 from build_opk import release_version
 
 ROOT = Path(__file__).resolve().parents[1]
+RELEASE_SUBJECT = re.compile(r'(feat|fix|perf)\((?:plugin|skill)\)!?:\s*(.+)')
+STABLE_VERSION = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)')
+VERSION_FILES = {
+    'OlivOSCockpit/app.json': '    "version": "{}",',
+    'OlivOSCockpit/contracts.py': "VERSION = '{}'",
+    'skills/olivos-cockpit/SKILL.md': '  version: {}',
+}
+MAIN_REF = 'refs/heads/main'
 FIRST_RELEASE = """**新增**
 
 - 提供 Full / Lite 两种 OPK，通过 MCP 查询宿主、账号、插件、日志与插件数据。
@@ -32,9 +40,9 @@ def api(endpoint, *options, body=None, missing_ok=False):
     return json.loads(result.stdout)
 
 
-def git(*args):
-    return subprocess.check_output(
-        ['git', '-C', str(ROOT), *args], text=True, encoding='utf-8').strip()
+def git(*args, env=None, raw=False):
+    data = subprocess.check_output(['git', '-C', str(ROOT), *args], env=env)
+    return data if raw else data.decode('utf-8').strip()
 
 
 def releases(repo):
@@ -42,33 +50,31 @@ def releases(repo):
     return [release for page in pages for release in page]
 
 
-def previous_release(rows, version):
+def previous_release(rows, version=None):
     public = [row for row in rows if not row['draft'] and row.get('published_at')
               and row['tag_name'] != version]
     return max(public, key=lambda row: (row['published_at'], row['id']), default=None)
 
 
+def functional_changes(subjects):
+    for subject in subjects:
+        match = RELEASE_SUBJECT.fullmatch(subject)
+        if match and (title := match[2].strip()):
+            yield match[1], title
+
+
 def render_notes(subjects):
     groups = {'新增': [], '优化': [], '修复': []}
-    for subject in subjects:
-        match = re.fullmatch(r'(feat|fix|perf)\((?:plugin|skill)\)!?:\s*(.+)', subject)
-        if match is None:
-            continue
-        kind, title = match.groups()
-        title = title.strip()
+    for kind, title in functional_changes(subjects):
         group = {'feat': '新增', 'fix': '修复', 'perf': '优化'}[kind]
-        if title and title not in groups[group]:
+        if title not in groups[group]:
             groups[group].append(title)
     blocks = [f'**{group}**\n\n' + '\n'.join(f'- {title}' for title in titles)
               for group, titles in groups.items() if titles]
     return '\n\n'.join(blocks) + '\n' if blocks else ''
 
 
-def notes(repo, version, commit):
-    previous = previous_release(releases(repo), version)
-    if previous is None:
-        return FIRST_RELEASE
-    tag = previous['tag_name']
+def release_subjects(tag, commit):
     try:
         base = git('rev-parse', '--verify', '--quiet', '--end-of-options', f'refs/tags/{tag}^{{commit}}')
     except subprocess.CalledProcessError:
@@ -77,8 +83,115 @@ def notes(repo, version, commit):
     if subprocess.run(['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', base, commit]).returncode:
         raise ValueError(f'Cannot verify previous public release tag {tag!r} as an ancestor; '
                          'check the tag and release commit history before rerunning')
-    subjects = git('log', '--no-merges', '--reverse', '--format=%s', f'{base}..{commit}').splitlines()
-    return render_notes(subjects)
+    return git('log', '--no-merges', '--reverse', '--format=%s', f'{base}..{commit}').splitlines()
+
+
+def notes(repo, version, commit):
+    previous = previous_release(releases(repo), version)
+    return render_notes(release_subjects(previous['tag_name'], commit)) if previous else FIRST_RELEASE
+
+
+def stable_parts(version):
+    match = STABLE_VERSION.fullmatch(version)
+    if match is None:
+        raise ValueError('Automatic versioning requires stable vX.Y.Z versions; use the manual release flow')
+    return tuple(map(int, match.groups()))
+
+
+def next_release_version(repo, commit):
+    previous = previous_release(releases(repo))
+    if previous is None:
+        raise ValueError('No previous public release; use the manual release flow for the first release')
+    tag = previous['tag_name']
+    x, y, z = stable_parts(tag)
+    subjects = release_subjects(tag, commit)
+    if any(re.fullmatch(r'chore\(release\)!:\s*\S.*', subject) for subject in subjects):
+        return f'v{x + 1}.0.0'
+    changes = {kind for kind, _ in functional_changes(subjects)}
+    if 'feat' in changes:
+        return f'v{x}.{y + 1}.0'
+    if 'fix' in changes:
+        return f'v{x}.{y}.{z + 1}'
+    return None
+
+
+def updated_version(relative, data, current, version):
+    # shortcut: 声明格式固定；调整格式时同步这里和构建校验。
+    line = VERSION_FILES[relative]
+    pattern = rb'(?m)^' + re.escape(line.format(current).encode()) + rb'(?=\r?$)'
+    updated, count = re.subn(pattern, line.format(version).encode(), data)
+    if count != 1:
+        raise ValueError(f'Expected one version declaration in {relative}')
+    return updated
+
+
+def write_version(version):
+    current = release_version(ROOT)
+    if stable_parts(version) <= stable_parts(current):
+        raise ValueError(f'Refusing to replace source version {current} with non-increasing {version}')
+    changes = {relative: updated_version(relative, (ROOT / relative).read_bytes(), current, version)
+               for relative in VERSION_FILES}
+    for relative, data in changes.items():
+        (ROOT / relative).write_bytes(data)
+    if release_version(ROOT) != version:
+        raise ValueError('Version declarations were not updated consistently')
+
+
+def require_testing_ci(repo, commit):
+    runs = api(f'repos/{repo}/actions/workflows/test.yml/runs?'
+               f'head_sha={commit}&branch=testing&event=push&per_page=1')['workflow_runs']
+    run = runs[0] if runs else {}
+    if (run.get('head_sha') != commit or run.get('head_branch') != 'testing'
+            or run.get('event') != 'push' or run.get('status') != 'completed'
+            or run.get('conclusion') != 'success'
+            or (run.get('head_repository') or {}).get('full_name', '').lower() != repo.lower()):
+        raise ValueError(f'No successful testing workflow run for promoted SHA {commit}')
+
+
+def stage_promotion(repo, before):
+    commit = git('rev-parse', '--verify', 'HEAD^{commit}')
+    if re.fullmatch(r'[0-9a-f]{40}', before) is None or git('merge-base', before, commit) != before:
+        raise ValueError('Automatic release requires a fast-forward of main')
+    version = next_release_version(repo, commit)
+    if version is None:
+        return None
+    require_testing_ci(repo, commit)
+    if git('rev-parse', '--abbrev-ref', 'HEAD') != 'HEAD' or git('status', '--porcelain'):
+        raise ValueError('Automatic release requires a clean detached HEAD')
+    write_version(version)
+    git('add', '--', *VERSION_FILES)
+    # 使用同一父提交的时间，使重跑定位到原来的版本提交与草稿。
+    date = git('show', '-s', '--format=%cI', commit)
+    identity = {'NAME': 'github-actions[bot]',
+                'EMAIL': '41898282+github-actions[bot]@users.noreply.github.com', 'DATE': date}
+    env = {**os.environ, **{f'GIT_{role}_{field}': value for role in ('AUTHOR', 'COMMITTER')
+                           for field, value in identity.items()}}
+    release_commit = git('-c', 'commit.gpgSign=false', 'commit-tree', git('write-tree'),
+                         '-p', commit, '-m', f'chore(release): {version}', env=env)
+    git('reset', '--soft', release_commit)
+    return version
+
+
+def write_back_main(promoted, commit, version):
+    if (git('rev-list', '--parents', '-n', '1', commit).split() != [commit, promoted]
+            or set(git('diff', '--name-only', '--no-renames', promoted, commit).splitlines())
+            != VERSION_FILES.keys()
+            or git('diff', '--summary', '--no-renames', promoted, commit)):
+        raise ValueError('Writeback requires the version-only child of the promoted SHA')
+    current = json.loads(git('show', f'{promoted}:OlivOSCockpit/app.json'))['version']
+    for relative in VERSION_FILES:
+        before = git('cat-file', 'blob', f'{promoted}:{relative}', raw=True)
+        after = git('cat-file', 'blob', f'{commit}:{relative}', raw=True)
+        if after != updated_version(relative, before, current, version):
+            raise ValueError(f'Unexpected changes in version file {relative}')
+    auth = ('-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential')
+    tip = git(*auth, 'ls-remote', '--exit-code', 'origin', MAIN_REF).split()[0]
+    if tip == commit:
+        return
+    if tip != promoted:
+        raise ValueError('main moved after promotion; refusing version writeback')
+    # 上面的唯一父提交检查保证是快进；租约只用于拒绝并发更新。
+    git(*auth, 'push', f'--force-with-lease={MAIN_REF}:{promoted}', 'origin', f'{commit}:{MAIN_REF}')
 
 
 def check_tag(repo, version, commit):
@@ -101,22 +214,26 @@ def check_draft(release, version, commit):
         raise ValueError('Release was published or changed; refusing to overwrite it')
 
 
-def prepare(repo, version, state_path):
+def prepare(repo, version, state_path, *, promoted=None):
     if version != release_version(ROOT):
         raise ValueError('Requested version does not match plugin and skill')
     commit = git('rev-parse', '--verify', 'HEAD^{commit}')
     check_tag(repo, version, commit)
     current = next((row for row in releases(repo) if row['tag_name'] == version), None)
     body = notes(repo, version, commit)
+    if current is not None:
+        check_draft(current, version, commit)
+    # shortcut: 重跑缺草稿统一按撤回处理；需要区分预留前失败时再持久化运行状态。
+    elif int(os.environ.get('GITHUB_RUN_ATTEMPT', '1')) > 1:
+        raise ValueError('Release draft is missing or withdrawn; start a new manual run')
+    if promoted is not None:
+        write_back_main(promoted, commit, version)
     if current is None:
-        # shortcut: 重跑缺草稿统一按撤回处理；需要区分预留前失败时再持久化运行状态。
-        if int(os.environ.get('GITHUB_RUN_ATTEMPT', '1')) > 1:
-            raise ValueError('Release draft is missing or withdrawn; start a new manual run')
         current = api(f'repos/{repo}/releases', '--method', 'POST', body={
             'tag_name': version, 'target_commitish': commit, 'name': version,
             'body': body, 'draft': True, 'prerelease': '-' in version,
         })
-    check_draft(current, version, commit)
+        check_draft(current, version, commit)
     state_path.write_text(json.dumps({'repo': repo, 'version': version, 'commit': commit,
                                       'release_id': current['id']}) + '\n', encoding='utf-8')
     print(f'Reserved draft {version} (release ID {current["id"]})')
@@ -152,13 +269,24 @@ def main():
     preparing = commands.add_parser('prepare')
     preparing.add_argument('--version', required=True)
     preparing.add_argument('--state', type=Path, required=True)
+    preparing.add_argument('--promoted')
     publishing = commands.add_parser('publish')
     publishing.add_argument('--state', type=Path, required=True)
     publishing.add_argument('--assets', type=Path, required=True)
+    promotion = commands.add_parser('stage-promotion')
+    promotion.add_argument('--before', required=True)
     args = parser.parse_args()
     repo = os.environ['GITHUB_REPOSITORY']
-    if args.command == 'prepare':
-        prepare(repo, args.version, args.state)
+    if args.command == 'stage-promotion':
+        version = stage_promotion(repo, args.before)
+        if version is not None:
+            print(version)
+    elif args.command == 'prepare':
+        if args.promoted is not None and (os.environ.get('GITHUB_EVENT_NAME') != 'push'
+                                          or os.environ.get('GITHUB_REF') != MAIN_REF
+                                          or os.environ.get('GITHUB_SHA') != args.promoted):
+            parser.error('Automatic writeback requires the original main push event')
+        prepare(repo, args.version, args.state, promoted=args.promoted)
     else:
         publish(repo, args.state, args.assets)
 

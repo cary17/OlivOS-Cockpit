@@ -9,7 +9,7 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-RELEASE = 'v0.5.0'
+RELEASE = json.loads((ROOT / 'OlivOSCockpit' / 'app.json').read_text(encoding='utf-8'))['version']
 _spec = importlib.util.spec_from_file_location('build_opk', ROOT / 'scripts' / 'build_opk.py')
 builder = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(builder)
@@ -106,11 +106,12 @@ class BuildTests(unittest.TestCase):
             'OlivOSCockpit/contracts.py': ROOT / 'OlivOSCockpit' / 'contracts.py',
             'skills/olivos-cockpit/SKILL.md': ROOT / 'skills' / 'olivos-cockpit' / 'SKILL.md',
         }
+        different = RELEASE + '-mismatch'
         cases = (
-            ('OlivOSCockpit/app.json', '"version": "v0.5.0"', '"version": "v0.5.1"'),
-            ('OlivOSCockpit/app.json', '"version": "v0.5.0"', '"version": "0.5.0"'),
-            ('OlivOSCockpit/contracts.py', "VERSION = 'v0.5.0'", "VERSION = 'v0.5.1'"),
-            ('skills/olivos-cockpit/SKILL.md', 'version: v0.5.0', 'version: v0.5.1'),
+            ('OlivOSCockpit/app.json', f'"version": "{RELEASE}"', f'"version": "{different}"'),
+            ('OlivOSCockpit/app.json', f'"version": "{RELEASE}"', f'"version": "{RELEASE[1:]}"'),
+            ('OlivOSCockpit/contracts.py', f"VERSION = '{RELEASE}'", f"VERSION = '{different}'"),
+            ('skills/olivos-cockpit/SKILL.md', f'version: {RELEASE}', f'version: {different}'),
         )
         for relative, old, new in cases:
             with self.subTest(relative=relative, replacement=new), \

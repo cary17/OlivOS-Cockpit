@@ -1,4 +1,4 @@
-"""人工发布的版本、变更范围和撤版边界；所有 GitHub 写操作均使用替身。"""
+"""发布版本、晋升门禁和撤版边界；GitHub API 使用替身。"""
 
 import importlib.util
 import json
@@ -19,6 +19,18 @@ _spec.loader.exec_module(release)
 VERSION = 'v0.1.0'
 COMMIT = 'a' * 40
 REPO = 'example/cockpit'
+SOURCES = {
+    'OlivOSCockpit/app.json': b'{\r\n    "version": "v0.1.0",\r\n    "svn": 2\r\n}\r\n',
+    'OlivOSCockpit/contracts.py': b"VERSION = 'v0.1.0'\n",
+    'skills/olivos-cockpit/SKILL.md': b'---\nmetadata:\n  version: v0.1.0\n---\nv0.1.0\n',
+}
+
+
+def version_sources(root):
+    for relative, data in SOURCES.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
 
 
 def row(tag, published='2026-11-01T00:00:00Z', *, draft=False, ident=1):
@@ -81,8 +93,10 @@ class ReleaseTests(unittest.TestCase):
             git('tag', 'v0.0.2')  # Release 已撤回，tag 仍保留。
             git('commit', '--quiet', '--allow-empty', '-m', 'fix(plugin): 后续修复')
             with patch.object(release, 'ROOT', root), patch.object(
-                    release, 'releases', return_value=[row('v0.0.1')]):
-                body = release.notes(REPO, VERSION, git('rev-parse', 'HEAD'))
+                    release, 'releases', return_value=[row('v0.0.1'), row('v9.0.0', draft=True)]):
+                head = git('rev-parse', 'HEAD')
+                body = release.notes(REPO, VERSION, head)
+                self.assertEqual(release.next_release_version(REPO, head), 'v0.1.0')
             self.assertIn('撤回版本里的新功能', body)
             self.assertIn('后续修复', body)
             self.assertNotIn('首次功能', body)
@@ -100,6 +114,111 @@ class ReleaseTests(unittest.TestCase):
                 release.notes(REPO, VERSION, COMMIT)
             self.assertEqual(git.call_count, 2)  # 两次都未进入 git log。
 
+    def test_automatic_version_uses_explicit_feature_and_fix_subjects(self):
+        cases = (
+            (['fix(skill): 修复'], 'v0.5.4'),
+            (['fix(plugin): 修复', 'feat(skill)!: 删除旧功能'], 'v0.6.0'),
+            (['feat(plugin): 功能', 'chore(release)!: 显式升级主版本'], 'v1.0.0'),
+            (['perf(plugin): 优化', 'fix(ci): 修复', 'chore(release): v0.5.3'], None),
+        )
+        with patch.object(release, 'releases', return_value=[row('v0.5.3')]), patch.object(
+                release, 'release_subjects') as subjects:
+            for titles, version in cases:
+                with self.subTest(titles=titles):
+                    subjects.return_value = titles
+                    self.assertEqual(release.next_release_version(REPO, COMMIT), version)
+            subjects.assert_called_with('v0.5.3', COMMIT)
+        for rows in ([], [row('v0.5.3-beta.1')]):
+            with patch.object(release, 'releases', return_value=rows), self.assertRaisesRegex(
+                    ValueError, 'manual release flow'):
+                release.next_release_version(REPO, COMMIT)
+
+    def test_testing_ci_must_be_successful_push_of_exact_commit(self):
+        good = {'head_sha': COMMIT, 'head_branch': 'testing', 'event': 'push', 'status': 'completed',
+                'conclusion': 'success', 'head_repository': {'full_name': REPO}}
+        with patch.object(release, 'api', return_value={'workflow_runs': [good]}) as api:
+            release.require_testing_ci(REPO, COMMIT)
+            api.assert_called_once_with(f'repos/{REPO}/actions/workflows/test.yml/runs?'
+                                        f'head_sha={COMMIT}&branch=testing&event=push&per_page=1')
+            for key, value in [('head_sha', 'b' * 40), ('head_branch', 'main'), ('event', 'workflow_dispatch'),
+                               ('status', 'in_progress'), ('conclusion', 'failure'), ('head_repository', None)]:
+                with self.subTest(key=key):
+                    api.return_value = {'workflow_runs': [dict(good, **{key: value}), good]}
+                    with self.assertRaisesRegex(ValueError, COMMIT):
+                        release.require_testing_ci(REPO, COMMIT)
+
+    def test_promotion_skips_maintenance_and_never_stages_before_ci(self):
+        before = 'b' * 40
+        with patch.object(release, 'git', side_effect=[COMMIT, before]) as git, patch.object(
+                release, 'next_release_version', return_value=None) as next_version, patch.object(
+                release, 'require_testing_ci', side_effect=ValueError('no green CI')) as ci, patch.object(
+                release, 'write_version') as write:
+            self.assertIsNone(release.stage_promotion(REPO, before))
+            ci.assert_not_called()
+            git.side_effect = [COMMIT, before]
+            next_version.return_value = 'v0.1.1'
+            with self.assertRaisesRegex(ValueError, 'no green CI'):
+                release.stage_promotion(REPO, before)
+            git.side_effect = [COMMIT, 'c' * 40]
+            with self.assertRaisesRegex(ValueError, 'fast-forward'):
+                release.stage_promotion(REPO, before)
+            write.assert_not_called()
+
+    def test_version_only_child_is_repeatable_and_writeback_does_not_overwrite_new_main(self):
+        version = 'v0.1.1'
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+                release, 'ROOT', Path(directory) / 'work'), patch.object(
+                release, 'releases', return_value=[row(VERSION)]), patch.object(
+                release, 'require_testing_ci') as ci:
+            release.ROOT.mkdir()
+            origin = Path(directory) / 'origin.git'
+            git = release.git
+            git('init', '--quiet', '--initial-branch=main')
+            git('init', '--quiet', '--bare', '--initial-branch=main', str(origin))
+            git('config', 'user.name', 'Release Test')
+            git('config', 'user.email', 'release@example.invalid')
+            git('config', 'core.autocrlf', 'false')
+            version_sources(release.ROOT)
+            git('add', '.')
+            git('commit', '--quiet', '-m', 'old release')
+            before = git('rev-parse', 'HEAD')
+            git('tag', VERSION)
+            git('commit', '--quiet', '--allow-empty', '-m', 'fix(plugin): test release')
+            promoted = git('rev-parse', 'HEAD')
+            git('remote', 'add', 'origin', str(origin))
+            git('push', '--quiet', 'origin', 'main')
+
+            for _ in range(2):
+                git('checkout', '--quiet', '--detach', promoted)
+                self.assertEqual(release.stage_promotion(REPO, before), version)
+                ci.assert_called_with(REPO, promoted)
+                self.assertEqual(git('rev-parse', 'HEAD^'), promoted)
+                self.assertEqual(git('status', '--porcelain'), '')
+                for relative, data in SOURCES.items():
+                    self.assertEqual((release.ROOT / relative).read_bytes(),
+                                     data.replace(VERSION.encode(), version.encode(), 1))
+                commit = git('rev-parse', 'HEAD')
+                release.write_back_main(promoted, commit, version)
+                self.assertEqual(git('ls-remote', 'origin', release.MAIN_REF).split()[0], commit)
+            self.assertEqual(ci.call_count, 2)
+
+            manifest = release.ROOT / 'OlivOSCockpit' / 'app.json'
+            manifest.write_bytes(manifest.read_bytes().replace(b'"svn": 2', b'"svn": 3'))
+            git('add', 'OlivOSCockpit/app.json')
+            tree = git('write-tree')
+            forged = git('commit-tree', tree, '-p', promoted, '-m', 'not version-only')
+            with self.assertRaisesRegex(ValueError, 'Unexpected changes'):
+                release.write_back_main(promoted, forged, version)
+            newer = git('commit-tree', tree, '-p', commit, '-m', 'main has advanced')
+            git('push', '--quiet', 'origin', f'{newer}:{release.MAIN_REF}')
+            with self.assertRaisesRegex(ValueError, 'main moved'):
+                release.write_back_main(promoted, commit, version)
+            with patch.object(release, 'git', side_effect=lambda *args, **kw: (
+                    f'{promoted}\t{release.MAIN_REF}' if 'ls-remote' in args else git(*args, **kw))):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    release.write_back_main(promoted, commit, version)
+            self.assertEqual(git('ls-remote', 'origin', release.MAIN_REF).split()[0], newer)
+
     def test_prepare_rejects_version_mismatch_before_network_or_state_write(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
                 release, 'release_version', return_value=VERSION), patch.object(release, 'api') as api:
@@ -114,10 +233,36 @@ class ReleaseTests(unittest.TestCase):
                 release, 'release_version', return_value=VERSION), patch.object(
                 release, 'git', return_value=COMMIT), patch.object(
                 release, 'check_tag'), patch.object(release, 'releases', return_value=[]), patch.object(
-                release, 'api') as api, patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}):
+                release, 'write_back_main') as writeback, patch.object(release, 'api') as api, \
+                patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}):
             with self.assertRaisesRegex(ValueError, 'withdrawn'):
-                release.prepare(REPO, VERSION, Path(directory) / 'state.json')
+                release.prepare(REPO, VERSION, Path(directory) / 'state.json', promoted='b' * 40)
             api.assert_not_called()
+            writeback.assert_not_called()
+
+    def test_automatic_draft_follows_successful_writeback(self):
+        promoted = 'b' * 40
+        draft = row(VERSION, None, draft=True, ident=42)
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+                release, 'release_version', return_value=VERSION), patch.object(
+                release, 'git', return_value=COMMIT), patch.object(release, 'check_tag'), patch.object(
+                release, 'releases', return_value=[]), patch.object(release, 'write_back_main') as writeback, \
+                patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '1'}):
+            def reserve(*args, body):
+                writeback.assert_called_once_with(promoted, COMMIT, VERSION)
+                self.assertEqual(body['target_commitish'], COMMIT)
+                return draft
+
+            path = Path(directory) / 'state.json'
+            with patch.object(release, 'api', side_effect=reserve) as api:
+                writeback.side_effect = ValueError('main moved')
+                with self.assertRaisesRegex(ValueError, 'main moved'):
+                    release.prepare(REPO, VERSION, path, promoted=promoted)
+                api.assert_not_called()
+                self.assertFalse(path.exists())
+                writeback.reset_mock(side_effect=True)
+                release.prepare(REPO, VERSION, path, promoted=promoted)
+            self.assertEqual(json.loads(path.read_text())['release_id'], 42)
 
     def test_first_manual_run_reserves_a_draft_for_the_exact_commit(self):
         draft = row(VERSION, None, draft=True, ident=42)
