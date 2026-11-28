@@ -499,6 +499,26 @@ class FileWriteTests(unittest.TestCase):
         finally:
             sys.setrecursionlimit(old)
 
+    def test_redaction_marker_in_submitted_content_is_rejected(self):
+        # 普通形态覆盖所有后缀；JSON 转义形态只对 .json 解析后复核。
+        plain = '[REDACTED]'
+        escaped = '"\\u005BREDACTED]"'
+        mixed = '{"a":"keep-","b":"' + escaped + '","c":["plain",{"d":"[redacted]"}],"\\u005Be]":1}'
+        for path, content in (('config.json', '{"v":"' + plain + '"}'),
+                              ('config.json', '{"v":' + escaped + '}'),
+                              ('config.json', mixed),
+                              ('settings.ini', 'token = ' + plain),
+                              ('settings.conf', '[sec]\\n' + plain + '\\n')):
+            with self.subTest(path=path, content=content[:32]), self.assertRaises(contracts.ToolError) as caught:
+                self.update(path=path if path != 'config.json' else self.args()['path'],
+                            content=content)
+            self.assertIn('placeholder', str(caught.exception))
+            self.assert_unchanged()
+        # 混合内容里只有部分占位：正文未含标记的提交仍正常持久化。
+        self.assertTrue(self.update(content='{"v":"[redactedly] normal [REDACTED-FREE]"}').data['persisted'])
+        self.assertEqual(self.target.read_text(encoding='utf-8'),
+                         '{"v":"[redactedly] normal [REDACTED-FREE]"}')
+
     def test_before_replace_runs_before_commit_and_can_abort(self):
         expected = hashlib.sha256(self.original).hexdigest()
         generation = self.manager.current.generation
@@ -538,6 +558,39 @@ class FileWriteTests(unittest.TestCase):
         self.assertEqual(seen[-1], 'ok')
         self.assertTrue(outcome.data['persisted'])
         self.assertEqual(self.target.read_text(encoding='utf-8'), '{"value":"new"}\n')
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX rename-based parent swap probe')
+    def test_parent_replaced_by_name_before_publication_is_rejected(self):
+        """发布前把原父目录改名并换入真实同名目录：复核绑定同一句柄，拒绝且零突变。"""
+        expected = hashlib.sha256(self.original).hexdigest()
+        generation = self.manager.current.generation
+        root = fs.open_root(str(self.data), context=self.ctx)
+        try:
+            parent, _ = fs.open_rel(root, 'Demo/sub dir/中文')
+        finally:
+            fs.close(root)
+        backup = self.parent.with_name('中文-backup')
+
+        def swap():
+            # 把当前父目录移走，并在原路径放入真实同名目录，使按名解析继续成功。
+            self.parent.rename(backup)
+            self.parent.mkdir()
+            (self.parent / 'config.json').write_bytes(b'{"fresh":true}\n')
+
+        try:
+            with self.assertRaises(contracts.ToolError) as caught:
+                file_write._replace(self.ctx, parent, 'config.json', b'{"value":"new"}\n',
+                                    expected, generation, before_replace=swap)
+        finally:
+            fs.close(parent)
+        # 同句柄复核发现父目录身份变化：未执行 replace，原目录（现为 backup）内容不变。
+        self.assertEqual(str(caught.exception), 'Path identity changed')
+        self.assertEqual((backup / 'config.json').read_bytes(), self.original)
+        self.assertEqual(list(backup.glob('.cockpit-*.tmp')), [])
+        self.assertEqual((self.parent / 'config.json').read_bytes(), b'{"fresh":true}\n')
+        (self.parent / 'config.json').unlink()
+        self.parent.rmdir()
+        backup.rename(self.parent)
 
     def test_missing_secure_primitives_and_tool_contract(self):
         with patch.object(fs, 'supported', return_value=False), self.assertRaises(contracts.ToolError):

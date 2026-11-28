@@ -8,15 +8,29 @@ import re
 import secrets
 import threading
 
-from . import config, fs, host
-from .contracts import (MAX_FILE, MODE_FULL, Outcome, ToolError, ToolSpec, check_json_budget,
-                        object_schema, validate_arguments)
+from . import config, fs, host, redaction
+from .contracts import (MAX_FILE, MAX_JSON_DEPTH, MODE_FULL, Outcome, ToolError, ToolSpec,
+                        check_json_budget, object_schema, validate_arguments)
 
 _SUFFIXES = frozenset(('.json', '.ini', '.toml', '.yaml', '.yml', '.conf', '.cfg'))
 _SHA256 = re.compile(r'[0-9a-fA-F]{64}\Z')
 _WRITE_LOCK = threading.Lock()
 _TEMP_FLAGS = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
                | getattr(os, 'O_CLOEXEC', 0))
+
+
+def _has_marker(node, depth=0):
+    """出站占位符是保留标记；已解码字符串中的命中（含 JSON 转义还原）都拒绝。"""
+    if depth > MAX_JSON_DEPTH:
+        raise OverflowError('JSON depth budget exceeded')
+    if type(node) is str:
+        return redaction.MARKER.casefold() in node.casefold()
+    if type(node) is dict:
+        return any(_has_marker(key, depth + 1) or _has_marker(value, depth + 1)
+                   for key, value in node.items())
+    if type(node) is list:
+        return any(_has_marker(item, depth + 1) for item in node)
+    return False
 
 
 def _snapshot(ctx, generation=None):
@@ -86,13 +100,14 @@ def _replace(ctx, parent, name, content, expected, generation, before_replace=No
     if revision != expected:
         raise ToolError('Configuration revision mismatch; read the complete file again')
     _snapshot(ctx, generation)
-    fs.authorize_path(ctx, os.path.join(parent.path, name), write=True)
+    # 策略复核绑定同一目录句柄：authorize_rel 复核已开目录身份，拒绝父目录被按名替换。
+    fs.authorize_rel(parent, name, write=True)
     temp = '.cockpit-' + secrets.token_hex(16) + '.tmp'
     temp_fd = None
     replaced = False
     try:
         temp_fd = fs.open_file(temp, _TEMP_FLAGS, 0o600, dir_fd=parent, directory=False)
-        fs.authorize_path(ctx, os.path.join(parent.path, temp), write=True)
+        fs.authorize_rel(parent, temp, write=True)
         offset = 0
         while offset < len(content):
             written = fs.write(temp_fd, content[offset:])
@@ -110,7 +125,8 @@ def _replace(ctx, parent, name, content, expected, generation, before_replace=No
             raise ToolError('Configuration staging file changed')
         if before_replace is not None:
             before_replace()
-        fs.authorize_path(ctx, os.path.join(parent.path, name), write=True)
+        # 发布前的最后一次路径策略复核仍在同一目录句柄上；被换出的目录在此被拒绝。
+        fs.authorize_rel(parent, name, write=True)
         _snapshot(ctx, generation)
         # shortcut: 最后复核与 replace 不是跨进程 CAS；需外部协作锁时再升级协议。
         fs.replace(temp, name, src_dir_fd=parent, dst_dir_fd=parent)
@@ -161,11 +177,17 @@ def cockpit_plugin_file_update(ctx, args):
         content = args['content'].encode('utf-8', 'strict')
         if len(content) > MAX_FILE:
             raise ToolError('Configuration content is too large')
+        if redaction.MARKER.casefold() in args['content'].casefold():
+            raise ToolError('Configuration content contains a reserved redaction placeholder')
         if relative.lower().endswith('.json'):
             # 解码前先限制嵌套与节点数，不依赖宿主的 recursionlimit。
             check_json_budget(args['content'])
-            json.loads(args['content'], object_pairs_hook=config._unique,
-                       parse_constant=config._bad_constant, parse_float=str, parse_int=str)
+            document = json.loads(args['content'], object_pairs_hook=config._unique,
+                                  parse_constant=config._bad_constant, parse_float=str,
+                                  parse_int=str)
+            # 转义形式（如 \u005B）在解析后才现形；对解码后的字符串/键/列表统一复核。
+            if _has_marker(document):
+                raise ToolError('Configuration content contains a reserved redaction placeholder')
     except (UnicodeError, ValueError, OverflowError, RecursionError):
         raise ToolError('Configuration content is not valid UTF-8 or strict JSON') from None
     fs.require()

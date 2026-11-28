@@ -943,6 +943,27 @@ class DataPaginationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(data.get('next_cursor'))
         self.assertFalse(data.get('paged', False))
 
+    async def test_complete_read_sha256_dropped_only_when_content_cleaned(self):
+        for modern_era in (False, True):
+            with self.subTest(modern_era=modern_era):
+                dirty = b'{"password":"leak-secret"}'
+                path = self.namespace / 'dirty.json'
+                path.write_bytes(dirty)
+                await self.start(modern_era=modern_era)
+                result, wire = await self.read(path.name)
+                self.assertFalse(result['isError'], result['structuredContent'])
+                data = result['structuredContent']
+                self.assertEqual(data['content'], '{"password":"[REDACTED]"}')
+                self.assertNotIn('sha256', data)
+                self.assertNotIn(hashlib.sha256(dirty).hexdigest().encode(), wire)
+                self.assertFalse(data.get('paged', False))
+                clean = b'{"enabled":true}'
+                path.write_bytes(clean)
+                result, _ = await self.read(path.name)
+                data = result['structuredContent']
+                self.assertEqual(data['content'], clean.decode())
+                self.assertEqual(data['sha256'], hashlib.sha256(clean).hexdigest())
+
     async def test_clean_json_view_continues_in_both_profiles_and_eras(self):
         source = {'body': '界' * 100000, 'access_token': 'field-only-secret'}
         path = self.namespace / 'large.json'

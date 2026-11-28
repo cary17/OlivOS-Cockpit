@@ -715,6 +715,38 @@ class AccountToolsTests(unittest.TestCase):
         self.assertEqual((retained / 'account.json').read_bytes(), self.original)
         self.assertEqual(list(retained.glob('.cockpit-*.tmp')), [])
 
+    @unittest.skipUnless(os.name == 'posix', 'POSIX rename-based parent swap probe')
+    def test_account_parent_replaced_by_name_before_publication_is_rejected(self):
+        """发布前把 conf 改名并换入真实同名目录：同句柄复核拒绝，存档零突变。"""
+        moved = self.root / 'old-conf'
+        real_replace = file_write._replace
+        completed = []
+
+        def replace_with_swap(ctx, parent, name, content, expected, generation, before_replace=None):
+            def swap_before_publish():
+                if before_replace is not None:
+                    before_replace()
+                if not completed:
+                    completed.append(True)
+                    # 当前 conf 移走，原路径换入真实同名目录，使按名解析继续成功。
+                    self.conf.rename(moved)
+                    self.conf.mkdir()
+                    (self.conf / 'account.json').write_bytes(self.original)
+
+            return real_replace(ctx, parent, name, content, expected, generation,
+                                before_replace=swap_before_publish)
+
+        with patch.object(file_write, '_replace', replace_with_swap):
+            self.rejects(self.update)
+        self.assertEqual(completed, [True])
+        # 未执行 replace：backup（原 conf）内容不变，替换目录内容也不变。
+        self.assertEqual((moved / 'account.json').read_bytes(), self.original)
+        self.assertEqual(list(moved.glob('.cockpit-*.tmp')), [])
+        self.assertEqual((self.conf / 'account.json').read_bytes(), self.original)
+        (self.conf / 'account.json').unlink()
+        self.conf.rmdir()
+        moved.rename(self.conf)
+
     def test_replace_failure_cleanup_and_directory_sync_reports_actual_persisted_state(self):
         with patch.object(fs, 'replace', side_effect=OSError('PRIVATE-SECRET')):
             self.rejects(self.update)

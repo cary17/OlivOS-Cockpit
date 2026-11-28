@@ -79,7 +79,8 @@ def cockpit_accounts_update(ctx, args):
         parent = fs.open_root(os.path.dirname(path), context=ctx)
         try:
             name = os.path.basename(path)
-            fs.authorize_path(ctx, path, write=True)
+            # 与 _replace 相同：策略绑定同一目录句柄，父目录被按名替换时拒绝。
+            fs.authorize_rel(parent, name, write=True)
             document, revision, original = account_tools._read(parent, name)
             basis, patch_revision = boot_revision
             boot_stamps = ([basis[1]] if basis[0] == 'disk' else [])

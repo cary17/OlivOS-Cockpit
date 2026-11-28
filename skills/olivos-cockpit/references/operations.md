@@ -36,8 +36,8 @@
 
 工具：`cockpit_plugin_file_update`；必填 `namespace/path/expected_sha256/content`。
 
-1. 用 `cockpit_data` 完整、未分页读取目标，取得该次原文 sha256。
-2. 确认内容足以无损编辑。若正文被遮盖、截断或只有分页脱敏片段，停止整文件回写；请维护者在本地安全编辑，不索取被遮盖的凭据。
+1. 用 `cockpit_data` 读取目标。只有正文完整、未分页且未被改写时才会返回原文 `sha256`。
+2. 确认内容足以无损编辑。无 `sha256`、正文被遮盖或截断，或只有分页片段时，停止整文件回写。服务端拒绝脱敏占位符 `[REDACTED]`；不要对脱敏正文另算摘要或复用旧摘要，请维护者在本地安全编辑，不索取凭据或要求关闭脱敏。
 3. 只按用户要求编辑已有 UTF-8 配置。后缀限 `.json/.ini/.toml/.yaml/.yml/.conf/.cfg`；不创建新文件，不写源码、可执行文件、OPK 或本插件控制数据。OPK 安装是 `cockpit_plugin_install` 的专用例外，见 §8；OPK 删除是 `cockpit_plugin_delete` 的专用例外，见 §9；普通文件工具始终不写插件包。
 4. 用同一完整读取的修订作为 expected_sha256 提交。修订冲突后先重读、重新核对改动，不只是换个新 SHA 重发旧内容。
 5. `persisted: true` 仅说明持久化；目标插件是否热加载需额外证据。目录同步失败可能返回 durability=unknown。

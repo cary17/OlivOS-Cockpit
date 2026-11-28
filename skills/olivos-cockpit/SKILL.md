@@ -94,7 +94,7 @@ metadata:
 {"name":"cockpit_data","arguments":{"namespace":"target_plugin","mode":"read","path":"config.json","cursor":"<上一页返回的next_cursor原值>"}}
 ```
 
-以上 namespace/path/cursor 是调用示意，必须替换为实际目标和服务返回的值。`cockpit_data` 分页片段没有可用于整文件回写的原始 SHA，末页也不是全文；拼接得到的是脱敏视图，不一定是磁盘原文。
+以上 namespace/path/cursor 是调用示意，必须替换为实际目标和服务返回的值。`cockpit_data` 分页片段（包括末页）和正文被脱敏改写的全文都不返回可用于整文件回写的原始 SHA；拼接得到的是脱敏视图，不一定是磁盘原文。
 
 账号存档使用另一套 offset/limit 分页，不使用数据游标：
 

@@ -568,6 +568,8 @@ def _encode_data_page(body, modern, status, headers, known, policy, page):
 
     ident = body.get('id')
     if page.complete_file and state is None:
+        if clean_text != raw_text:
+            clean_data.pop('sha256', None)
         try:
             full_body = _page_body(ident, clean_data, modern, cleaner.changed)
             full_text = dumps(full_body)
