@@ -6,6 +6,7 @@ import os
 import stat
 import struct
 import sys
+import threading
 import unicodedata
 import zipfile
 
@@ -21,6 +22,7 @@ _ZIP64_EOCD = b'PK\x06\x06'
 _ZIP64_LOCATOR = b'PK\x06\x07'
 _CENTRAL_SIG = b'PK\x01\x02'
 _EOCD_SEARCH = 65535 + 22
+PACKAGE_LOCK = threading.Lock()
 
 
 _WINDOWS = os.name == 'nt'
@@ -505,15 +507,20 @@ def _relative_names(rel):
     return [_component(part) for part in parts if part not in ('', '.')]
 
 
-def authorize_rel(dir_fd, rel, write=False):
+def authorize_rel(dir_fd, rel, write=False, *, package_write=False):
     """不要求目标存在：只校验相对路径与当前策略，返回绝对路径供调用方发布。"""
     require()
     names = _relative_names(rel)
     context = getattr(dir_fd, 'context', None)
     path = None
+    roots = getattr(dir_fd, 'roots', None)
+    if package_write and (not write or context is None or len(names) != 1
+                          or roots != (getattr(dir_fd, 'path', None),)):
+        raise ToolError('Plugin package write requires the host package root')
     if isinstance(dir_fd, _FD):
-        path = _path_policy(context, os.path.join(dir_fd.path, *names), write=write,
-                            roots=getattr(dir_fd, 'roots', None))
+        # 自更新已在专用入口鉴权；仍按写操作核对路径别名。
+        path = _path_policy(context, os.path.join(dir_fd.path, *names),
+                            write=write and not package_write, roots=roots)
     _check_fd(dir_fd)
     if path is not None:
         target = None

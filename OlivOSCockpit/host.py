@@ -9,6 +9,7 @@ from itertools import islice
 from .contracts import (
     MAX_ENTRIES,
     MODE_FULL,
+    VERSION,
     Outcome,
     ToolSpec,
     failure,
@@ -305,6 +306,8 @@ def _status(ctx, args):
     if bots is not None and allowed(ctx, REAL_ACCOUNT_READ):
         configured = len(bots)
     return Outcome({
+        'cockpit_version': VERSION,
+        'profile': ctx.permission_mode,
         'python': platform.python_version(),
         'olivos_version': 'unknown' if version is None else version,
         'olivos_svn': 'unknown' if svn is None else svn,
@@ -337,8 +340,8 @@ TOOLS = (
     ToolSpec(
         name='cockpit_status',
         description=(
-            'Host and plugin loader overview: Python and OlivOS versions, '
-            'loaded plugin namespaces, and configured account count.'
+            'Host and plugin loader overview: running Cockpit version and edition, Python '
+            'and OlivOS versions, loaded plugin namespaces, and configured account count.'
         ),
         schema=object_schema(),
         handler=_status,

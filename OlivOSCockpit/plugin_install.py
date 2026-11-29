@@ -15,7 +15,6 @@ import os
 import re
 import secrets
 import stat
-import threading
 import time
 import zipfile
 
@@ -50,7 +49,7 @@ _WRITE_FAILED = 'Plugin package installation failed safely'
 _UNSAFE_ENTRY = 'Invalid package entry'
 _INVALID_PACKAGE = 'Invalid package'
 
-_LOCK = threading.Lock()
+_LOCK = fs.PACKAGE_LOCK
 _UPLOAD = None
 
 

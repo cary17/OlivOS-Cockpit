@@ -10,7 +10,7 @@ OlivOS 的 MCP 调试工具。以 OPK 插件形态运行在 OlivOS 插件加载�
 
 **开发源码基线**：每次开始开发前，按 §8.0 自动查询上游最新公开 Release；正式版和测试版一起按发布时间选择，以对应 commit 的源码为本次开发基线，不能把下面的历史审阅版本当作永久开发目标。
 
-**当前已审阅基线**：OlivOS Release **1.0.2-beta.3**，commit [`c6a99fc2a3b4`](https://github.com/OlivOS-Team/OlivOS/tree/c6a99fc2a3b4cc7dd1ea8e7b6fe762b7bee7c7d4)（2026-11-28 重新核实仍为最新发布版）。对该版本的完整静态阅读台账为仓库根目录的 `interfaces.json`（分区与计数见 docs/reference.md §1）。
+**当前已审阅基线**：OlivOS Release **1.0.2-beta.3**，commit [`c6a99fc2a3b4`](https://github.com/OlivOS-Team/OlivOS/tree/c6a99fc2a3b4cc7dd1ea8e7b6fe762b7bee7c7d4)（2026-11-29 重新核实仍为最新发布版）。对该版本的完整静态阅读台账为仓库根目录的 `interfaces.json`（分区与计数见 docs/reference.md §1）。
 
 **发布版本约定**：Full / Lite 两个 OPK 与配套 skill 使用同一发布版本；`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。任何插件能力、工具 schema、权限或失败语义变更，必须在同一变更中同步 skill 的功能路由与使用指引（`skills/olivos-cockpit/`），并保持现有构建/测试中的版本一致性与 Lite 物理剔除校验。
 
@@ -177,12 +177,13 @@ Full 插件安装        默认关闭；需要 full_real_account_write + 独立�
 Full 插件删除        默认关闭；需要 full_real_account_write + 独立的 full_plugin_delete 同时开启
 Full 底层能力        需要 full_real_account_write + full_low_level_access 同时开启
 Lite 真实账号读      默认关闭；开启 lite_real_account_read 后才允许文件与账号读取
-Lite 写入口          cockpit_terminal_input（虚拟终端输入），不受上述开关约束
+两版显式自更新       cockpit_self_update，仅从官方 Release 替换自身 OPK，不受上述开关约束；默认不跨档
+Lite 另一写入口      cockpit_terminal_input（虚拟终端输入），不受上述开关约束
 ```
 
-发送、重载、插件配置/配置文件更新和账号存档更新绑定 `real_account_write`；插件安装另需独立的 `full_plugin_install`（缺省 `false`，旧配置缺该字段仍有效），插件删除另需独立的 `full_plugin_delete`（缺省 `false`，旧配置缺该字段仍有效），均不与底层开关合并。`cockpit_proc_get` 与 `cockpit_intercept_rules` 绑定 `low_level_access`，同时要求 Full 写与底层开关。敏感 handler 内与提交前均复核权限/请求代次，不将 `readOnlyHint` 当授权。`cockpit_terminal_input` 不使用真实写开关，是 Lite 唯一写入口。虚拟终端不是沙箱：被触发插件仍可能写真实文件/数据库、访问网络或产生其他副作用。
+发送、重载、插件配置/配置文件更新和账号存档更新绑定 `real_account_write`；插件安装另需独立的 `full_plugin_install`（缺省 `false`，旧配置缺该字段仍有效），插件删除另需独立的 `full_plugin_delete`（缺省 `false`，旧配置缺该字段仍有效），均不与底层开关合并。`cockpit_proc_get` 与 `cockpit_intercept_rules` 绑定 `low_level_access`，同时要求 Full 写与底层开关。敏感 handler 内与提交前均复核权限/请求代次，不将 `readOnlyHint` 当授权。`cockpit_terminal_input` 不使用真实写开关。虚拟终端不是沙箱：被触发插件仍可能写真实文件/数据库、访问网络或产生其他副作用。两版共用 `cockpit_release_info`（只读发行查询）和 `cockpit_self_update`（显式 `confirm: true`，只有明确指定不同的 `target_profile` 才允许跨档）；连接、查询和生命周期回调不触发更新。
 
-控制目录、`denied_paths`、OlivOS 运行数据范围之外的路径及宿主源码写入属于最高禁令。普通文件读取限于日志、插件包元数据与其他插件数据 namespace；Full 文件更新另限已有非执行文本配置，账号存档另从磁盘启动配置解析。宿主源码与本插件控制数据始终不可写；普通文件工具也不写插件包。Full 专用的两个窄例外是 `cockpit_plugin_install`（安装新包或替换**同 namespace** 的现有包）和 `cockpit_plugin_delete`（删除顶层 OPK，可选清理 `数据根/<清单 namespace>`）。均拒绝路径外目标、控制数据与 Cockpit 自身包。数据根与插件包根只来自受信任宿主上下文，MCP 请求不能扩根。写入格式、提交后核验与运行生效边界见 [受限写入与入站规则](docs/reference.md#4-受限写入与入站规则)。
+控制目录、`denied_paths`、OlivOS 运行数据范围之外的路径及宿主源码写入属于最高禁令。普通文件读取限于日志、插件包元数据与其他插件数据 namespace；Full 文件更新另限已有非执行文本配置，账号存档另从磁盘启动配置解析。宿主源码与本插件控制数据始终不可写；普通文件工具也不写插件包。Full 专用的两个窄例外是 `cockpit_plugin_install`（安装新包或替换**同 namespace** 的现有包）和 `cockpit_plugin_delete`（删除顶层 OPK，可选清理 `数据根/<清单 namespace>`）。均拒绝路径外目标、控制数据与 Cockpit 自身包。两版的 `cockpit_self_update` 是仅写自身现有 OPK 的独立窄例外，固定 GitHub 仓库、目标档位附件和宿主包根，保留唯一现有 OPK 文件名，不接受上传字节或客户端路径；只在已验证落盘、完整回执且授权仍有效后尝试重载。数据根与插件包根只来自受信任宿主上下文，MCP 请求不能扩根。写入格式、提交后核验与运行生效边界见 [受限写入与入站规则](docs/reference.md#4-受限写入与入站规则)。
 
 ### 2.7 出站脱敏
 
@@ -416,7 +417,7 @@ TLS 终止              本项目不做；需要时由外部反向代理承担
 - 静态工具表：现代规范要求 `tools/list` 不随连接变化且顺序确定。运行时拿不到某个能力也不从列表删工具，调用返回 `isError: true`；未完成安全绑定的接口只在内部台账登记，二者不可混淆。全部工具名以 `cockpit_` 开头，定义按名称确定性排序。
 - `interfaces.json` 的 candidate 是固定源码审阅分类，不等于公开执行表。只有实际安全绑定进入 `tool_bindings` / registry 的名称对客户端可见；未绑定项不展示、不接受猜名调用，不发布永久失败的候选占位工具。hidden/blocked/internal（进程终止、线程强停、账号保存、消息反射等）只内部分类。
 - `catalog_tools.py` 是历史/审计候选快照，**永不并入运行注册表**，两个构建都不导入。
-- Lite 物理剔除：Lite 归档不含 `full_only.py`、`adapter_tools.py`、`file_write.py`、`account_write.py`、`intercept.py`、`plugin_install.py`、`plugin_delete.py` 及插件安装/删除实现，不通过运行时开关隐藏 Full 实现；共享的 `cockpit_terminal_input` 是 Lite 唯一非只读工具。`cockpit_plugin_install` 仅 Full，且需 `full_real_account_write` 与独立默认关闭的 `full_plugin_install` 双授权；`cockpit_plugin_delete` 仅 Full，且需 `full_real_account_write` 与独立默认关闭的 `full_plugin_delete` 双授权。
+- Lite 物理剔除：Lite 归档不含 `full_only.py`、`adapter_tools.py`、`file_write.py`、`account_write.py`、`intercept.py`、`plugin_install.py`、`plugin_delete.py` 及插件安装/删除实现，不通过运行时开关隐藏 Full 实现；共享的 `cockpit_terminal_input` 和 `cockpit_self_update` 是 Lite 仅有的非只读工具。`cockpit_plugin_install` 仅 Full，且需 `full_real_account_write` 与独立默认关闭的 `full_plugin_install` 双授权；`cockpit_plugin_delete` 仅 Full，且需 `full_real_account_write` 与独立默认关闭的 `full_plugin_delete` 双授权。
 - 日志与插件数据只在 §3.2 的允许路径和 §2.3 的资源上限内读取，截断必须标记。所有发往客户端的应用值在统一响应构造边界按 §2.7 脱敏，两版同策略、无绕过参数；覆盖工具结果、正文、错误和降级路径。
 - 脱敏仅生成副本，不能改变宿主数据、文件或 SDK 原始参数；工具的文本与结构化结果必须来自同一份干净数据。必须区分应用值与协议信封/schema，保留必要的请求 ID、错误码、会话头及操作句柄。已知凭据只从 `api_key` 和宿主字段白名单有界采集，不反射补搜或记录原值。脱敏失败、超限或编码失败只能返回固定安全错误/截断并禁止 after_send，不得回退原文；CancelledError 继续按 §2.1 传播。
 - 用户选择保留规则脱敏后的正文，而非隐藏全部未知内容。不能把未命中规则等同于无敏感信息：无标签或未知格式的个人信息、业务秘密仍可能漏识别，原始磁盘内容也未被修改。
@@ -576,12 +577,15 @@ bots           无可靠适配器状态时 connection 为 'unknown'，断线账�
                关闭脱敏仍做 JSON/限额校验；未知业务秘密可能漏识别
                原始事件仅覆盖 run_plugin 转换前白名单字段，不宣称流量全覆盖
                异常/超限无原文降级、不执行 after_send；静态协议响应不依赖宿主凭据快照
-工具集         Full 63 个、Lite 35 个（以注册表导出为准）；全部以 cockpit_ 开头
-               Lite 包内与 Full 共用 cockpit_terminal_input，但不含
-               full_only / adapter_tools / file_write / account_write / intercept / 安装实现的任何代码
+工具集         Full 65 个、Lite 37 个（以注册表导出为准）；全部以 cockpit_ 开头
+               Lite 与 Full 共享虚拟终端和自更新，但不含 Full 专用的安装、删除和其他写模块
                未安全绑定的 candidate 及 hidden/blocked 只内部登记，不列出且猜名调用失败
                tool_bindings 与 Full/Lite registry、handler、测试文件一致；动态声明不遗漏
                运行时能力缺失时工具仍在表中，调用返回 isError: true
+Cockpit 自更新 两代连接元数据公开档位；cockpit_status 区分 Cockpit 与宿主软件版本
+               同版本同档位无操作；显式跨档含同版本；指定旧版本才可回退；无后台更新或查询写入
+               仅替换宿主已存在的唯一 OPK；核对运行清单与固定仓库目标档位附件，失败关闭
+               下载/校验/落盘失败分阶段返回；完整回执之后才尝试重载并在重连后核实
 权限           Full 真实写默认关闭；适配器发送被拒，开启 full_real_account_write 后放行
                low_level 需要 full_real_account_write + full_low_level_access 同时开启
                插件安装需要 full_real_account_write + full_plugin_install 同时开启；Lite 无实现

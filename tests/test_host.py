@@ -198,6 +198,8 @@ class StatusTests(unittest.TestCase):
         data = host.TOOLS[0].handler(ctx, {}).data
         self.assertEqual(data['olivos_version'], 'unknown')
         self.assertEqual(data['olivos_svn'], 'unknown')
+        self.assertEqual(data['cockpit_version'], host.VERSION)
+        self.assertEqual(data['profile'], ctx.permission_mode)
         self.assertEqual(data['plugins']['namespaces'], ['A', 'B'])
         self.assertEqual(data['configured_bot_count'], 2)
         self.assertEqual(data['root'], '/tmp/root')

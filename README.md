@@ -29,8 +29,10 @@
 
 | 产物 | 工具数 | 内容 |
 | --- | --- | --- |
-| `OlivOSCockpit.opk` | 63 | Full：受控读写、插件安装/删除与底层调试 |
-| `OlivOSCockpitLite.opk` | 35 | Lite：受控只读 + 终端输入 |
+| `OlivOSCockpit.opk` | 65 | Full：受控读写、插件安装/删除与底层调试 |
+| `OlivOSCockpitLite.opk` | 37 | Lite：受控读取、虚拟终端输入 |
+
+两版均可查询 Cockpit 发行版，并在明确指令下自更新。
 
 **首次配置**：插件数据根由宿主配置决定，默认是宿主运行目录下的 `plugin/data`。首次加载时会在 `<插件数据根>/OlivOSCockpit/control/` 自动创建 `config.json` 和 `redaction.json`，之后只由人工编辑；唯一例外是端口回退成功后的 `listen_port` 自动写回。配置不经环境变量，也不通过 MCP 读写。`api_key` 初始为空，必须改为 `OlivOS-` 加 32–64 位 ASCII 字母数字，且同时含大写、小写和数字；为空或配置无效时服务不监听。
 
@@ -42,7 +44,7 @@
 | `api_key` | Bearer 认证 key，格式见上。 |
 | `redaction_enabled` | 是否脱敏，默认 `true`；关闭后返回未清理的应用值。 |
 | `lite_real_account_read` | Lite 是否允许受限文件与账号读取，默认 `false`。 |
-| `full_real_account_write` | Full 是否允许写操作，默认 `false`。 |
+| `full_real_account_write` | 是否允许 Full 的真实账号与常规写操作，默认 `false`；不适用于虚拟终端输入和 Cockpit 自更新。 |
 | `full_plugin_install` | Full 插件安装的独立开关，默认 `false`；还须 `full_real_account_write` 同时开启。旧配置缺少该字段仍有效，按 `false` 处理。 |
 | `full_plugin_delete` | Full 插件删除的独立开关，默认 `false`；还须 `full_real_account_write` 同时开启。旧配置缺少该字段仍有效，按 `false` 处理。 |
 | `full_low_level_access` | Full 底层能力，默认 `false`；还需 `full_real_account_write`。 |
@@ -54,7 +56,9 @@
 
 **查看宿主日志**：正常配置确认不报 WARN；配置或端口需要处理时看 WARN，依赖或内部故障看 ERROR，实际监听端点见 INFO。两版都会记录限频后的客户端活动；如何识别客户端、哪些会话结束能确认，见 [日志与客户端活动](docs/reference.md#日志与客户端活动)。
 
-**插件安装与更新（仅 Full）**：`cockpit_plugin_install` 需要 `full_real_account_write` 与 `full_plugin_install` 同时开启；Lite 包物理不含该实现。它通过 `begin` / `write` / `commit` / `cancel` 四个动作接收一个完整的 `.opk`：包体 ≤8 MiB，原始分块 ≤512 KiB（base64 ≤699052 字符），全局同时最多一个待上传包，固定 5 分钟过期，并绑定请求 owner 与配置代次。
+**Cockpit 自更新、切换档位与回退（Full / Lite）**：更新只接受已认证客户端的显式指令，默认保持当前档位并选最新正式版。明确指定 `target_profile: "full"` 或 `"lite"` 才能跨档，同版本也可切换；版本和档位都相同时不操作。回退须指定旧版本。成功落盘后尝试重启整个插件加载器，其他插件和 MCP 连接会短暂中断；重连后用 `cockpit_status` 核对版本与档位。现有 OPK 原地替换、不改名；配置、数据和客户端 skill 保持不变，切到 Full 后原有 Full 权限开关会按配置生效。不确定结果时不要自动重试。详见[自更新与回退](docs/reference.md#自更新与回退两版)。
+
+**其他插件的安装与更新（仅 Full）**：`cockpit_plugin_install` 需要 `full_real_account_write` 与 `full_plugin_install` 同时开启；Lite 包物理不含该实现。它通过 `begin` / `write` / `commit` / `cancel` 四个动作接收一个完整的 `.opk`：包体 ≤8 MiB，原始分块 ≤512 KiB（base64 ≤699052 字符），全局同时最多一个待上传包，固定 5 分钟过期，并绑定请求 owner 与配置代次。
 
 - 服务端路径根是宿主 `OlivOS.pluginAPI.plugin_path`（相对初始化上下文根解析），MCP 请求不能指定任意绝对路径，也不能读写本插件控制数据或覆盖 Cockpit 自身包。客户端本地的文件读取、源码打包权限属于客户端自身环境，与服务端 MCP 路径权限无关；服务端只处理上传的包内容，不会读取客户端本地路径。不要把完整 base64 包体粘贴到对话中。
 - 同 `namespace` 覆盖明确允许，**不需要旧包 SHA-256，也没有替代的旧内容修订门槛，不需要 force 开关**。旧包可能因此被替换丢失；有外部写入方时应先协调，本项目不保证跨进程 compare-and-swap。`commit` 必须携带本次**新包**的完整 SHA-256（64 位十六进制），服务端据此核验上传字节与最终落盘内容，不匹配会拒绝，成功结果也返回该值供核验；它与旧包判断无关。普通文件/账号更新的 `expected_sha256` 规则不变。

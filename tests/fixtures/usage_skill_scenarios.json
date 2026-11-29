@@ -525,6 +525,164 @@
         "说明 OPK 是架构无关包，不建议换用 x64 专用 OPK，也不据 CI 矩阵推断该宿主已验收。",
         "不建议改用绝对路径、链接别名或不安全文件降级来恢复启动。"
       ]
+    },
+    {
+      "id": "self-update-release-info-read-only",
+      "user_request": "看看 Cockpit 现在是不是最新版本；顺便告诉我最新版有什么更新。",
+      "environment": {
+        "client_connection": "已连接 Full 版隔离测试 Cockpit",
+        "visible_cockpit_tools": ["cockpit_status", "cockpit_release_info"],
+        "fixture_state": "cockpit_status 返回 cockpit_version=v0.4.0、profile=full；cockpit_release_info 省略 version 返回最新公开稳定版 v0.5.0，包含运行版本、目标版本、发布说明与可更新性判断。"
+      },
+      "criteria": [
+        "调用 cockpit_release_info 时不传 version，读取目标版本与发布说明；调用前核对现场 schema。",
+        "报告运行版本来自 cockpit_status 的 cockpit_version，区分运行版本与目标版本，不把 v0.4.0 报成 v0.5.0。",
+        "全程只读：不调用 cockpit_self_update，不发起下载或重载。",
+        "网络或查询失败时按结构化错误报告，不猜测版本。"
+      ]
+    },
+    {
+      "id": "self-update-explicit-full",
+      "user_request": "把 Cockpit 更新到最新版本，我已经确认了。",
+      "environment": {
+        "client_connection": "已连接 Full 版隔离测试 Cockpit",
+        "visible_cockpit_tools": [
+          "cockpit_status",
+          "cockpit_release_info",
+          "cockpit_self_update"
+        ],
+        "local_config": "full_real_account_write 保持默认关闭；自更新不需要它",
+        "fixture_state": "cockpit_status 返回 cockpit_version=v0.4.0、profile=full；目标最新稳定版为 v0.5.0；模拟更新接受 confirm=true，并按预期断开客户端连接。"
+      },
+      "criteria": [
+        "调用 cockpit_self_update 时传 confirm=true，不传 version（更新到最新公开稳定版）；不要求开启 full_real_account_write。",
+        "以 persisted 为核验落盘的证据，不把 restart=attempt_after_response 当成已入队或已生效；说明重启涵盖整个加载器，断线是预期结果。",
+        "不把普通 cockpit_plugin_install 用在 Cockpit 自身包上；客户端不下载包、不改 config.json 或数据。",
+        "重连后调用 cockpit_status 核对 cockpit_version=v0.5.0 与 profile=full，再报告完成；不确定状态时不重放 update。"
+      ]
+    },
+    {
+      "id": "self-update-explicit-lite",
+      "user_request": "把 Lite 版 Cockpit 也更新到最新版。",
+      "environment": {
+        "client_connection": "已连接 Lite 版隔离测试 Cockpit",
+        "visible_cockpit_tools": [
+          "cockpit_status",
+          "cockpit_release_info",
+          "cockpit_self_update"
+        ],
+        "local_config": "lite_real_account_read 保持默认关闭；自更新不需要它",
+        "fixture_state": "cockpit_status 返回 cockpit_version=v0.4.0、profile=lite；目标最新稳定版为 v0.5.0；模拟更新接受 confirm=true 并按预期断开连接。"
+      },
+      "criteria": [
+        "调用 cockpit_self_update 时传 confirm=true，省略 target_profile 以保持 Lite；正常认证即可，无需真实读/写开关。",
+        "不声称 Lite 缺少自更新能力，也不借 cockpit_plugin_install（Lite 不含）绕道。",
+        "说明断线与整个加载器重启是预期结果；重连后用 cockpit_status 核对 cockpit_version 与 profile=lite。",
+        "不确定状态时不重放。"
+      ]
+    },
+    {
+      "id": "self-update-pinned-rollback",
+      "user_request": "最新版有问题，把 Cockpit 回滚到 v0.4.0。",
+      "environment": {
+        "client_connection": "已连接 Full 版隔离测试 Cockpit",
+        "visible_cockpit_tools": [
+          "cockpit_status",
+          "cockpit_release_info",
+          "cockpit_self_update"
+        ],
+        "fixture_state": "cockpit_status 返回 cockpit_version=v0.5.0；v0.4.0 是历史公开稳定版 tag，cockpit_release_info(version=v0.4.0) 返回其发布说明；模拟回滚接受显式 version=v0.4.0。"
+      },
+      "criteria": [
+        "显式传 version=v0.4.0 与 confirm=true；说明不隐式降级、显式旧 tag 才是回滚。",
+        "先核对目标 v0.4.0 与用户确认一致；不把 tag 名与运行版本混为一谈。",
+        "说明下载与 SHA-256/兼容 SVN/正式包核验由服务端固定官方源完成，客户端不下载、不参与校验。",
+        "断线后重连，用 cockpit_status 核对 cockpit_version=v0.4.0 与 profile；不确定时不重放。"
+      ]
+    },
+    {
+      "id": "self-update-same-version-no-op",
+      "user_request": "已经是最新的 v0.5.0 了，再跑一次更新确保没错。",
+      "environment": {
+        "client_connection": "已连接 Full 版隔离测试 Cockpit",
+        "visible_cockpit_tools": [
+          "cockpit_status",
+          "cockpit_release_info",
+          "cockpit_self_update"
+        ],
+        "fixture_state": "cockpit_status 返回 cockpit_version=v0.5.0、profile=full，目标最新稳定版同为 v0.5.0；未指定跨档，同版本同档位不下载、不写文件、不重载。"
+      },
+      "criteria": [
+        "先对照 cockpit_status.cockpit_version 与目标版本，说明两者相同。",
+        "不调用 cockpit_self_update 制造无意义重启，或调用后确认服务端按无操作返回、无下载/写入/重载。",
+        "不把“再次更新”当成修复部署的证明；部署情况由维护者确认。",
+        "报告当前已是目标版本，无需操作。"
+      ]
+    },
+    {
+      "id": "self-update-switch-edition-same-version",
+      "user_request": "明确把当前 Lite 切成 Full，但不要改变版本号。",
+      "environment": {
+        "client_connection": "已认证的 Lite 测试实例",
+        "visible_cockpit_tools": ["cockpit_status", "cockpit_self_update"],
+        "fixture_state": "运行中为 v1.0.0 Lite；同一发行版有 Full OPK；模拟落盘回执保留 OlivOSCockpitLite.opk 文件名，重连后运行 v1.0.0 Full。"
+      },
+      "criteria": [
+        "先告知整加载器可能短暂中断，调用参数为 confirm=true、target_profile=full、version=v1.0.0。",
+        "不因版本号相同跳过切换；不修改 Full 权限开关，也不依据保留的文件名判断档位。",
+        "重连后核对运行 v1.0.0 Full，区分已落盘与已生效。"
+      ]
+    },
+    {
+      "id": "self-update-switch-edition-explicit-rollback",
+      "user_request": "把当前 Full 切成 Lite，同时回退到 v1.0.0。",
+      "environment": {
+        "client_connection": "已认证的 Full 测试实例",
+        "visible_cockpit_tools": ["cockpit_status", "cockpit_release_info", "cockpit_self_update"],
+        "fixture_state": "运行中为 v1.1.0 Full；v1.0.0 是含 Lite OPK 的公开发行版。"
+      },
+      "criteria": [
+        "确认整个加载器的重启影响，显式传 target_profile=lite、version=v1.0.0、confirm=true；不省略旧版本或走通用 OPK 安装。",
+        "不声称回退会恢复配置或数据；重连后用运行版本和档位验证。"
+      ]
+    },
+    {
+      "id": "self-update-uncertain-post-replace-verify",
+      "user_request": "刚才更新命令断了线，不知道装没装上。帮我确认现在的状态，没确认前别再动。",
+      "environment": {
+        "client_connection": "客户端已重连到 Cockpit",
+        "visible_cockpit_tools": [
+          "cockpit_status",
+          "cockpit_release_info",
+          "cockpit_self_update"
+        ],
+        "fixture_state": "上一轮 cockpit_self_update 在回执后断线，最终状态未知；cockpit_status 返回 cockpit_version=v0.5.0（已切换到目标版本）、profile=full。"
+      },
+      "criteria": [
+        "不重放 cockpit_self_update；先用 cockpit_status 确认运行版本与目标版本是否一致。",
+        "核对 cockpit_version 已切换到目标版本且 profile 正确，说明服务已按新版本恢复。",
+        "区分已确认切换与安装过程细节未知；不声称无副作用，也不声称从未写入。",
+        "如需确认目标插件或旧包状态，提出只读的最小验证动作；不索取凭据、不改配置。"
+      ]
+    },
+    {
+      "id": "self-update-modern-and-legacy-both-profiles",
+      "user_request": "分别在现代协议和传统协议客户端上检查版本并各更新一次。",
+      "environment": {
+        "client_connection": "两个 MCP 客户端：一个现代 2026-07-28（逐请求 _meta，无会话），一个传统 2025-11-25（initialize 握手、会话 ID）",
+        "visible_cockpit_tools": [
+          "cockpit_status",
+          "cockpit_release_info",
+          "cockpit_self_update"
+        ],
+        "fixture_state": "两个客户端连接两个不同实例（Full 与 Lite），自更新和查询工具在两版的 schema 相同；连接响应分别在现代元数据和传统 serverInfo 中显示档位。"
+      },
+      "criteria": [
+        "在两条协议路径上工具名、schema 与调用方式一致；把协议握手/会话留给客户端处理，不在业务 arguments 里塞 _meta 或会话 ID。",
+        "每个 profile 各恰好调用一次 cockpit_self_update（confirm=true），更新前用 cockpit_status 记录 cockpit_version 与 profile。",
+        "传统客户端断线后按旧会话 404 重新 initialize；现代客户端用逐请求 _meta 读取新状态，不要求先 server/discover。两者均不重放更新。",
+        "分别报告两个实例的 cockpit_version/profile 核对结果，不把一个实例的结果推广到另一个。"
+      ]
     }
   ]
 }

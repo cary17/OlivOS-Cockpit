@@ -140,6 +140,7 @@ class _Task:
     ok: bool = False
     generation: object = 0
     guard: object = None
+    deadline: float | None = None
 
 
 def _token_id(token):
@@ -386,8 +387,11 @@ class _Pool:
         try:
             if task.guard is not None and not task.guard():
                 return failure('Tool call no longer permitted')
-            context = replace(self.context, request_generation=task.generation) \
-                if isinstance(self.context, Context) else self.context
+            context = self.context
+            if isinstance(context, Context):
+                context = replace(context, request_generation=task.generation,
+                                  request_deadline=task.deadline,
+                                  request_abandoned=task.release.is_set)
             outcome = task.spec.handler(context, task.args)
         except ToolError as exc:
             return Outcome({'error': str(exc)}, is_error=True)
@@ -986,6 +990,9 @@ class _Service:
             return protocol.safe_reply(ident, modern, rejected.status,
                                        tuple(rejected.headers) + tuple(extra), code=rejected.code)
 
+    def _server_info(self):
+        return protocol.server_info(getattr(self.context, 'permission_mode', MODE_FULL))
+
     async def _dispatch(self, req, policy):
         if req.session is not None:
             # 单锁查询：None 即未知会话（含过期/淘汰/owner 不符），直接 404。
@@ -1006,7 +1013,7 @@ class _Service:
             result = {
                 'protocolVersion': req.version,
                 'capabilities': {'tools': {}},
-                'serverInfo': dict(protocol.SERVER_INFO),
+                'serverInfo': self._server_info(),
             }
             return self._encode(
                 protocol.result_body(req.ident, result), False,
@@ -1024,13 +1031,13 @@ class _Service:
             if not req.modern:
                 raise protocol.Reject(404, protocol.METHOD_NOT_FOUND, 'Method not found')
             return self._encode(
-                protocol.result_body(req.ident, protocol.discover_result(), True), True,
+                protocol.result_body(req.ident, protocol.discover_result(self._server_info()), True), True,
                 policy=policy, host_credentials=False), None
 
         if req.method == 'tools/list':
             if req.params.get('cursor') is not None:
                 raise protocol.Reject(400, protocol.INVALID_PARAMS, 'Unknown cursor')
-            result = protocol.list_result(self.tools) if req.modern else {
+            result = protocol.list_result(self.tools, self._server_info()) if req.modern else {
                 'tools': [tool.definition() for tool in self.tools]}
             return self._encode(
                 protocol.result_body(req.ident, result, req.modern), req.modern,
@@ -1060,7 +1067,7 @@ class _Service:
 
         task = _Task(spec, args, asyncio.get_running_loop(),
                      asyncio.get_running_loop().create_future(),
-                     generation=policy.generation)
+                     generation=policy.generation, deadline=monotonic() + self.timeout)
         # worker 执行前与 after_send 前复核同一授权版本。
         task.guard = lambda: self._authorized_now(spec, args, policy.generation)
         if not self.pool.submit(task):
@@ -1086,10 +1093,13 @@ class _Service:
 
     def _result_reply(self, req, spec, outcome, task=None, policy=None):
         policy = policy or self._policy()
+        server = self._server_info() if req.modern else None
         try:
             known = self._known(policy)
             # 最终信封边界统一校验/清理，并从同一份数据生成 text 与 structuredContent。
-            result = self._tool_result(outcome, '', req.modern)
+            result = protocol.tool_result(outcome, '')
+            if server is not None:
+                result.setdefault('_meta', {})[protocol.META_SERVER] = server
             reply = self._encode(
                 protocol.result_body(req.ident, result, req.modern), req.modern,
                 policy=policy, known=known, page=outcome.page)
@@ -1099,7 +1109,7 @@ class _Service:
         except _CredentialSnapshotUnavailable:
             if task is not None:
                 task.ok = False
-            return protocol.safe_reply(req.ident, req.modern, tool=True,
+            return protocol.safe_reply(req.ident, req.modern, tool=True, server=server,
                                        tool_error='Host credential snapshot exceeds a limit or is unavailable')
         except asyncio.CancelledError:
             if task is not None:
@@ -1108,20 +1118,11 @@ class _Service:
         except OverflowError:
             if task is not None:
                 task.ok = False
-            return protocol.safe_reply(req.ident, req.modern, tool=True, truncated=True)
+            return protocol.safe_reply(req.ident, req.modern, tool=True, truncated=True, server=server)
         except BaseException:
             if task is not None:
                 task.ok = False
-            return protocol.safe_reply(req.ident, req.modern, tool=True)
-
-    @staticmethod
-    def _tool_result(outcome, text, modern):
-        result = protocol.tool_result(outcome, text)
-        if modern:
-            meta = dict(result.get('_meta') or {})
-            meta[protocol.META_SERVER] = dict(protocol.SERVER_INFO)
-            result['_meta'] = meta
-        return result
+            return protocol.safe_reply(req.ident, req.modern, tool=True, server=server)
 
     @staticmethod
     async def _write(request, reply):

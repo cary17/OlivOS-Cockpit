@@ -66,12 +66,14 @@ with tempfile.TemporaryDirectory() as directory:
     assert ('OlivOSCockpit.adapter_tools' in sys.modules) == (mode == 'full')
     assert ('OlivOSCockpit.plugin_install' in sys.modules) == (mode == 'full')
     assert ('OlivOSCockpit.plugin_delete' in sys.modules) == (mode == 'full')
+    explicit_shared_writes = {'cockpit_terminal_input', 'cockpit_self_update'}
+    assert {'cockpit_release_info', *explicit_shared_writes} <= names
     if mode == 'lite':
         assert names & FULL_ONLY == set()
-        assert {tool.name for tool in TOOLS if not tool.read_only} == {'cockpit_terminal_input'}
+        assert {tool.name for tool in TOOLS if not tool.read_only} == explicit_shared_writes
     else:
         assert FULL_ONLY <= names
-        assert all(tool.name == 'cockpit_terminal_input' or tool.required_permission in (
+        assert all(tool.name in explicit_shared_writes or tool.required_permission in (
             'real_account_write', 'low_level_access', 'plugin_install', 'plugin_delete')
             for tool in TOOLS if not tool.read_only)
     # 保持一个已占用端口，验证真实加载器回退后客户端使用回写的端口。

@@ -1,0 +1,40 @@
+# plugin-data
+
+读其他插件的数据 namespace 与受限写回。从已知目标 namespace 开始，不猜安装目录或绝对路径。
+
+## 读取与续读
+
+| 工具 | 参数 | 行为与边界 |
+|---|---|---|
+| `cockpit_data` | namespace 必填；可选 mode（list/read）、path、cursor | 列目录或读相对路径文件；只读文本/目录，不接受任意 offset。自动返回全文或首个安全分页；`paged: true` 且有顶层 `next_cursor` 时保持同一 namespace/path/mode 原样传回游标按顺序续读，不从正文提取同名字段、不自行生成、不并行跳页。每次源读取与响应有预算，超出返回截断标记 |
+
+```json
+{"name":"cockpit_data","arguments":{"namespace":"target_plugin","mode":"read","path":"config.json","cursor":"<上一页返回的next_cursor原值>"}}
+```
+
+游标约 5 分钟过期；文件修订、namespace/path、配置代次或清洗上下文变化后拒绝续读，从头重读，不混用两次读取的片段。
+
+- 分页片段（含末页）与被脱敏改写的全文都**不返回可用作整文件回写的原 `sha256`**；拼接得到的是脱敏视图，不一定是磁盘原文。
+- 目录列举超过单次上限会截断并标记；控制目录和本插件 namespace 永久拒绝。
+
+## 更新其他插件已有配置文件（仅 Full）
+
+### `cockpit_plugin_file_update`
+
+必填 `namespace/path/expected_sha256/content`；需 Full 真实写授权。
+
+1. `cockpit_data` 读目标：只有正文**完整、未分页、未被脱敏改写**时才返回原 `sha256`。无 `sha256`、正文被遮盖或截断、只有分页片段时停止整文件回写；服务端拒绝 `[REDACTED]` 占位符，不对脱敏正文另算摘要或复用旧摘要，改由维护者本地安全编辑。
+2. 只按用户要求编辑已有 UTF-8 配置；后缀限 `.json/.ini/.toml/.yaml/.yml/.conf/.cfg`。不创建新文件，不写源码、可执行文件、OPK 或本插件控制数据。OPK 安装/删除是 `cockpit_plugin_install` / `cockpit_plugin_delete` 的专用例外，普通文件工具始终不写插件包。
+3. `expected_sha256` 必须来自同次完整读取；修订冲突后先重读、重新核对改动，不是换新 SHA 重发旧内容。
+4. `persisted: true` 只说明持久化，目标插件是否热加载需额外证据；目录 fsync 失败可能返回 `durability: unknown`。
+5. “替换可能完成、最终状态无法确认”时：不报“原文件未变”，不自动回滚，不扫描删除同前缀 `.cockpit-*.tmp`；重新读取完整目标与原 patch 上下文再判定，新 SHA 不构成重放授权。预先存在的同前缀临时文件不会被清理。
+
+## 更新插件配置数据库（仅 Full）
+
+### `cockpit_plugin_config_set`
+
+必填 namespace、key、value，作用于宿主配置数据库，不是任意文件更新。
+
+- value 只支持 null、布尔、63-bit 范围整数、有限浮点与 ≤64 KiB 字符串；不接受对象/数组、SQL、pickle 或路径操作。
+- 只写原生标量键；旧值是二进制序列化存储值或无法核实时停止，不改走其他入口。
+- 没有公开的读取工具，不能编造；提交成功不等于已读回或运行生效。

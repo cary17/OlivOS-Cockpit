@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -83,8 +84,6 @@ class BuildTests(unittest.TestCase):
             with zipfile.ZipFile(path) as archive:
                 self.assertEqual(set(archive.namelist()), expected)
                 self.assertIn('olivos-cockpit/LICENSE', expected)
-                self.assertIn('olivos-cockpit/references/operations.md', expected)
-                self.assertIn('olivos-cockpit/references/tool-guide.md', expected)
                 self.assertEqual(archive.read('olivos-cockpit/LICENSE'),
                                  (ROOT / 'LICENSE').read_bytes())
                 for name in expected:
@@ -92,6 +91,10 @@ class BuildTests(unittest.TestCase):
                     self.assertFalse(raw.startswith(b'\xef\xbb\xbf'), name)
                     raw.decode('utf-8')
                 skill = archive.read('olivos-cockpit/SKILL.md').decode('utf-8').replace('\r\n', '\n')
+                linked = {'olivos-cockpit/' + ref
+                          for ref in re.findall(r'\]\((references/[\w-]+\.md)\)', skill)}
+                self.assertTrue(linked)
+                self.assertEqual(linked, {name for name in expected if '/references/' in name})
                 self.assertIn(f'metadata:\n  version: {RELEASE}', skill)
                 self.assertIn('OlivOSCockpit.opk', skill)
                 self.assertIn('OlivOSCockpitLite.opk', skill)
@@ -186,10 +189,12 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as clean
         assert ('OlivOSCockpit.' + full_module in sys.modules) == (not lite)
     assert 'OlivOSCockpit.catalog_tools' not in sys.modules
     assert {tool.name for tool in read_tools.TOOLS + account_tools.TOOLS} <= names
+    assert {'cockpit_release_info', 'cockpit_self_update'} <= names
     if lite:
         assert getattr(module.registry, 'MODE', MODE_FULL) == MODE_LITE
         assert names & FULL_ONLY == set()
-        assert {tool.name for tool in TOOLS if not tool.read_only} == {'cockpit_terminal_input'}
+        assert {tool.name for tool in TOOLS if not tool.read_only} == {
+            'cockpit_terminal_input', 'cockpit_self_update'}
         assert 'cockpit_accounts_update' not in names
         assert 'cockpit_plugin_file_update' not in names
         assert 'cockpit_intercept_rules' not in names
@@ -225,7 +230,8 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as clean
     assert template['api_key'] == ''
     assert not manager.snapshot().ready
     shutil.rmtree(package)
-    from OlivOSCockpit import protocol, redaction, service
+    from OlivOSCockpit import protocol, redaction, self_update, service
+    assert self_update.cockpit_self_update.__module__ == 'OlivOSCockpit.self_update'
     assert redaction.Cleaner().value({'password': 'secret'}) == {'password': '[REDACTED]'}
     reply = protocol.encode_reply(protocol.result_body(7, {'token': 'secret-value'}), False)
     assert json.loads(reply.body)['result']['token'] == '[REDACTED]'

@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from OlivOSCockpit import config, files, plugin_delete, protocol, redaction, service  # noqa: E402
+from OlivOSCockpit import config, files, plugin_delete, protocol, redaction, self_update, service  # noqa: E402
 from OlivOSCockpit.contracts import (  # noqa: E402
     CALL_TIMEOUT,
     MAX_RESPONSE,
@@ -444,6 +444,21 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(session, str(logs))
         self.assertNotIn(VALID_KEY, str(logs))
 
+    async def test_running_edition_in_legacy_and_modern_results(self):
+        for mode, title in ((MODE_FULL, 'OlivOS Cockpit Full'),
+                            (MODE_LITE, 'OlivOS Cockpit Lite')):
+            with self.subTest(mode=mode):
+                self.service.context = replace(CONTEXT, permission_mode=mode)
+                expected = dict(protocol.SERVER_INFO, title=title)
+                body, headers = legacy('initialize', INIT_PARAMS)
+                response = await self.post(body, headers)
+                self.assertEqual((await response.json())['result']['serverInfo'], expected)
+                for method in ('server/discover', 'tools/list', 'tools/call'):
+                    body, headers = modern(method, tool='echo' if method == 'tools/call' else None)
+                    response = await self.post(body, headers)
+                    result = (await response.json())['result']
+                    self.assertEqual(result['_meta'][protocol.META_SERVER], expected)
+
     async def test_legacy_errors(self):
         body, headers = legacy('initialize', {'capabilities': {}})
         self.assertEqual((await self.post(body, headers)).status, 400)
@@ -480,6 +495,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         result = payload['result']
         self.assertTrue(result['isError'])
         self.assertTrue(result['structuredContent']['truncated'])
+        self.assertEqual(result['_meta'][protocol.META_SERVER], protocol.server_info(MODE_FULL))
         self.assertEqual(json.loads(result['content'][0]['text']), result['structuredContent'])
 
     async def test_eight_slots_then_503(self):
@@ -609,26 +625,35 @@ class HttpLimitTests(unittest.IsolatedAsyncioTestCase):
         entered = threading.Event()
         finished = threading.Event()
         release = threading.Event()
+        state = []
 
         def handler(ctx, args):
+            state.append((ctx.request_deadline, ctx.request_abandoned()))
             entered.set()
             try:
                 release.wait(5)
             finally:
+                state.append(ctx.request_abandoned())
                 finished.set()
             return Outcome({'late': True})
 
         svc = self.make(ToolSpec('gate', 'gate', object_schema({'value': {'type': 'string'}}), handler))
         try:
             with patch.object(svc, '_write', AsyncMock(return_value='response')):
+                started = time.monotonic()
                 task = asyncio.create_task(svc.handle(modern_request('gate')))
-                await asyncio.to_thread(entered.wait, 2)
+                self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                deadline, initially_abandoned = state[0]
+                self.assertGreaterEqual(deadline, started)
+                self.assertLessEqual(deadline, time.monotonic() + svc.timeout)
+                self.assertFalse(initially_abandoned)
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
                 self.assertEqual(svc.pool.slots._value, 7)  # 未结束的调用仍占名额
                 release.set()
-                await asyncio.to_thread(finished.wait, 2)
+                self.assertTrue(await asyncio.to_thread(finished.wait, 2))
+                self.assertTrue(state[-1])
                 for _ in range(200):
                     if svc.pool.slots._value == 8:
                         break
@@ -831,6 +856,50 @@ class PluginDeletePermissionTests(unittest.IsolatedAsyncioTestCase):
 
 
 @unittest.skipUnless(web is not None, 'aiohttp unavailable')
+class SelfUpdatePermissionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_both_editions_require_authenticated_explicit_update_without_write_flags(self):
+        update = next(spec for spec in self_update.TOOLS if spec.name == 'cockpit_self_update')
+        for mode in (MODE_FULL, MODE_LITE):
+            with self.subTest(mode=mode):
+                calls = []
+                spec = replace(update, handler=lambda ctx, args: (
+                    calls.append((ctx.permission_mode, args)), Outcome({'ok': True}))[1])
+                snapshot = config.Snapshot(api_key=TOKEN, valid=True, generation=1)
+                manager = SimpleNamespace(snapshot=lambda: snapshot)
+                ctx = replace(CONTEXT, config=manager, permission_mode=mode)
+                svc = service._Service(ctx, None, (spec,), CALL_TIMEOUT, manager)
+                self.addCleanup(svc.close)
+                app = web.Application()
+                app.router.add_route('*', '/mcp', svc.handle)
+                async with TestClient(TestServer(app)) as client:
+                    body, headers = modern('tools/call', {'arguments': {'confirm': True}},
+                                           tool=spec.name)
+                    response = await client.post('/mcp', data=json.dumps(body),
+                                                 headers={**headers, 'Authorization': 'Bearer wrong'})
+                    self.assertEqual(response.status, 401)
+                    target = MODE_FULL if mode == MODE_LITE else MODE_LITE
+                    for args in ({}, {'confirm': False, 'target_profile': target},
+                                 {'confirm': True, 'target_profile': 'unknown'}):
+                        body['params']['arguments'] = args
+                        response = await client.post('/mcp', data=json.dumps(body), headers=headers)
+                        self.assertTrue((await response.json())['result']['isError'])
+                    self.assertEqual(calls, [])
+                    args = {'confirm': True, 'target_profile': target}
+                    body['params']['arguments'] = args
+                    response = await client.post('/mcp', data=json.dumps(body), headers=headers)
+                    self.assertFalse((await response.json())['result']['isError'])
+                    init_body, init_headers = legacy('initialize', INIT_PARAMS)
+                    response = await client.post('/mcp', data=json.dumps(init_body), headers=init_headers)
+                    session = response.headers['Mcp-Session-Id']
+                    await response.read()
+                    body, headers = legacy('tools/call', {'name': spec.name, 'arguments': args},
+                                           session=session)
+                    response = await client.post('/mcp', data=json.dumps(body), headers=headers)
+                    self.assertFalse((await response.json())['result']['isError'])
+                    self.assertEqual(calls, [(mode, args), (mode, args)])
+
+
+@unittest.skipUnless(web is not None, 'aiohttp unavailable')
 class DataPaginationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='cockpit-http-data-')
@@ -895,6 +964,8 @@ class DataPaginationTests(unittest.IsolatedAsyncioTestCase):
         result = payload['result']
         if self.modern_era:
             self.assertEqual(result['resultType'], 'complete')
+            self.assertEqual(result['_meta'][protocol.META_SERVER],
+                             protocol.server_info(self.service.context.permission_mode))
         self.assertEqual(json.loads(result['content'][0]['text']), result['structuredContent'])
         return result, wire
 

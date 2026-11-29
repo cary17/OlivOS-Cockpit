@@ -1,0 +1,56 @@
+# native-queries
+
+原生账号只读查询（经宿主 Event API 联系适配器）。需要真实账号读权限（Lite 默认关闭）。只对当前任务的目标账号按需调用，不在初查时遍历所有账号扇出。
+
+`bot_hash` 只从 `cockpit_bots` 实际返回的 `bots[].hash` 原样取得；群/用户/消息/文件夹 ID 来自用户授权范围或对应清单。schema 校验通过不等于适配器查询成功；返回 unsupported、failed safely 或 `isError` 时保留不确定性，不当作空列表、离线或成功。下表只列必填参数；可选 `no_cache`/`host_id`/`count`/`file_count` 等按现场 schema，ID 类型以 schema 为准。
+
+## 账号自身
+
+| 工具 | 参数 | 行为与边界 |
+|---|---|---|
+| `cockpit_account_connection_status` | `bot_hash` | 适配器在线状态查询；不确定时保留未知 |
+| `cockpit_account_login_info` | `bot_hash` | 原生登录信息 |
+| `cockpit_protocol_version` | `bot_hash` | 账号适配器的原生版本信息，不是 MCP 协议协商 |
+| `cockpit_send_capabilities` | `bot_hash` | 图片与语音能力；不能确认文本路由或送达 |
+
+## 好友与用户
+
+| 工具 | 参数 | 行为与边界 |
+|---|---|---|
+| `cockpit_friend_list` | `bot_hash` | 好友清单 |
+| `cockpit_friend_doubt_requests` | `bot_hash` | 好友验证请求 |
+| `cockpit_user_info` | `bot_hash`、`user_id` | 用户资料 |
+
+## 群与成员
+
+| 工具 | 参数 | 行为与边界 |
+|---|---|---|
+| `cockpit_group_list` | `bot_hash` | 群清单 |
+| `cockpit_group_info` | `bot_hash`、`group_id` | 单群信息 |
+| `cockpit_group_member_list` | `bot_hash`、`group_id` | 群成员清单 |
+| `cockpit_group_member_info` | `bot_hash`、`group_id`、`user_id` | 单个成员 |
+| `cockpit_group_notice_list` | `bot_hash`、`group_id` | 群公告 |
+| `cockpit_group_system_msg` | `bot_hash` | 群系统消息 |
+| `cockpit_group_ignored_requests` | `bot_hash` | 群忽略的请求 |
+| `cockpit_group_essence_list` | `bot_hash`、`group_id` | 精华消息 |
+
+## 群文件
+
+| 工具 | 参数 | 行为与边界 |
+|---|---|---|
+| `cockpit_group_file_stats` | `bot_hash`、`group_id` | 群文件系统统计 |
+| `cockpit_group_file_list` | `bot_hash`、`group_id` | 根目录文件 |
+| `cockpit_group_folder_list` | `bot_hash`、`group_id`、`folder_id` | 子文件夹 |
+
+群文件查询返回原生信息，不授权下载任意 URL 或读取宿主任意文件。
+
+## 消息与主机
+
+| 工具 | 参数 | 行为与边界 |
+|---|---|---|
+| `cockpit_message_get` | `bot_hash`、`message_id` | 单条消息 |
+| `cockpit_message_forward_get` | `bot_hash`、`message_id` | 合并转发消息 |
+| `cockpit_host_list` | `bot_hash` | 联机主机清单 |
+| `cockpit_host_info` | `bot_hash`、`host_id` | 单主机信息 |
+
+报告 SDK 查询结论时保留来源（如“该适配器查询报告在线”），不把它推广为全部账号在线，也不用一次查询证明历史时刻的状态。

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from urllib.parse import unquote
 
 from . import redaction
-from .contracts import MAX_RESPONSE, SERVER_INFO, Outcome, check_json_budget
+from .contracts import MAX_RESPONSE, MODE_FULL, MODE_LITE, SERVER_INFO, Outcome, check_json_budget
 
 LEGACY_VERSIONS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 MODERN_VERSION = '2026-07-28'
@@ -326,22 +326,27 @@ def tool_arguments(params):
     return args
 
 
-def discover_result():
+def server_info(profile):
+    title = 'OlivOS Cockpit Lite' if profile == MODE_LITE else 'OlivOS Cockpit Full'
+    return dict(SERVER_INFO, title=title)
+
+
+def discover_result(server=None):
     return {
         'supportedVersions': list(SUPPORTED),
         'capabilities': {'tools': {}},
         'ttlMs': 0,
         'cacheScope': 'private',
-        '_meta': {META_SERVER: dict(SERVER_INFO)},
+        '_meta': {META_SERVER: dict(server or SERVER_INFO)},
     }
 
 
-def list_result(tools):
+def list_result(tools, server=None):
     return {
         'tools': [tool.definition() for tool in tools],
         'ttlMs': 0,
         'cacheScope': 'private',
-        '_meta': {META_SERVER: dict(SERVER_INFO)},
+        '_meta': {META_SERVER: dict(server or SERVER_INFO)},
     }
 
 
@@ -456,7 +461,7 @@ def _clean_body(body, known, policy=None):
 
 
 def safe_reply(ident, modern, status=200, headers=(), tool=False, truncated=False, code=-32603,
-               tool_error='Outbound redaction failed safely'):
+               tool_error='Outbound redaction failed safely', server=None):
     """固定降级不再调用脱敏器，防止损坏的脱敏器再次逃逸。"""
     ident = ident if ident is None or type(ident) in (str, int) else None
     code = code if type(code) is int else -32603
@@ -467,7 +472,7 @@ def safe_reply(ident, modern, status=200, headers=(), tool=False, truncated=Fals
         result = tool_result(Outcome(data, is_error=True, truncated=truncated), dumps(data))
         result['_meta'] = dict(result.get('_meta') or {}, redacted=True)
         if modern:
-            result['_meta'][META_SERVER] = dict(SERVER_INFO)
+            result['_meta'][META_SERVER] = dict(server or SERVER_INFO)
         body = result_body(ident, result, modern)
     else:
         body = error_body(ident, code, 'Outbound response unavailable safely',
@@ -482,7 +487,21 @@ def safe_reply(ident, modern, status=200, headers=(), tool=False, truncated=Fals
     return Reply(status, text.encode('ascii'), tuple(headers), modern, failed=True)
 
 
-def _page_body(ident, data, modern, redacted=False, truncated=False):
+def _result_server(body):
+    # 固定降级和分页只复用已知档位，不复制待清洗的元数据。
+    result = body.get('result') if type(body) is dict else None
+    meta = result.get('_meta') if type(result) is dict else None
+    server = meta.get(META_SERVER) if type(meta) is dict else None
+    title = server.get('title') if type(server) is dict else None
+    if type(title) is str:
+        for profile in (MODE_FULL, MODE_LITE):
+            expected = server_info(profile)
+            if title == expected['title']:
+                return expected
+    return None
+
+
+def _page_body(ident, data, modern, redacted=False, truncated=False, server=None):
     result = {
         'content': [{'type': 'text', 'text': dumps(data)}],
         'structuredContent': data,
@@ -494,22 +513,22 @@ def _page_body(ident, data, modern, redacted=False, truncated=False):
     if redacted:
         meta['redacted'] = True
     if modern:
-        meta[META_SERVER] = dict(SERVER_INFO)
+        meta[META_SERVER] = dict(server or SERVER_INFO)
     if meta:
         result['_meta'] = meta
     return result_body(ident, result, modern)
 
 
-def _page_error(body, modern, status, headers, known, policy, message):
+def _page_error(body, modern, status, headers, known, policy, message, server):
     ident = body.get('id') if type(body) is dict else None
     data = {'error': message}
     result = tool_result(Outcome(data, is_error=True), dumps(data))
     if modern:
-        result['_meta'] = {META_SERVER: dict(SERVER_INFO)}
+        result['_meta'] = {META_SERVER: dict(server or SERVER_INFO)}
     return encode_reply(result_body(ident, result, modern), modern, status, headers, known, policy)
 
 
-def _encode_data_page(body, modern, status, headers, known, policy, page):
+def _encode_data_page(body, modern, status, headers, known, policy, page, server):
     result = body.get('result') if type(body) is dict else None
     if type(result) is not dict or type(result.get('structuredContent')) is not dict:
         raise _PageInvalid('Invalid paged result')
@@ -572,7 +591,7 @@ def _encode_data_page(body, modern, status, headers, known, policy, page):
         if clean_text != raw_text:
             clean_data.pop('sha256', None)
         try:
-            full_body = _page_body(ident, clean_data, modern, cleaner.changed)
+            full_body = _page_body(ident, clean_data, modern, cleaner.changed, server=server)
             full_text = dumps(full_body)
         except OverflowError:
             full_text = None
@@ -611,7 +630,7 @@ def _encode_data_page(body, modern, status, headers, known, policy, page):
             data.pop('next_cursor', None)
         reply_body = _page_body(
             ident, data, modern, cleaner.changed,
-            truncated=token is not None,
+            truncated=token is not None, server=server,
         )
         return token, dumps(reply_body)
 
@@ -666,7 +685,7 @@ def _encode_data_page(body, modern, status, headers, known, policy, page):
                 low = middle + 1
 
     if best is None or (remaining and best[0] == 0):
-        return safe_reply(ident, modern, status, headers, tool=True, truncated=True)
+        return safe_reply(ident, modern, status, headers, tool=True, truncated=True, server=server)
 
     length, end, token, encoded = best
     while True:
@@ -676,12 +695,14 @@ def _encode_data_page(body, modern, status, headers, known, policy, page):
             if jsonl:
                 length -= 1
                 if length <= 0:
-                    return safe_reply(ident, modern, status, headers, tool=True, truncated=True)
+                    return safe_reply(ident, modern, status, headers, tool=True,
+                                          truncated=True, server=server)
                 end = line_ends[first + length - 1]
             else:
                 length -= max(1, length // 16)
                 if length <= 0:
-                    return safe_reply(ident, modern, status, headers, tool=True, truncated=True)
+                    return safe_reply(ident, modern, status, headers, tool=True,
+                                          truncated=True, server=server)
                 end = start + length
             continue
         break
@@ -692,19 +713,20 @@ def _encode_data_page(body, modern, status, headers, known, policy, page):
 
 def encode_reply(body, modern, status=200, headers=(), known=(), policy=None, page=None):
     """净化副本后有界编码；paged data is cleaned before its view is sliced."""
+    server = _result_server(body) if modern else None
     if page is not None:
         try:
-            return _encode_data_page(body, modern, status, headers, known, policy, page)
+            return _encode_data_page(body, modern, status, headers, known, policy, page, server)
         except asyncio.CancelledError:
             raise
         except _PageInvalid as exc:
-            return _page_error(body, modern, status, headers, known, policy, str(exc))
+            return _page_error(body, modern, status, headers, known, policy, str(exc), server)
         except OverflowError:
             return safe_reply(body.get('id') if type(body) is dict else None,
-                              modern, status, headers, tool=True, truncated=True)
+                              modern, status, headers, tool=True, truncated=True, server=server)
         except BaseException:
             return safe_reply(body.get('id') if type(body) is dict else None,
-                              modern, status, headers, tool=True)
+                              modern, status, headers, tool=True, server=server)
     try:
         text = dumps(_clean_body(body, known, policy))
     except asyncio.CancelledError:
@@ -715,7 +737,8 @@ def encode_reply(body, modern, status=200, headers=(), known=(), policy=None, pa
         result = body.get('result') if type(body) is dict else None
         return safe_reply(body.get('id') if type(body) is dict else None, modern, status, headers,
                           tool=type(result) is dict and 'structuredContent' in result,
-                          code=body['error']['code'] if type(body) is dict and 'error' in body else -32603)
+                          code=body['error']['code'] if type(body) is dict and 'error' in body else -32603,
+                          server=server)
     if modern:
         headers = tuple(headers) + (('MCP-Protocol-Version', MODERN_VERSION),)
     return Reply(status, text.encode('ascii'), tuple(headers), modern)
@@ -735,6 +758,7 @@ __all__ = [
     'Request', 'SUPPORTED', 'UNSUPPORTED_VERSION', 'check_accept', 'check_content_type',
     'LOOPBACK_HOSTS', 'check_origin', 'classify', 'discover_result', 'dumps', 'encode_reply',
     'error_body',
-    'has_modern_meta', 'list_result', 'loads', 'reply_from', 'result_body', 'safe_reply', 'session_id',
+    'has_modern_meta', 'list_result', 'loads', 'reply_from', 'result_body', 'safe_reply',
+    'server_info', 'session_id',
     'tool_arguments', 'tool_result', 'truncated_result',
 ]

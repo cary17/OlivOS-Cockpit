@@ -28,8 +28,8 @@
       }
     },
     "published_tools": {
-      "full": 63,
-      "lite": 35
+      "full": 65,
+      "lite": 37
     }
   },
   "parts": [
@@ -79580,7 +79580,7 @@
     "cockpit_bots": {
       "handler": "OlivOSCockpit.host._bots",
       "handler_file": "OlivOSCockpit/host.py",
-      "handler_line": 318,
+      "handler_line": 321,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80156,7 +80156,7 @@
     "cockpit_plugin_install": {
       "handler": "OlivOSCockpit.plugin_install.cockpit_plugin_install",
       "handler_file": "OlivOSCockpit/plugin_install.py",
-      "handler_line": 190,
+      "handler_line": 189,
       "required_permission": "plugin_install",
       "read_only": false,
       "profiles": [
@@ -80275,6 +80275,21 @@
       ],
       "verification": "repository_stub_tests; not_live_platform_verification"
     },
+    "cockpit_release_info": {
+      "handler": "OlivOSCockpit.self_update.cockpit_release_info",
+      "handler_file": "OlivOSCockpit/self_update.py",
+      "handler_line": 415,
+      "required_permission": null,
+      "read_only": true,
+      "profiles": [
+        "full",
+        "lite"
+      ],
+      "tests": [
+        "tests/test_self_update.py"
+      ],
+      "verification": "repository_stub_tests; not_live_platform_verification"
+    },
     "cockpit_reload": {
       "handler": "OlivOSCockpit.full_only._reload",
       "handler_file": "OlivOSCockpit/full_only.py",
@@ -80287,6 +80302,22 @@
       "tests": [
         "tests/test_host.py",
         "tests/test_redaction.py"
+      ],
+      "verification": "repository_stub_tests; not_live_platform_verification"
+    },
+    "cockpit_self_update": {
+      "handler": "OlivOSCockpit.self_update.cockpit_self_update",
+      "handler_file": "OlivOSCockpit/self_update.py",
+      "handler_line": 430,
+      "required_permission": null,
+      "read_only": false,
+      "profiles": [
+        "full",
+        "lite"
+      ],
+      "tests": [
+        "tests/test_self_update.py",
+        "tests/test_service.py"
       ],
       "verification": "repository_stub_tests; not_live_platform_verification"
     },
@@ -80324,7 +80355,7 @@
     "cockpit_status": {
       "handler": "OlivOSCockpit.host._status",
       "handler_file": "OlivOSCockpit/host.py",
-      "handler_line": 289,
+      "handler_line": 290,
       "required_permission": null,
       "read_only": true,
       "profiles": [

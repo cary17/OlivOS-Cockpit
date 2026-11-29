@@ -12,13 +12,14 @@ from .plugin_delete import TOOLS as DELETE_TOOLS
 from .plugin_install import TOOLS as INSTALL_TOOLS
 from .raw_tools import TOOLS as RAW_TOOLS
 from .read_tools import TOOLS as READ_TOOLS
+from .self_update import TOOLS as RELEASE_TOOLS
 from .terminal import TOOLS as TERMINAL_TOOLS
 
 MODE = 'full'
 TOOLS = tuple(sorted(
     FILE_TOOLS + HOST_TOOLS + FULL_TOOLS + ADAPTER_TOOLS + RAW_TOOLS + TERMINAL_TOOLS
     + READ_TOOLS + FILE_WRITE_TOOLS + ACCOUNT_TOOLS + ACCOUNT_WRITE_TOOLS + intercept.TOOLS
-    + INSTALL_TOOLS + DELETE_TOOLS,
+    + INSTALL_TOOLS + DELETE_TOOLS + RELEASE_TOOLS,
     key=lambda tool: tool.name,
 ))
 

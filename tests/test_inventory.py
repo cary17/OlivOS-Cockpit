@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -87,7 +88,14 @@ class InventoryTests(unittest.TestCase):
                                  ensure_ascii=True, allow_nan=False).encode('utf-8')
             self.assertLess(len(payload), MAX_RESPONSE // 2)
         self.assertEqual({tool.name for tool in self.lite_tools if not tool.read_only},
-                         {'cockpit_terminal_input'})
+                         {'cockpit_terminal_input', 'cockpit_self_update'})
+
+    def test_skill_references_cover_each_published_tool_once(self):
+        references = ROOT / 'skills' / 'olivos-cockpit' / 'references'
+        names = [name for path in references.glob('*.md')
+                 for name in re.findall(r'^(?:### |\| )`(cockpit_\w+)`',
+                                        path.read_text('utf-8'), re.MULTILINE)]
+        self.assertCountEqual(names, [tool.name for tool in registry.TOOLS])
 
     def test_readme_counts_match_registries(self):
         readme = (ROOT / 'README.md').read_text('utf-8')

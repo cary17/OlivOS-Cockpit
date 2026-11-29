@@ -93,6 +93,8 @@ class Context:
     config: Any = field(default=None, compare=False, repr=False)
     permission_mode: str = MODE_FULL
     request_generation: int | None = field(default=None, compare=False, repr=False)
+    request_deadline: float | None = field(default=None, compare=False, repr=False)
+    request_abandoned: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass
