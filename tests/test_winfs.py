@@ -8,6 +8,7 @@ from pathlib import Path
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -453,23 +454,47 @@ class WindowsNativeTests(unittest.TestCase):
 
     def test_failed_native_opens_do_not_leak_directory_ancestry_handles(self):
         (self.path / 'file.cfg').write_bytes(b'value')
-        kernel = C.WinDLL('kernel32', use_last_error=True)
-        count_handles = kernel.GetProcessHandleCount
-        count_handles.argtypes = [C.c_void_p, C.POINTER(C.c_uint32)]
-        count_handles.restype = C.c_int32
+        # 句柄计数覆盖整个进程，不能计入套件中其他线程的清理。
+        script = '''
+import ctypes as C
+import os
+from pathlib import Path
+import sys
+import unittest
 
-        def count():
-            result = C.c_uint32()
-            self.assertTrue(count_handles(native._api.GetCurrentProcess(), C.byref(result)))
-            return result.value
+sys.path.insert(0, sys.argv[1])
+from OlivOSCockpit import _winfs as native
 
-        before = count()
-        for _ in range(20):
-            with self.assertRaises(OSError):
-                native.open_root(str(self.path / 'file.cfg' / 'nested'))
-            with self.assertRaises(OSError):
-                self.opened('file.cfg', directory=True)
-        self.assertEqual(count(), before)
+case = unittest.TestCase()
+path = Path(sys.argv[2])
+count_handles = C.WinDLL('kernel32', use_last_error=True).GetProcessHandleCount
+count_handles.argtypes = [C.c_void_p, C.POINTER(C.c_uint32)]
+count_handles.restype = C.c_int32
+
+
+def count():
+    result = C.c_uint32()
+    case.assertTrue(count_handles(native._api.GetCurrentProcess(), C.byref(result)))
+    return result.value
+
+
+root = native.open_root(str(path))
+try:
+    before = count()
+    for _ in range(20):
+        with case.assertRaises(OSError):
+            native.open_root(str(path / 'file.cfg' / 'nested'))
+        with case.assertRaises(OSError):
+            native.open_file('file.cfg', os.O_RDONLY, dir_fd=root, directory=True)
+    case.assertEqual(count(), before)
+finally:
+    native.close(root)
+'''
+        result = subprocess.run(
+            [sys.executable, '-I', '-B', '-c', script, str(Path(__file__).resolve().parents[1]), str(self.path)],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_readonly_update_rejected_before_stage_permissions_change_and_cleanup_succeeds(self):
         original_path, staged_path = self.path / 'readonly.cfg', self.path / '.readonly.cfg.stage.tmp'
