@@ -28,8 +28,8 @@
       }
     },
     "published_tools": {
-      "full": 65,
-      "lite": 37
+      "full": 66,
+      "lite": 38
     }
   },
   "parts": [
@@ -80125,7 +80125,7 @@
     "cockpit_plugin_delete": {
       "handler": "OlivOSCockpit.plugin_delete.cockpit_plugin_delete",
       "handler_file": "OlivOSCockpit/plugin_delete.py",
-      "handler_line": 196,
+      "handler_line": 243,
       "required_permission": "plugin_delete",
       "read_only": false,
       "profiles": [
@@ -80141,7 +80141,7 @@
     "cockpit_plugin_file_update": {
       "handler": "OlivOSCockpit.file_write.cockpit_plugin_file_update",
       "handler_file": "OlivOSCockpit/file_write.py",
-      "handler_line": 159,
+      "handler_line": 55,
       "required_permission": "real_account_write",
       "read_only": false,
       "profiles": [
@@ -80183,6 +80183,25 @@
         "tests/test_read_tools.py",
         "tests/test_host.py",
         "tests/test_loader.py"
+      ],
+      "verification": "repository_stub_tests; not_live_platform_verification"
+    },
+    "cockpit_plugin_priority_update": {
+      "handler": "OlivOSCockpit.plugin_priority.cockpit_plugin_priority_update",
+      "handler_file": "OlivOSCockpit/plugin_priority.py",
+      "handler_line": 135,
+      "required_permission": "real_account_write",
+      "lite_scope": "OlivOSCockpit",
+      "read_only": false,
+      "profiles": [
+        "full",
+        "lite"
+      ],
+      "tests": [
+        "tests/test_file_write.py",
+        "tests/test_service.py",
+        "tests/test_loader.py",
+        "tests/test_build.py"
       ],
       "verification": "repository_stub_tests; not_live_platform_verification"
     },

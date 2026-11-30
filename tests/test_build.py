@@ -194,9 +194,12 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as clean
         assert getattr(module.registry, 'MODE', MODE_FULL) == MODE_LITE
         assert names & FULL_ONLY == set()
         assert {tool.name for tool in TOOLS if not tool.read_only} == {
-            'cockpit_terminal_input', 'cockpit_self_update'}
+            'cockpit_terminal_input', 'cockpit_self_update', 'cockpit_plugin_priority_update'}
         assert 'cockpit_accounts_update' not in names
         assert 'cockpit_plugin_file_update' not in names
+        priority = next(tool for tool in TOOLS if tool.name == 'cockpit_plugin_priority_update')
+        assert priority.schema['properties']['namespace']['enum'] == ['OlivOSCockpit']
+        assert priority.required_permission is None
         assert 'cockpit_intercept_rules' not in names
         assert 'cockpit_plugin_install' not in names
         assert 'cockpit_plugin_delete' not in names
@@ -206,6 +209,7 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as clean
         assert getattr(module.registry, 'MODE', MODE_FULL) == MODE_FULL
         assert FULL_ONLY <= names
         assert 'cockpit_milky_send_group' in names
+        assert 'cockpit_plugin_priority_update' in names
         assert 'cockpit_plugin_install' in names
         assert 'cockpit_plugin_delete' in names
         assert callable(getattr(module.registry, 'tick', None))

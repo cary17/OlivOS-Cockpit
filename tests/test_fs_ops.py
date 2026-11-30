@@ -20,7 +20,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from OlivOSCockpit import account_write, config, contracts, file_write, files, fs, plugin_install
+from OlivOSCockpit import account_write, atomic_write, config, contracts, file_write, files, fs, plugin_install
 
 
 class FacadeTests(unittest.TestCase):
@@ -108,19 +108,18 @@ class FacadeTests(unittest.TestCase):
         second = types.SimpleNamespace(**dict(values, st_uid=20, st_gid=21, st_mode=stat.S_IFREG | 0o444))
         with patch.object(fs, '_WINDOWS', True):
             self.assertTrue(fs.non_executable(first))
-            self.assertEqual(file_write._identity(first), file_write._identity(second))
+            self.assertEqual(atomic_write._identity(first), atomic_write._identity(second))
             second._win_attributes = 1
-            self.assertNotEqual(file_write._identity(first), file_write._identity(second))
+            self.assertNotEqual(atomic_write._identity(first), atomic_write._identity(second))
             second._win_attributes = 0
             second._win_security = b'changed-dacl'
-            self.assertNotEqual(file_write._identity(first), file_write._identity(second))
+            self.assertNotEqual(atomic_write._identity(first), atomic_write._identity(second))
 
     def test_update_request_joins_keep_slashes_on_windows(self):
         root = object()
         parent = types.SimpleNamespace(path=r'D:\data\Demo\sub dir')
         outcome = contracts.Outcome({})
         with contextlib.ExitStack() as stack:
-            stack.enter_context(patch.object(file_write, 'os', types.SimpleNamespace(path=ntpath)))
             stack.enter_context(patch.object(fs, '_WINDOWS', True))
             stack.enter_context(patch.object(file_write, '_snapshot', return_value=1))
             stack.enter_context(patch.object(fs, 'require'))

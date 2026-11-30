@@ -1,6 +1,7 @@
 """Full 文件配置写入：修订、权限、原子替换及失败清理。"""
 
 import hashlib
+import json
 import os
 import sys
 import tempfile
@@ -9,11 +10,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from queue import Queue
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from OlivOSCockpit import config, contracts, file_write, files, fs
+from OlivOSCockpit import atomic_write, config, contracts, file_write, files, fs, plugin_priority
 
 
 class Manager:
@@ -356,18 +359,18 @@ class FileWriteTests(unittest.TestCase):
     @contextmanager
     def after_replace(self, action):
         """在真实核验前注入，避免注入错误被目录同步的 OSError 降级吞掉。"""
-        real = file_write._verify_committed
+        real = atomic_write._verify_committed
         completed = []
 
-        def verify(parent, name, staged, content):
+        def verify(parent, name, staged, content, limit):
             self.assertTrue(os.path.samestat(
                 fs.stat_at(name, dir_fd=parent), fs.fstat(staged)))
             self.assertEqual(fs.read_at(parent, name, len(content) + 1)[0], content)
             action(parent, name, staged, content)
             completed.append(True)
-            return real(parent, name, staged, content)
+            return real(parent, name, staged, content, limit)
 
-        with patch.object(file_write, '_verify_committed', side_effect=verify) as hook:
+        with patch.object(atomic_write, '_verify_committed', side_effect=verify) as hook:
             try:
                 yield
             finally:
@@ -599,8 +602,7 @@ class FileWriteTests(unittest.TestCase):
         with patch.object(fs, 'updates_supported', return_value=False), self.assertRaises(contracts.ToolError):
             self.update()
         self.assert_unchanged()
-        self.assertEqual(len(file_write.TOOLS), 1)
-        spec = file_write.TOOLS[0]
+        spec = next(tool for tool in file_write.TOOLS if tool.name == 'cockpit_plugin_file_update')
         self.assertEqual(spec.name, 'cockpit_plugin_file_update')
         self.assertFalse(spec.read_only)
         self.assertEqual(spec.required_permission, config.PERMISSION_REAL_ACCOUNT_WRITE)
@@ -611,6 +613,181 @@ class FileWriteTests(unittest.TestCase):
                 self.assertRaises(contracts.ToolError):
             self.update()
         self.assert_unchanged()
+
+
+class PriorityWriteTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix='cockpit-priority-')
+        self.addCleanup(directory.cleanup)
+        root = Path(os.path.realpath(directory.name))
+        self.target = root / 'conf/plugin_priority.json'
+        self.target.parent.mkdir()
+        self.manager = Manager()
+        self.manager.current = replace(self.manager.current, api_key='test-key')
+        self.queue = Queue(maxsize=1)
+        self.proc = SimpleNamespace(
+            Proc_info=SimpleNamespace(control_queue=self.queue),
+            get_plugin_list=lambda: ['Demo', 'OlivOSCockpit'],
+            plugin_models_dict={name: dict(namespace=name, priority_default=30000,
+                                          priority_user=None, priority_effective=30000)
+                                for name in ('Demo', 'OlivOSCockpit')},
+            apply_plugin_priority=lambda: self.fail('Must not apply directly'),
+            sendControlEvent=lambda action, data: self.queue.put((action, data), block=False),
+        )
+        self.ctx = contracts.Context(
+            self.proc, str(root), str(root / 'plugin/data'),
+            SimpleNamespace(pluginAPI=SimpleNamespace(plugin_priority_path='./conf/plugin_priority.json')),
+            config=self.manager, request_generation=1)
+
+    def call(self, *, namespace='OlivOSCockpit', operation='set', priority=0, ctx=None, confirm=True):
+        args = dict(namespace=namespace, operation=operation, confirm=confirm)
+        if priority is not None:
+            args['priority'] = priority
+        return plugin_priority.cockpit_plugin_priority_update(self.ctx if ctx is None else ctx, args)
+
+    def assert_native_notification(self):
+        self.assertEqual(self.queue.get_nowait(), ('send', {
+            'target': {'type': 'plugin', 'fliter': 'control_only'},
+            'data': {'action': 'plugin_priority_reload'},
+        }))
+
+    def test_set_self_create_set_other_and_reset(self):
+        outcome = self.call()
+        self.assertFalse(outcome.is_error)
+        self.assertTrue(outcome.data['persisted'])
+        self.assertTrue(outcome.data['changed'])
+        self.assertTrue(outcome.data['reload_requested'])
+        self.assert_native_notification()
+        self.assertEqual(json.loads(self.target.read_bytes()), {
+            'version': 1, 'plugins': {'OlivOSCockpit': {'priority': 0}},
+        })
+        original = {'version': 1, 'extra': ['stay'], 'plugins': {
+            'OlivOSCockpit': {'priority': 0}, 'Demo': {'priority': 2, 'extra': 'stay'}, 'Other': 50,
+        }}
+        self.target.write_text(json.dumps(original), encoding='utf-8')
+        result = self.call(namespace='Demo', priority=2 ** 31)
+        self.assertFalse(result.is_error)
+        self.assert_native_notification()
+        original['plugins']['Demo']['priority'] = 2 ** 31
+        self.assertEqual(json.loads(self.target.read_bytes()), original)
+        result = self.call(namespace='Demo', operation='reset', priority=None)
+        self.assertIsNone(result.data['priority_user'])
+        self.assert_native_notification()
+        del original['plugins']['Demo']
+        self.assertEqual(json.loads(self.target.read_bytes()), original)
+
+    def test_lite_self_only_without_read_or_write_flags(self):
+        lite = replace(self.ctx, permission_mode=contracts.MODE_LITE)
+        self.manager.current = replace(self.manager.current, full_real_account_write=False)
+        self.target.write_bytes(b'{"plugins":{"Demo":{"priority":4},"Other":8}}')
+        for namespace in ('Demo', 'olivoscockpit'):
+            with self.assertRaises(contracts.ToolError):
+                self.call(ctx=lite, namespace=namespace)
+        self.assertTrue(self.queue.empty())
+        self.assertFalse(self.call(ctx=lite).is_error)
+        self.assert_native_notification()
+        self.assertEqual(json.loads(self.target.read_bytes())['plugins'], {
+            'Demo': {'priority': 4}, 'Other': 8, 'OlivOSCockpit': {'priority': 0},
+        })
+        result = self.call(ctx=lite, operation='reset', priority=None)
+        self.assertFalse(result.is_error)
+        self.assert_native_notification()
+        self.assertEqual(json.loads(self.target.read_bytes())['plugins'], {'Demo': {'priority': 4}, 'Other': 8})
+
+    def test_lite_narrow_path_policy_and_denied_staging(self):
+        lite = replace(self.ctx, permission_mode=contracts.MODE_LITE)
+        token = 'a' * 32
+        stage = self.target.parent / (fs.PRIORITY_TEMP_PREFIX + token + '.tmp')
+        for blocked in (self.target, stage):
+            self.manager.current = replace(self.manager.current, denied_paths=(str(blocked),))
+            with patch.object(atomic_write.secrets, 'token_hex', return_value=token):
+                with self.assertRaises(contracts.ToolError):
+                    self.call(ctx=lite)
+            self.assertFalse(self.target.exists())
+            self.assertFalse(stage.exists())
+        self.manager.current = replace(self.manager.current, denied_paths=())
+        fd = fs.open_root(str(self.target.parent), context=lite)
+        try:
+            with self.assertRaises(contracts.ToolError):
+                fs.authorize_rel(fd, 'any.json', write=True, priority_write=True)
+            with self.assertRaises(contracts.ToolError):
+                fs.authorize_rel(fd, self.target.name, write=True)
+        finally:
+            fs.close(fd)
+        self.assertTrue(self.queue.empty())
+
+    def test_same_disk_value_can_resubmit_without_writing(self):
+        self.target.write_bytes(b'{"version":1,"plugins":{"OlivOSCockpit":0}}')
+        self.queue.put_nowait('full')
+        original = self.target.read_bytes()
+        with patch.object(atomic_write, 'replace', side_effect=AssertionError('No rewrite')):
+            out = self.call()
+            self.assertTrue(out.is_error)
+            self.assertTrue(out.data['persisted'])
+            self.assertIsNone(out.data['reload_requested'])
+            self.assertEqual(self.queue.get_nowait(), 'full')
+            out = self.call()
+            self.assertFalse(out.is_error)
+            self.assertFalse(out.data['changed'])
+            self.assert_native_notification()
+            self.proc.plugin_models_dict['OlivOSCockpit'].update(priority_user=0, priority_effective=0)
+            self.assertFalse(self.call().data['reload_requested'])
+        self.assertEqual(self.target.read_bytes(), original)
+        self.assertTrue(self.queue.empty())
+
+    def test_bad_inputs_permission_and_missing_native_channel_never_write(self):
+        for overrides in ({'confirm': False}, {'namespace': 'demo'}, {'priority': True},
+                          {'priority': -1}, {'priority': (2 ** 31) + 1}, {'operation': 'reset'},
+                          {'ctx': replace(self.ctx, permission_mode=contracts.MODE_LITE), 'namespace': 'Demo'},
+                          {'ctx': replace(self.ctx, request_generation=2)}):
+            with self.subTest(overrides=tuple(overrides)), self.assertRaises(contracts.ToolError):
+                self.call(**overrides)
+        self.proc.Proc_info.control_queue = None
+        with self.assertRaisesRegex(contracts.ToolError, 'reload is unavailable'):
+            self.call()
+        self.assertFalse(self.target.exists())
+
+    def test_unsafe_documents_are_not_replaced(self):
+        for raw in (b'{"plugins":{"Demo":1,"Demo":2}}', b'{"plugins":[]}',
+                    b'{"version":2}', b' ' * (64 * 1024 + 1)):
+            self.target.write_bytes(raw)
+            with self.subTest(size=len(raw)), self.assertRaises(contracts.ToolError):
+                self.call()
+            self.assertEqual(self.target.read_bytes(), raw)
+        self.manager.current = replace(self.manager.current, denied_paths=(str(self.target),))
+        with self.assertRaises(contracts.ToolError):
+            self.call()
+        self.assertTrue(self.queue.empty())
+
+    def test_exclusive_creation_conflict_preserves_external_file(self):
+        original_link = fs.link
+        outside = b'{"plugins":{"Demo":100}}'
+
+        def create_before_link(*args, **kwargs):
+            self.target.write_bytes(outside)
+            return original_link(*args, **kwargs)
+
+        with patch.object(fs, 'link', side_effect=create_before_link), self.assertRaises(contracts.ToolError):
+            self.call()
+        self.assertEqual(self.target.read_bytes(), outside)
+        self.assertEqual(list(self.target.parent.glob('.cockpit-*.tmp')), [])
+        self.assertTrue(self.queue.empty())
+
+    def test_revoked_before_commit_and_unverified_commit_do_not_notify(self):
+        with patch.object(fs, 'fsync', side_effect=self.revoke_on_fsync):
+            with self.assertRaises(contracts.ToolError):
+                self.call()
+        self.assertFalse(self.target.exists())
+        self.manager.current = replace(self.manager.current, generation=1)
+        with patch.object(atomic_write, '_verify_committed', return_value=False):
+            out = self.call()
+        self.assertTrue(out.is_error)
+        self.assertIsNone(out.data['persisted'])
+        self.assertFalse(out.data['reload_requested'])
+        self.assertTrue(self.queue.empty())
+
+    def revoke_on_fsync(self, _fd):
+        self.manager.current = replace(self.manager.current, generation=2)
 
 
 if __name__ == '__main__':

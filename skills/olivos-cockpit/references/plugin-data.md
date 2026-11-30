@@ -38,3 +38,11 @@
 - value 只支持 null、布尔、63-bit 范围整数、有限浮点与 ≤64 KiB 字符串；不接受对象/数组、SQL、pickle 或路径操作。
 - 只写原生标量键；旧值是二进制序列化存储值或无法核实时停止，不改走其他入口。
 - 没有公开的读取工具，不能编造；提交成功不等于已读回或运行生效。
+
+## 插件优先级覆盖（Lite 仅自身）
+
+调整已加载插件的运行优先级（含 Cockpit 自身）时走 `cockpit_plugin_priority_update` 专用入口，不通过 `cockpit_plugin_file_update` 改宿主优先级文件——普通文件工具只作用于其他插件数据 namespace，不能写 `conf/plugin_priority.json`。参数、热重排与失败边界见 [opk-admin.md](opk-admin.md)；要点：
+
+- 必填 `namespace`（当前已加载清单中的精确名称）、`operation`（`set`/`reset`）与 `confirm: true`；`set` 另必填 `priority`（0..2**31 两端含真整数），`reset` 不收 `priority`。权限直接使用 Full 真实写开关，无需额外配置。
+- `persisted` 只是落盘，`priority_effective` 要以 `cockpit_plugin_loaded_list` 复核；落盘后热重排失败保留 persisted 并报错，不自动重试。
+- 覆盖按 namespace 稀疏持久化于宿主 `conf/plugin_priority.json`：删除插件时默认保留覆盖，未清理就重装会复用残留项（见 [opk-admin.md](opk-admin.md) 的 opt-in `reset_priority`）。

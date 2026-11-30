@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from OlivOSCockpit import account_tools, account_write, config, contracts, file_write, fs, protocol
+from OlivOSCockpit import account_tools, account_write, atomic_write, config, contracts, file_write, fs, protocol
 
 
 def native_patch(base, override):
@@ -170,18 +170,18 @@ class AccountToolsTests(unittest.TestCase):
     @contextmanager
     def after_replace(self, action):
         """在真实核验前注入，避免注入错误被目录同步的 OSError 降级吞掉。"""
-        real = file_write._verify_committed
+        real = atomic_write._verify_committed
         completed = []
 
-        def verify(parent, name, staged, content):
+        def verify(parent, name, staged, content, limit):
             self.assertTrue(os.path.samestat(
                 fs.stat_at(name, dir_fd=parent), fs.fstat(staged)))
             self.assertEqual(fs.read_at(parent, name, len(content) + 1)[0], content)
             action(parent, name, staged, content)
             completed.append(True)
-            return real(parent, name, staged, content)
+            return real(parent, name, staged, content, limit)
 
-        with patch.object(file_write, '_verify_committed', side_effect=verify) as hook:
+        with patch.object(atomic_write, '_verify_committed', side_effect=verify) as hook:
             try:
                 yield
             finally:

@@ -70,7 +70,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert {'cockpit_release_info', *explicit_shared_writes} <= names
     if mode == 'lite':
         assert names & FULL_ONLY == set()
-        assert {tool.name for tool in TOOLS if not tool.read_only} == explicit_shared_writes
+        assert {tool.name for tool in TOOLS if not tool.read_only} == (
+            explicit_shared_writes | {'cockpit_plugin_priority_update'})
     else:
         assert FULL_ONLY <= names
         assert all(tool.name in explicit_shared_writes or tool.required_permission in (
@@ -180,6 +181,60 @@ with tempfile.TemporaryDirectory() as directory:
         # 用户预置的账号就是配置账号：计数包含它。
         assert result['result']['structuredContent']['count'] == 1, result
     from OlivOSCockpit import files, main
+    def priority_smoke():
+        if not callable(getattr(loader, 'apply_plugin_priority', None)):
+            return  # 旧发行版可能没有原生优先级；固定基线继续执行。
+        tool = next(tool for tool in TOOLS if tool.name == 'cockpit_plugin_priority_update')
+        own = 'OlivOSCockpit'
+        peer = 'PrioritySmoke'
+        original_queue = loader.Proc_info.control_queue
+        control_queue = queue.Queue()
+        loader.Proc_info.control_queue = control_queue
+        loader.plugin_models_dict[peer] = dict(
+            loader.plugin_models_dict[own], namespace=peer, priority=10000)
+        Path('conf').mkdir(exist_ok=True)
+
+        def discard_broadcasts():
+            while not control_queue.empty():
+                message = control_queue.get_nowait()
+                assert message.key['target']['type'] == 'nativeWinUI', message.key
+
+        def update(namespace, operation, **fields):
+            args = dict(namespace=namespace, operation=operation, confirm=True, **fields)
+            out = tool.handler(main._context, args)
+            assert not out.is_error and out.data['persisted'] and out.data['reload_requested'], out.data
+            packet = control_queue.get_nowait()
+            assert packet.action == 'send' and packet.key == {
+                'target': {'type': 'plugin', 'fliter': 'control_only'},
+                'data': {'action': 'plugin_priority_reload'},
+            }, packet.key
+            loader.on_control_rx(packet)
+            discard_broadcasts()
+            row = loader.plugin_models_dict[namespace]
+            assert row['priority_user'] == fields.get('priority'), row['priority_user']
+            assert row['priority_effective'] == fields.get('priority', row['priority_default'])
+
+        try:
+            loader.apply_plugin_priority()
+            discard_broadcasts()
+            assert list(loader.get_plugin_list()) == [peer, own]
+            update(own, 'set', priority=0)
+            assert list(loader.get_plugin_list()) == [own, peer]
+            update(own, 'reset')
+            assert list(loader.get_plugin_list()) == [peer, own]
+            if mode == 'full':
+                update(peer, 'set', priority=50000)
+                assert list(loader.get_plugin_list()) == [own, peer]
+                update(peer, 'reset')
+                assert list(loader.get_plugin_list()) == [peer, own]
+            assert json.loads(Path('conf/plugin_priority.json').read_bytes())['plugins'] == {}
+        finally:
+            loader.plugin_models_dict.pop(peer)
+            loader.apply_plugin_priority()
+            loader.Proc_info.control_queue = original_queue
+
+    if mode == 'lite':
+        priority_smoke()
     # 插件自身 svn 与宿主 compatible_svn 是两个独立字段。
     manifest = files.cockpit_meta(main._context, {'filename': Path(opk).name})
     assert not manifest.is_error, manifest.data
@@ -362,6 +417,7 @@ with tempfile.TemporaryDirectory() as directory:
                                 'MCP-Protocol-Version':'2025-11-25'})
         status, _, result = post({'jsonrpc':'2.0','method':'notifications/initialized'}, legacy)
         assert status == 202 and result is None
+        priority_smoke()
         call_map = {tool.name: tool.handler for tool in TOOLS}
         bots = loader.Proc_data['bot_info_dict']
         qq = OlivOS.API.bot_info_T(id=11001, platform_sdk='qqGuildv2_link', platform_platform='qqGuild',

@@ -4,7 +4,7 @@ description: >-
   通过已连接的 OlivOS Cockpit MCP 工具诊断机器人宿主：服务与加载器状态、账号、
   插件、日志、原始事件、插件数据与原生账号查询。执行已授权的受控操作：虚拟终端
   测试输入、真实消息发送、受限配置与账号存档写入、入站拦截、Full 插件安装/覆盖/
-  删除/重载，以及 Cockpit 自身版本查询与自更新。当用户要调试 OlivOS 机器人或通过
+  删除/优先级覆盖/重载，以及 Cockpit 自身版本查询与自更新。当用户要调试 OlivOS 机器人或通过
   MCP 操作宿主时使用；不用于开发、构建或修改本插件或 OlivOS 源码。
 metadata:
   version: v0.5.0
@@ -24,6 +24,7 @@ metadata:
 ## 2. 最小权限
 
 - 默认只读。Full 真实账号读默认允许（仍受路径、字段与资源上限约束）；Full 真实写默认关闭。Lite 真实账号读默认关闭，开启本地配置 `lite_real_account_read` 后才允许；`cockpit_terminal_input` 在两版都不受真实写开关约束。readOnlyHint 不是授权。
+- Full 写能力分层：优先级更新沿用 `full_real_account_write`，可操作任一已加载插件。Lite 也可设置或恢复 `OlivOSCockpit` 自身优先级，不需要真实读或新增开关，两版都须逐次确认。插件安装、删除各自另需独立默认关闭的 `full_plugin_install` / `full_plugin_delete`；删除时可选的 `reset_priority: true` 沿用删除权限。
 - Full-only 工具未出现在当前工具集中就不能调用；不猜内部候选或隐藏接口。权限拒绝时说明缺少的能力，由维护者决定是否调整本地配置；不读写 Cockpit 控制文件，不为通过验证擅自开权限。配置键以 `config.json` 实际接受的为准。
 
 ## 3. 任务路由
@@ -36,7 +37,7 @@ metadata:
 | 读插件数据与续读、改其他插件配置文件/配置数据库 | [plugin-data.md](references/plugin-data.md)：list → read → 游标续读 |
 | 发送真实消息（通用与各适配器专用） | [send.md](references/send.md) |
 | 虚拟终端测试输入、入站拦截规则 | [terminal.md](references/terminal.md) |
-| 安装/覆盖/删除第三方 OPK、整加载器重载 | [opk-admin.md](references/opk-admin.md) |
+| 安装/覆盖/删除第三方 OPK、插件优先级覆盖、整加载器重载 | [opk-admin.md](references/opk-admin.md) |
 | 查 Cockpit 版本、更新、显式切换 Full / Lite 或回退 | [self-update.md](references/self-update.md) |
 
 排障时区分证据层：磁盘安装元数据、当前加载状态、账号存档、加载器账号字典、SDK 查询与事件快照不是同一个原子状态；两次独立调用的差异不能直接归因于宿主重建或插件故障。

@@ -10,7 +10,7 @@ OlivOS 的 MCP 调试工具。以 OPK 插件形态运行在 OlivOS 插件加载�
 
 **开发源码基线**：每次开始开发前，按 §8.0 自动查询上游最新公开 Release；正式版和测试版一起按发布时间选择，以对应 commit 的源码为本次开发基线，不能把下面的历史审阅版本当作永久开发目标。
 
-**当前已审阅基线**：OlivOS Release **1.0.2-beta.3**，commit [`c6a99fc2a3b4`](https://github.com/OlivOS-Team/OlivOS/tree/c6a99fc2a3b4cc7dd1ea8e7b6fe762b7bee7c7d4)（2026-11-29 重新核实仍为最新发布版）。对该版本的完整静态阅读台账为仓库根目录的 `interfaces.json`（分区与计数见 docs/reference.md §1）。
+**当前已审阅基线**：OlivOS Release **1.0.2-beta.3**，commit [`c6a99fc2a3b4`](https://github.com/OlivOS-Team/OlivOS/tree/c6a99fc2a3b4cc7dd1ea8e7b6fe762b7bee7c7d4)（2026-12-01 重新核实仍为最新发布版）。对该版本的完整静态阅读台账为仓库根目录的 `interfaces.json`（分区与计数见 docs/reference.md §1）。
 
 **发布版本约定**：Full / Lite 两个 OPK 与配套 skill 使用同一发布版本；`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。任何插件能力、工具 schema、权限或失败语义变更，必须在同一变更中同步 skill 的功能路由与使用指引（`skills/olivos-cockpit/`），并保持现有构建/测试中的版本一致性与 Lite 物理剔除校验。
 
@@ -108,6 +108,7 @@ legacy 会话              TTL 30 分钟，最多 256 个，先清过期，再�
 cockpit_proc_get 嵌套深度 ≤ 8 层
 原始事件缓存             ≤ 256 条、单条 ≤ 64 KiB、总量 ≤ 4 MiB、保留 5 分钟、单次返回 ≤ 8 条
 配置 / 脱敏文件          单文件 ≤ 64 KiB；denied_paths ≤ 256 条；脱敏规则各 ≤ 256 条、字段 ≤ 128 字符
+插件优先级文件           单文件 ≤ 64 KiB、条目 ≤ 500；损坏 / 未知版本拒绝，不整文档覆盖
 原始事件单次读取         ASCII JSON ≤ 256 KiB
 脱敏单串匹配/转义片段    各 ≤ 20000
 账号存档                 文件 ≤ 1 MiB、账号 ≤ 500、单页 ≤ 50
@@ -172,18 +173,19 @@ Lite / Full     互斥安装，若共用同一数据根则共享同一组文件
 
 ```
 Full 真实账号读      默认允许；仍受路径、字段白名单与资源上限约束
-Full 真实账号写      默认关闭；发送、重载、插件配置/文件更新与账号存档更新需要 full_real_account_write
+Full 真实账号写      默认关闭；发送、重载、插件配置/文件更新、账号存档更新与插件优先级覆盖需要 full_real_account_write
 Full 插件安装        默认关闭；需要 full_real_account_write + 独立的 full_plugin_install 同时开启
 Full 插件删除        默认关闭；需要 full_real_account_write + 独立的 full_plugin_delete 同时开启
 Full 底层能力        需要 full_real_account_write + full_low_level_access 同时开启
 Lite 真实账号读      默认关闭；开启 lite_real_account_read 后才允许文件与账号读取
 两版显式自更新       cockpit_self_update，仅从官方 Release 替换自身 OPK，不受上述开关约束；默认不跨档
-Lite 另一写入口      cockpit_terminal_input（虚拟终端输入），不受上述开关约束
+Lite 另一写入口      cockpit_terminal_input（虚拟终端输入）、cockpit_self_update
+                     与 cockpit_plugin_priority_update（严格限定自身 namespace），不受上述开关约束
 ```
 
-发送、重载、插件配置/配置文件更新和账号存档更新绑定 `real_account_write`；插件安装另需独立的 `full_plugin_install`（缺省 `false`，旧配置缺该字段仍有效），插件删除另需独立的 `full_plugin_delete`（缺省 `false`，旧配置缺该字段仍有效），均不与底层开关合并。`cockpit_proc_get` 与 `cockpit_intercept_rules` 绑定 `low_level_access`，同时要求 Full 写与底层开关。敏感 handler 内与提交前均复核权限/请求代次，不将 `readOnlyHint` 当授权。`cockpit_terminal_input` 不使用真实写开关。虚拟终端不是沙箱：被触发插件仍可能写真实文件/数据库、访问网络或产生其他副作用。两版共用 `cockpit_release_info`（只读发行查询）和 `cockpit_self_update`（显式 `confirm: true`，只有明确指定不同的 `target_profile` 才允许跨档）；连接、查询和生命周期回调不触发更新。
+发送、重载、插件配置/配置文件更新、账号存档更新与插件优先级覆盖更新绑定 `real_account_write`；插件安装另需独立的 `full_plugin_install`（缺省 `false`，旧配置缺该字段仍有效），插件删除另需独立的 `full_plugin_delete`（缺省 `false`，旧配置缺该字段仍有效），均不与底层开关合并。插件优先级覆盖不新增独立开关：Full 直接使用既有 `full_real_account_write` 且接受任一已加载 namespace；Lite 是第三个窄写入口，无额外开关与真实读要求，严格限定自身 `OlivOSCockpit`。`cockpit_proc_get` 与 `cockpit_intercept_rules` 绑定 `low_level_access`，同时要求 Full 写与底层开关。敏感 handler 内与提交前均复核权限/请求代次，不将 `readOnlyHint` 当授权。`cockpit_terminal_input` 不使用真实写开关。虚拟终端不是沙箱：被触发插件仍可能写真实文件/数据库、访问网络或产生其他副作用。两版共用 `cockpit_release_info`（只读发行查询）和 `cockpit_self_update`（显式 `confirm: true`，只有明确指定不同的 `target_profile` 才允许跨档）；连接、查询和生命周期回调不触发更新。
 
-控制目录、`denied_paths`、OlivOS 运行数据范围之外的路径及宿主源码写入属于最高禁令。普通文件读取限于日志、插件包元数据与其他插件数据 namespace；Full 文件更新另限已有非执行文本配置，账号存档另从磁盘启动配置解析。宿主源码与本插件控制数据始终不可写；普通文件工具也不写插件包。Full 专用的两个窄例外是 `cockpit_plugin_install`（安装新包或替换**同 namespace** 的现有包）和 `cockpit_plugin_delete`（删除顶层 OPK，可选清理 `数据根/<清单 namespace>`）。均拒绝路径外目标、控制数据与 Cockpit 自身包。两版的 `cockpit_self_update` 是仅写自身现有 OPK 的独立窄例外，固定 GitHub 仓库、目标档位附件和宿主包根，保留唯一现有 OPK 文件名，不接受上传字节或客户端路径；只在已验证落盘、完整回执且授权仍有效后尝试重载。数据根与插件包根只来自受信任宿主上下文，MCP 请求不能扩根。写入格式、提交后核验与运行生效边界见 [受限写入与入站规则](docs/reference.md#4-受限写入与入站规则)。
+控制目录、`denied_paths`、OlivOS 运行数据范围之外的路径及宿主源码写入属于最高禁令。普通文件读取限于日志、插件包元数据与其他插件数据 namespace；Full 文件更新另限已有非执行文本配置，账号存档另从磁盘启动配置解析。宿主源码与本插件控制数据始终不可写；普通文件工具也不写插件包。Full 专用的两个窄例外是 `cockpit_plugin_install`（安装新包或替换**同 namespace** 的现有包）和 `cockpit_plugin_delete`（删除顶层 OPK，可选清理 `数据根/<清单 namespace>`）。均拒绝路径外目标、控制数据与 Cockpit 自身包。Full 的第三个窄例外是 `cockpit_plugin_priority_update` 与删除的 opt-in 覆盖清理（`reset_priority: true`）：只写宿主运行目录下 `conf/plugin_priority.json` 的单目标覆盖（原生 `version: 1, plugins: {...}` 文档），无客户端路径，读兼容旧式裸整数；损坏或未知版本拒绝，不整文档覆盖，仅在真正缺失时首次创建。两版的 `cockpit_self_update` 是仅写自身现有 OPK 的独立窄例外，固定 GitHub 仓库、目标档位附件和宿主包根，保留唯一现有 OPK 文件名，不接受上传字节或客户端路径；只在已验证落盘、完整回执且授权仍有效后尝试重载。数据根与插件包根只来自受信任宿主上下文，MCP 请求不能扩根。写入格式、提交后核验与运行生效边界见 [受限写入与入站规则](docs/reference.md#4-受限写入与入站规则)。
 
 ### 2.7 出站脱敏
 
@@ -291,6 +293,50 @@ namespace 只允许单个目录名；拒绝绝对路径、"."、".."、路径分
 失败边界     partial_or_unknown 或包结果未知是明确失败：无回滚、无自动重试、
              不承诺无副作用；数据缺失不算失败；不提供外部 CAS；仍加载的
              插件可在数据删除后写回或重建数据
+优先级清理   可选 reset_priority（布尔，默认 false）：省略或 false 时不
+             读取也不写优先级文件，回执 priority_override='not_requested'；
+             true 时按既有删除授权清理该精确 namespace 的原生优先级覆盖
+             （任何来源），独立于 delete_data，不新增配置开关；先核对
+             配置与覆盖归属（含同 namespace 覆盖的目标锁定），再删包，
+             后持久化清除覆盖；清除不发插件重排控制消息，仍靠删除后
+             原本必需的整加载器重启生效；opt-in 时回执 priority_override
+             为 not_attempted/absent/removed/partial_or_unknown，删除成功后
+             清理失败是明确错误：无回滚、无自动重试、其他 namespace 不动；
+             覆盖配置损坏或不安全时在删包前整体拒绝；宿主按 namespace
+             稀疏持久化覆盖，未 opt-in 清理时重装同名包会复用残留覆盖
+```
+
+**插件优先级覆盖层（两版同名，权限范围不同）** — `cockpit_plugin_priority_update` 是宿主优先级文件写入的专用窄例外：
+
+```
+权限         full_real_account_write（沿用既有 Full 写开关，不新增独立开关）
+参数         namespace（当前已加载的精确 namespace，含 OlivOSCockpit 自身）
+             operation = set | reset
+             set 必填 priority：0..2**31（两端含）的真整数
+             reset 不接受 priority：删除该 namespace 的用户覆盖，
+             恢复宿主清单默认值
+             confirm: true（两操作均须显式确认）
+写入         宿主运行目录 conf/plugin_priority.json 的单目标覆盖
+             按原生 version: 1, plugins: {...} 文档修改：set 写
+             plugins[namespace].priority，reset 删除整条覆盖条目；
+             保留其他字段与条目；读兼容旧式裸整数文档；损坏/未知版本
+             拒绝，不以空文档覆盖；真正缺失时才首次创建；已是目标值
+             且运行态也匹配时不重写文件、不重发通知
+前置         确认宿主 plugin_priority_path 归一化后仍在允许根内，活
+             加载器支持原生优先级热更新且有可用控制队列；缺失或不匹配
+             结构化失败，不写文件
+生效         落盘核验后经 Proc.sendControlEvent('send', …) 发送与桌面端/
+             WebUI 一致的 plugin_priority_reload 控制消息
+             （target.type='plugin'，target.fliter='control_only'），由宿主
+             控制线程重读、重排并广播；不直接改内存表、不重启加载器
+回执         namespace、priority_user、persisted（true/null）、changed
+             （true/false）、durability（如适用）、reload_requested
+             （true/false/null）；持久化成功不等于已生效
+失败边界     落盘后通知失败保留 persisted 状态并报错；不自动回滚、不自动
+             重试；无跨进程 CAS，外部写入方（桌面端/WebUI）由使用者协调；
+             同磁盘值但运行未生效时，经重新授权的调用可仅补发通知；
+             set 等于默认值仍表示显式覆盖，与 reset 区分；已在处理的事件
+             可能继续使用旧顺序；以 cockpit_plugin_loaded_list 复核
 ```
 
 **运行时层** — 需要 `Proc`，仅在加载器进程内可用
@@ -417,7 +463,7 @@ TLS 终止              本项目不做；需要时由外部反向代理承担
 - 静态工具表：现代规范要求 `tools/list` 不随连接变化且顺序确定。运行时拿不到某个能力也不从列表删工具，调用返回 `isError: true`；未完成安全绑定的接口只在内部台账登记，二者不可混淆。全部工具名以 `cockpit_` 开头，定义按名称确定性排序。
 - `interfaces.json` 的 candidate 是固定源码审阅分类，不等于公开执行表。只有实际安全绑定进入 `tool_bindings` / registry 的名称对客户端可见；未绑定项不展示、不接受猜名调用，不发布永久失败的候选占位工具。hidden/blocked/internal（进程终止、线程强停、账号保存、消息反射等）只内部分类。
 - `catalog_tools.py` 是历史/审计候选快照，**永不并入运行注册表**，两个构建都不导入。
-- Lite 物理剔除：Lite 归档不含 `full_only.py`、`adapter_tools.py`、`file_write.py`、`account_write.py`、`intercept.py`、`plugin_install.py`、`plugin_delete.py` 及插件安装/删除实现，不通过运行时开关隐藏 Full 实现；共享的 `cockpit_terminal_input` 和 `cockpit_self_update` 是 Lite 仅有的非只读工具。`cockpit_plugin_install` 仅 Full，且需 `full_real_account_write` 与独立默认关闭的 `full_plugin_install` 双授权；`cockpit_plugin_delete` 仅 Full，且需 `full_real_account_write` 与独立默认关闭的 `full_plugin_delete` 双授权。
+- Lite 物理剔除：Lite 归档不含 `full_only.py`、`adapter_tools.py`、`file_write.py`、`account_write.py`、`intercept.py`、`plugin_install.py`、`plugin_delete.py` 及插件安装/删除实现，不通过运行时开关隐藏 Full 实现；共享的 `cockpit_terminal_input`、`cockpit_self_update` 与 `cockpit_plugin_priority_update` 是 Lite 仅有的非只读工具。`cockpit_plugin_install` 仅 Full，且需 `full_real_account_write` 与独立默认关闭的 `full_plugin_install` 双授权；`cockpit_plugin_delete` 仅 Full，且需 `full_real_account_write` 与独立默认关闭的 `full_plugin_delete` 双授权，优先级清理另由 opt-in `reset_priority` 指定；`cockpit_plugin_priority_update` 两版同名：Full 需 `full_real_account_write` 且接受任一已加载 namespace，Lite 无额外开关与真实读要求，严格限定自身 `OlivOSCockpit`。
 - 日志与插件数据只在 §3.2 的允许路径和 §2.3 的资源上限内读取，截断必须标记。所有发往客户端的应用值在统一响应构造边界按 §2.7 脱敏，两版同策略、无绕过参数；覆盖工具结果、正文、错误和降级路径。
 - 脱敏仅生成副本，不能改变宿主数据、文件或 SDK 原始参数；工具的文本与结构化结果必须来自同一份干净数据。必须区分应用值与协议信封/schema，保留必要的请求 ID、错误码、会话头及操作句柄。已知凭据只从 `api_key` 和宿主字段白名单有界采集，不反射补搜或记录原值。脱敏失败、超限或编码失败只能返回固定安全错误/截断并禁止 after_send，不得回退原文；CancelledError 继续按 §2.1 传播。
 - 用户选择保留规则脱敏后的正文，而非隐藏全部未知内容。不能把未命中规则等同于无敏感信息：无标签或未知格式的个人信息、业务秘密仍可能漏识别，原始磁盘内容也未被修改。
@@ -577,8 +623,8 @@ bots           无可靠适配器状态时 connection 为 'unknown'，断线账�
                关闭脱敏仍做 JSON/限额校验；未知业务秘密可能漏识别
                原始事件仅覆盖 run_plugin 转换前白名单字段，不宣称流量全覆盖
                异常/超限无原文降级、不执行 after_send；静态协议响应不依赖宿主凭据快照
-工具集         Full 65 个、Lite 37 个（以注册表导出为准）；全部以 cockpit_ 开头
-               Lite 与 Full 共享虚拟终端和自更新，但不含 Full 专用的安装、删除和其他写模块
+工具集         Full 66 个、Lite 38 个（以注册表导出为准）；全部以 cockpit_ 开头
+               Lite 与 Full 共享虚拟终端、自更新和自身优先级覆盖，但不含 Full 专用的安装、删除和其他写模块
                未安全绑定的 candidate 及 hidden/blocked 只内部登记，不列出且猜名调用失败
                tool_bindings 与 Full/Lite registry、handler、测试文件一致；动态声明不遗漏
                运行时能力缺失时工具仍在表中，调用返回 isError: true
@@ -604,6 +650,15 @@ Cockpit 自更新 两代连接元数据公开档位；cockpit_status 区分 Cock
 配置写入       仅已有非执行文本配置；完整原文 SHA-256、最终路径/身份/权限复核
                账号存档按原生 boot/patch 路径解析，停用/未知字段保留，禁脱敏占位符回写
                持久化与运行生效分开报告；需要完整宿主重启，不假报加载器重载即可生效
+优先级覆盖     Full 需 full_real_account_write（无新开关）且接受任一已加载 namespace；
+               Lite 无额外开关与真实读要求，严格限定自身 OlivOSCockpit；两版 set/reset 均 confirm
+               set 0..2**31 含端点；reset 不收 priority；单目标精确 namespace
+               写 conf/plugin_priority.json 单目标；保留其他字段与条目；读兼容旧式裸整数
+               损坏/未知版本拒绝；缺失才首次创建；同值不重写；有界读取与序列化
+               落盘核验后经原生 sendControlEvent 发 plugin_priority_reload；不直接改内存表、不重启
+               persisted/changed/durability/reload_requested 如实回报；落盘后通知失败保留 persisted 并报错
+               同磁盘值但运行未生效时可在重新授权后仅补发通知；不自动重试；无跨进程 CAS
+               以 cockpit_plugin_loaded_list 复核 priority_user；持久化成功不假报已生效
 入站规则       写∧底层双授权；旧请求不能清新规则；配置代次变化清空
                原调用次数、drop/replace_text、一致字段及非全流量覆盖均需验证
 插件安装       写∧full_plugin_install 双授权；Lite 物理不含实现；缺省 false 且旧配置仍有效
@@ -620,6 +675,11 @@ Cockpit 自更新 两代连接元数据公开档位；cockpit_status 区分 Cock
                数据预检有界（≤512 条目/10 层）且仅限 数据根/<清单 namespace>；fail-closed 边界
                先删包后删数据；结果区分 package_removed/data 状态；partial_or_unknown 是失败
                无回滚、无自动重试、无外部 CAS；包删除不卸载、不自动 reload
+               可选 reset_priority opt-in 才清理该 namespace 的优先级覆盖（独立于
+               delete_data，不发重排通知）；省略/false 回执 not_requested 且不读不写文件；
+               opt-in 时 priority_override 按 not_attempted/absent/removed/partial_or_unknown 回报；
+               清理失败是明确错误，不回滚、不重试；覆盖损坏或不安全时删包前整体拒绝；
+               覆盖按 namespace 稀疏持久化，未清理时重装复用残留项
 文档一致性     README / AGENTS 的工具数与 registry 导出一致，统一使用 cockpit_ 前缀
                任何功能/schema/权限/失败语义变更同步 skill 使用指引与 evaluator 场景
                README 使用固定发布包名（不带版本号），不写死具体发布版本

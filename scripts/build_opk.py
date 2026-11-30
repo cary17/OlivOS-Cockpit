@@ -13,6 +13,7 @@ COMMON = (
     '__init__.py', 'main.py', 'contracts.py', 'config.py', 'protocol.py', 'service.py',
     'fs.py', '_winfs.py', 'files.py', 'host.py', 'terminal.py', 'redaction.py', 'raw.py',
     'raw_tools.py', 'read_tools.py', 'account_tools.py', 'self_update.py',
+    'atomic_write.py', 'plugin_priority.py',
 )
 
 
@@ -108,7 +109,7 @@ def build(output, root=None):
         app = dict(manifest)
         if lite:
             app['name'] = 'OlivOS Cockpit Lite'
-            app['info'] = ('OlivOS MCP 调试插件 Lite：真实数据只读，支持虚拟终端输入与显式自更新；'
+            app['info'] = ('OlivOS MCP 调试插件 Lite：真实数据只读，支持虚拟终端、显式自更新与自身优先级；'
                            '不包含 Full-only 工具实现。')
         files = dict(common)
         files['LICENSE'] = (root / 'LICENSE').read_bytes()

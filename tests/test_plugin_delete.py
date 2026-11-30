@@ -40,10 +40,13 @@ class PluginDeleteTests(unittest.TestCase):
         self.record.write_bytes(b'plugin data')
         self.file = self.app / 'Demo.opk'
         self.file.write_bytes(opk())
+        self.priority = root / 'conf/plugin_priority.json'
+        self.priority.parent.mkdir()
         self.snapshot = config.Snapshot(api_key='test-key', valid=True, generation=1,
                                         full_real_account_write=True, full_plugin_delete=True)
         self.proc = SimpleNamespace(get_plugin_list=lambda: ['Demo'], set_restart=Mock())
-        olivos = SimpleNamespace(pluginAPI=SimpleNamespace(plugin_path=str(self.app)))
+        olivos = SimpleNamespace(pluginAPI=SimpleNamespace(
+            plugin_path=str(self.app), plugin_priority_path='./conf/plugin_priority.json'))
         self.ctx = Context(self.proc, str(root), str(self.data), olivos=olivos,
                            config=SimpleNamespace(snapshot=lambda: self.snapshot), request_generation=1)
         meta = files.cockpit_meta(self.ctx, {'filename': self.file.name}).data
@@ -63,6 +66,74 @@ class PluginDeleteTests(unittest.TestCase):
         self.assertTrue(result.data['requires_loader_restart'])
         self.assertFalse(self.file.exists())
         self.assertEqual(self.record.read_bytes(), b'plugin data')
+
+    def test_priority_is_not_read_or_written_without_opt_in(self):
+        for args, raw in (({}, b'{"plugins":{"Demo":5}}'),
+                          ({'reset_priority': False}, b'damaged JSON')):
+            with self.subTest(args=args):
+                self.file.write_bytes(opk())
+                self.priority.write_bytes(raw)
+                result = self.delete(**args)
+                self.assertFalse(result.is_error, result.data)
+                self.assertEqual(result.data['priority_override'], 'not_requested')
+                self.assertEqual(self.priority.read_bytes(), raw)
+
+    def test_priority_cleanup_preserves_other_entries_and_can_keep_plugin_data(self):
+        for entry in (6, {'priority': 6, 'source': 'desktop'}):
+            with self.subTest(entry=entry):
+                self.file.write_bytes(opk())
+                document = {'version': 1, 'unknown': 'stay', 'plugins': {'Demo': entry, 'Other': 8}}
+                self.priority.write_text(json.dumps(document), encoding='utf-8')
+                result = self.delete(reset_priority=True)
+                self.assertFalse(result.is_error, result.data)
+                self.assertTrue(result.data['package_removed'])
+                self.assertEqual(result.data['priority_override'], 'removed')
+                self.assertEqual(result.data['data'], 'kept')
+                del document['plugins']['Demo']
+                self.assertEqual(json.loads(self.priority.read_bytes()), document)
+                self.assertTrue(self.record.exists())
+
+    def test_missing_override_does_not_create_file(self):
+        result = self.delete(delete_data=True, reset_priority=True)
+        self.assertFalse(result.is_error, result.data)
+        self.assertEqual(result.data['priority_override'], 'absent')
+        self.assertEqual(result.data['data'], 'removed')
+        self.assertFalse(self.priority.exists())
+
+    def test_priority_preflight_blocks_malformed_denied_and_shared_overrides(self):
+        self.priority.write_bytes(b'{')
+        with self.assertRaises(ToolError):
+            self.delete(reset_priority=True)
+        self.assertTrue(self.file.exists())
+        old = self.snapshot
+        raw = b'{"plugins":{"Demo":{"priority":1}}}'
+        self.priority.write_bytes(raw)
+        self.snapshot = replace(old, denied_paths=(str(self.priority),))
+        with self.assertRaises(ToolError):
+            self.delete(reset_priority=True)
+        self.snapshot = old
+        (self.app / 'Duplicate.opk').write_bytes(opk())
+        with self.assertRaises(ToolError):
+            self.delete(reset_priority=True)
+        self.assertTrue(self.file.exists())
+        self.assertEqual(self.priority.read_bytes(), raw)
+
+    def test_priority_partial_result_does_not_retry_or_claim_cleanup(self):
+        raw = b'{"plugins":{"Demo":1}}'
+        self.priority.write_bytes(raw)
+        with patch.object(fs, 'remove_checked', side_effect=OSError):
+            before = self.delete(reset_priority=True)
+        self.assertTrue(before.is_error)
+        self.assertIsNone(before.data['package_removed'])
+        self.assertEqual(before.data['priority_override'], 'not_attempted')
+        self.assertEqual(self.priority.read_bytes(), raw)
+        with patch.object(plugin_delete.plugin_priority, '_store_priority', side_effect=OSError):
+            after = self.delete(reset_priority=True, delete_data=True)
+        self.assertTrue(after.is_error)
+        self.assertTrue(after.data['package_removed'])
+        self.assertEqual(after.data['priority_override'], 'partial_or_unknown')
+        self.assertEqual(after.data['data'], 'not_attempted')
+        self.assertEqual(self.priority.read_bytes(), raw)
 
     def test_data_choice_removes_only_matching_namespace(self):
         other = self.data / 'Other'

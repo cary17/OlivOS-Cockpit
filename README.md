@@ -16,7 +16,7 @@
 本项目按现状提供，使用者应自行评估并承担使用风险。
 
 - **数据暴露**：工具可读取日志、插件数据、账号信息等宿主内容。脱敏默认开启，但可由配置关闭，且只覆盖已核实字段；未知业务秘密仍可能泄露。不要把服务暴露给不受信任的客户端。
-- **Full 写操作**：真实账号写默认关闭。开启 `full_real_account_write` 后才允许发送消息、重载、插件配置/配置文件更新和账号存档更新；插件安装还需独立的 `full_plugin_install`，插件删除还需独立的 `full_plugin_delete`，底层能力还需同时开启 `full_low_level_access`。重载会重启整个插件加载器（含本服务）；写操作超时可能仍在执行，不要自动重试。
+- **Full 写操作**：真实账号写默认关闭。开启 `full_real_account_write` 后才允许发送消息、重载、插件配置/配置文件更新、账号存档更新和插件优先级覆盖（接受任一已加载 namespace）；插件安装还需独立的 `full_plugin_install`，插件删除还需独立的 `full_plugin_delete`，底层能力还需同时开启 `full_low_level_access`。Lite 的自身优先级覆盖、虚拟终端输入和自更新不受真实写开关约束。重载会重启整个插件加载器（含本服务）；写操作超时可能仍在执行，不要自动重试。
 - **宿主进程可靠性**：插件运行在 OlivOS 插件加载器内；宿主或插件的 C 级缺陷、死循环、内存耗尽或崩溃仍可能中断服务，本项目不能保证避免。
 
 ## 使用说明
@@ -25,12 +25,12 @@
 
 **运行平台**：OPK 是与 CPU 架构无关的 Python 包，同一份 Full/Lite 包面向 Linux x64/ARM64、Windows x86/x64/ARM64 与 macOS x64/ARM64；按宿主提供 Python 3.11 和 `aiohttp` 运行，不需要按架构重新打包。Windows 文件安全后端使用系统原生接口，不增加第三方依赖，并保留路径边界、权限和失败关闭规则。自动化 CI 会在这些 OS/架构组合上运行测试和 Full/Lite 构建检查；这不等同于在每种 OlivOS 实际发行包、二进制宿主或容器中的运行验收，具体部署仍须按宿主环境核实。
 
-**Full / Lite**：两个包 `namespace` 相同，**互斥安装**。Full 默认允许真实账号读取（仍受路径、字段与资源上限约束），并提供受控写入与插件安装/删除；Lite 默认关闭真实账号读取，需开启 `lite_real_account_read` 才允许受限文件与账号读取。Lite 在打包时剔除 Full-only 写模块，不是运行时开关。
+**Full / Lite**：两个包 `namespace` 相同，**互斥安装**。Full 默认允许真实账号读取（仍受路径、字段与资源上限约束），并提供受控写入、插件安装/删除与插件优先级覆盖；Lite 默认关闭真实账号读取，需开启 `lite_real_account_read` 才允许受限文件与账号读取。Lite 的 `cockpit_plugin_priority_update` 无额外开关与真实读要求，但严格限定自身 `OlivOSCockpit` namespace。Lite 在打包时剔除 Full-only 写模块（通用文件写、插件安装/删除等），不是运行时开关。
 
 | 产物 | 工具数 | 内容 |
 | --- | --- | --- |
-| `OlivOSCockpit.opk` | 65 | Full：受控读写、插件安装/删除与底层调试 |
-| `OlivOSCockpitLite.opk` | 37 | Lite：受控读取、虚拟终端输入 |
+| `OlivOSCockpit.opk` | 66 | Full：受控读写、插件安装/删除、插件优先级覆盖与底层调试 |
+| `OlivOSCockpitLite.opk` | 38 | Lite：受控读取、虚拟终端输入与自身优先级覆盖 |
 
 两版均可查询 Cockpit 发行版，并在明确指令下自更新。
 
@@ -70,6 +70,14 @@
 - 预检不安全（路径策略拒绝、链接/reparse point/hardlink、挂载点、特殊文件，或无法安全确认目标身份）时整体失败，不删除；`delete_data` 只在 `数据根/<清单 namespace>` 范围内执行有界预检，拒绝触及其他插件或宿主源码。
 - 包先删，数据后删；删除包不等于卸载：已加载的插件代码仍在内存里，可能在数据删除后继续写回文件，也不会自动重载。结果区分 `package_removed`（`true` 或删除结果未知）与 `data`（`kept` / `not_attempted` / `absent` / `removed` / `partial_or_unknown`），删除包且结果确定时返回 `requires_loader_restart: true`。
 - 数据 `partial_or_unknown` 或包删除结果未知是明确失败：不回滚、不自动重试、不承诺无副作用；数据不存在不算失败。有外部写入方时先协调，本项目不保证跨进程 compare-and-swap。
+- 优先级覆盖默认保留：省略 `reset_priority` 或传 `false` 时不读取也不写优先级文件，回执 `priority_override` 为 `not_requested`；显式传 `reset_priority: true`（独立于 `delete_data`，沿用删除授权，无新配置开关）才清理该精确 namespace 的原生优先级覆盖，此时回执 `priority_override` 报为 `not_attempted` / `absent` / `removed` / `partial_or_unknown`。该清理不发插件重排通知，也不属于回滚范围：删除本身成功而清理失败是明确错误；优先级文件损坏或不安全时在删包前整体拒绝。宿主按 namespace 稀疏持久化覆盖：未清理时重新安装同名插件会复用残留覆盖；覆盖被清除后重装即回到清单默认优先级。
+
+**插件优先级覆盖（两版同名，范围不同）**：`cockpit_plugin_priority_update` 用于按原生机制持久化单个已加载插件的优先级覆盖，并由宿主按桌面端/WebUI 同款热更新路径重排，不重启加载器。Full 需要 `full_real_account_write`（不新增独立开关），接受任一当前已加载的 namespace（含 Cockpit 自身）；Lite 无额外开关与真实读要求，但严格限定自身 `OlivOSCockpit`。两版均须 `confirm: true`。
+
+- 必填 `namespace`（当前已加载的精确 namespace）、`operation`（`set` / `reset`）与 `confirm: true`。`set` 另必填 `priority`（0 到 2**31 两端含的真整数）；`reset` 不接受 `priority`，删除该 namespace 的用户覆盖并恢复清单默认值。不做批量重排，接受等于默认值的显式 `set`，它仍是一条覆盖，与 `reset` 不同。
+- 写入范围只有宿主运行目录下 `conf/plugin_priority.json` 的单目标条目：`set` 写 `plugins[namespace].priority`，`reset` 删除整条覆盖；保留文档内其他字段与条目，读兼容旧式裸整数文档；损坏或未知版本拒绝，不整文档覆盖；文件真正缺失时才首次创建。拒绝 `denied_paths`、控制数据与宿主源码等原有禁域。
+- 持久化核验通过后，经宿主原生控制队列发送与桌面端/WebUI 一致的 `plugin_priority_reload` 控制消息，由宿主控制线程重读、重排并广播；本插件不直接改内存表、不重启加载器。回执含 `namespace`、`priority_user`、`persisted`（`true`/`null`）、`changed`（`true`/`false`）、`durability`（如适用）与 `reload_requested`（`true`/`false`/`null`）。
+- **持久化成功不等于已生效**：落盘后通知失败会保留 `persisted` 状态并报错；不自动回滚、不自动重试，本项目不提供与桌面端/WebUI 的跨进程 compare-and-swap，外部写入方由使用者协调。磁盘已是目标值但运行未生效时，可在重新授权后再次调用并仅补发通知。已提交的事件可能继续使用旧顺序；结果以 `cockpit_plugin_loaded_list` 的 `priority_user` / `priority_effective` 复核，不假报已应用。
 
 **客户端接入（Streamable HTTP）**：先配置好 `api_key` 并保持 OlivOS 运行。以下使用同机默认地址；8767 只是示例默认值，端口回退后必须改用监听成功日志中的实际端口；本机也可查看 `config.json` 的 `listen_port`，但不要通过 MCP 读取控制文件。`<api_key>` 替换为 `config.json` 中的值。
 

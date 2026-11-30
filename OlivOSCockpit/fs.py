@@ -23,6 +23,8 @@ _ZIP64_LOCATOR = b'PK\x06\x07'
 _CENTRAL_SIG = b'PK\x01\x02'
 _EOCD_SEARCH = 65535 + 22
 PACKAGE_LOCK = threading.Lock()
+PRIORITY_PATH = 'conf/plugin_priority.json'
+PRIORITY_TEMP_PREFIX = '.cockpit-priority-'
 
 
 _WINDOWS = os.name == 'nt'
@@ -173,7 +175,8 @@ def link(src, dst, *, src_dir_fd, dst_dir_fd):
     _component(dst)
     if _WINDOWS:
         return _winfs.link(src, dst, src_dir_fd=_raw(src_dir_fd), dst_dir_fd=_raw(dst_dir_fd))
-    return os.link(src, dst, src_dir_fd=_raw(src_dir_fd), dst_dir_fd=_raw(dst_dir_fd))
+    return os.link(src, dst, src_dir_fd=_raw(src_dir_fd), dst_dir_fd=_raw(dst_dir_fd),
+                   follow_symlinks=False)
 
 
 def replace(src, dst, *, src_dir_fd, dst_dir_fd):
@@ -507,7 +510,7 @@ def _relative_names(rel):
     return [_component(part) for part in parts if part not in ('', '.')]
 
 
-def authorize_rel(dir_fd, rel, write=False, *, package_write=False):
+def authorize_rel(dir_fd, rel, write=False, *, package_write=False, priority_write=False):
     """不要求目标存在：只校验相对路径与当前策略，返回绝对路径供调用方发布。"""
     require()
     names = _relative_names(rel)
@@ -518,9 +521,30 @@ def authorize_rel(dir_fd, rel, write=False, *, package_write=False):
                           or roots != (getattr(dir_fd, 'path', None),)):
         raise ToolError('Plugin package write requires the host package root')
     if isinstance(dir_fd, _FD):
-        # 自更新已在专用入口鉴权；仍按写操作核对路径别名。
-        path = _path_policy(context, os.path.join(dir_fd.path, *names),
-                            write=write and not package_write, roots=roots)
+        target = os.path.join(dir_fd.path, *names)
+        if priority_write:
+            from . import host
+            from .contracts import MODE_LITE
+
+            if (package_write or not write or context is None or roots is not None
+                    or context.permission_mode != MODE_LITE):
+                raise ToolError('Plugin priority write is not permitted')
+            priority = os.path.join(_absolute(context.root), *PRIORITY_PATH.split('/'))
+            temp = os.path.basename(target)
+            token = temp[len(PRIORITY_TEMP_PREFIX):-4]
+            staging = (os.path.dirname(target) == os.path.dirname(priority)
+                       and temp.startswith(PRIORITY_TEMP_PREFIX) and temp.endswith('.tmp')
+                       and len(token) == 32 and all(char in '0123456789abcdef' for char in token))
+            current = host.snapshot(context)
+            if ((target != priority and not staging)
+                    or getattr(current, 'ready', False) is not True
+                    or not host._same_generation(context, current)):
+                raise ToolError('Plugin priority write is not permitted')
+        # 专用入口已鉴权，但仍按写操作核对路径别名与拒绝规则。
+        path = _path_policy(context, target,
+                            write=write and not (package_write or priority_write), roots=roots)
+    elif priority_write:
+        raise ToolError('Plugin priority write requires the trusted host root')
     _check_fd(dir_fd)
     if path is not None:
         target = None

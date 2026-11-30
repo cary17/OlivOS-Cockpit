@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from OlivOSCockpit import config, files, plugin_delete, protocol, redaction, self_update, service  # noqa: E402
+from OlivOSCockpit import config, files, plugin_delete, plugin_priority, protocol, redaction, self_update, service  # noqa: E402
 from OlivOSCockpit.contracts import (  # noqa: E402
     CALL_TIMEOUT,
     MAX_RESPONSE,
@@ -853,6 +853,68 @@ class PluginDeletePermissionTests(unittest.IsolatedAsyncioTestCase):
                 _, result = await post(body, headers)
                 self.assertFalse(result['isError'])
             self.assertEqual(calls, [args, args])
+
+    async def test_both_eras_gate_priority_on_existing_full_write_permission(self):
+        calls = []
+        tool = plugin_priority.FULL_TOOL
+        spec = replace(tool, handler=lambda ctx, args: (
+            calls.append(args), Outcome({'persisted': True}))[1])
+        snapshot = config.Snapshot(api_key=TOKEN, valid=True, generation=1)
+        manager = SimpleNamespace(snapshot=lambda: snapshot)
+        svc = service._Service(CONTEXT, None, (spec,), CALL_TIMEOUT, manager)
+        self.addCleanup(svc.close)
+        app = web.Application()
+        app.router.add_route('*', '/mcp', svc.handle)
+        args = {'namespace': 'OlivOSCockpit', 'operation': 'set', 'priority': 0, 'confirm': True}
+        async with TestClient(TestServer(app)) as client:
+            async def post(body, headers):
+                async with client.post('/mcp', data=json.dumps(body), headers=headers) as response:
+                    self.assertEqual(response.status, 200)
+                    return dict(response.headers), (await response.json())['result']
+
+            headers, _ = await post(*legacy('initialize', INIT_PARAMS))
+            requests = (
+                modern('tools/call', {'arguments': args}, tool=spec.name),
+                legacy('tools/call', {'name': spec.name, 'arguments': args},
+                       session=headers['Mcp-Session-Id']),
+            )
+            for body, headers in requests:
+                _, result = await post(body, headers)
+                self.assertTrue(result['isError'])
+            self.assertEqual(calls, [])
+            snapshot = replace(snapshot, full_real_account_write=True)
+            for body, headers in requests:
+                _, result = await post(body, headers)
+                self.assertFalse(result['isError'])
+            self.assertEqual(calls, [args, args])
+
+    async def test_both_eras_restrict_lite_priority_to_its_own_namespace(self):
+        calls = []
+        tool = plugin_priority.LITE_TOOL
+        spec = replace(tool, handler=lambda ctx, args: (
+            calls.append(args), Outcome({'persisted': True}))[1])
+        snapshot = config.Snapshot(api_key=TOKEN, valid=True, generation=1)
+        manager = SimpleNamespace(snapshot=lambda: snapshot)
+        svc = service._Service(replace(CONTEXT, permission_mode=MODE_LITE), None, (spec,),
+                               CALL_TIMEOUT, manager)
+        self.addCleanup(svc.close)
+        app = web.Application()
+        app.router.add_route('*', '/mcp', svc.handle)
+        async with TestClient(TestServer(app)) as client:
+            init, init_headers = legacy('initialize', INIT_PARAMS)
+            response = await client.post('/mcp', data=json.dumps(init), headers=init_headers)
+            self.assertEqual(response.status, 200)
+            session = response.headers['Mcp-Session-Id']
+            await response.read()
+            for namespace, denied in (('Demo', True), ('OlivOSCockpit', False)):
+                args = {'namespace': namespace, 'operation': 'set', 'priority': 0, 'confirm': True}
+                for body, headers in (modern('tools/call', {'arguments': args}, tool=spec.name),
+                                      legacy('tools/call', {'name': spec.name, 'arguments': args},
+                                             session=session)):
+                    response = await client.post('/mcp', data=json.dumps(body), headers=headers)
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual((await response.json())['result']['isError'], denied)
+            self.assertEqual([args['namespace'] for args in calls], ['OlivOSCockpit'] * 2)
 
 
 @unittest.skipUnless(web is not None, 'aiohttp unavailable')

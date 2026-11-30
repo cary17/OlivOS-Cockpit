@@ -1,8 +1,8 @@
 # opk-admin
 
-第三方 OPK 的安装/覆盖、删除与整加载器重载（仅 Full）。Lite 物理不含这些实现；普通文件工具也不能写或删插件包。Cockpit 自身的安装与更新走 [self-update.md](self-update.md)，本文件不适用于 Cockpit 自身包。
+第三方 OPK 安装/覆盖、删除和整加载器重载仅 Full；优先级覆盖在两版可用，Lite 只允许修改自身。普通文件工具不能写或删插件包。Cockpit 自身的安装与更新走 [self-update.md](self-update.md)，这里的优先级操作适用于 Cockpit 自身，但第三方包管理不适用。
 
-前置：用户明确授权目标包与动作；`full_real_account_write` 与对应独立开关（安装 `full_plugin_install`、删除 `full_plugin_delete`）均已开启。缺工具或授权时停止，不猜名调用、不建议为通过验证擅自开权限。
+前置：用户明确授权目标包与动作；`full_real_account_write` 与对应独立开关（安装 `full_plugin_install`、删除 `full_plugin_delete`）均已开启——优先级覆盖不需要独立开关，直接使用 `full_real_account_write`。缺工具或授权时停止，不猜名调用、不建议为通过验证擅自开权限。
 
 **两侧文件系统**：客户端能读取/打包本地文件，不等于服务端能读同一路径。服务端只接受 MCP 上传的包内容，目标根固定为宿主 `OlivOS.pluginAPI.plugin_path`；不传绝对路径、控制目录或 Cockpit 自身包，不把完整 base64 包体粘贴到对话。
 
@@ -32,6 +32,19 @@
 3. 预检遇策略拒绝、符号链接/hardlink/reparse point/挂载点/特殊文件，或无法安全核验边界时**整体失败，不删除任何内容**；不换路径、解包、别名或 shell 绕过，与用户重新确认目标。
 4. 顺序先删包再尝试删数据。删除包不等于卸载：已加载插件代码仍在内存，可能在数据删除后继续写回或重建数据；不自动重载。
 5. 结果字段：`package_removed`（`true` 或 `null`=结果未知）、`data`（`kept`/`not_attempted`/`absent`/`removed`/`partial_or_unknown`）、`currently_loaded`；删除包且结果确定时 `requires_loader_restart: true`。`partial_or_unknown` 或包结果未知是**明确失败**：不回滚、不自动重试、不承诺无副作用；先重读元数据、数据目录与日志判断实际状态，再取得新授权。
+6. **优先级覆盖清理（opt-in）**：默认保留覆盖——省略 `reset_priority` 或传 `false` 时不读取也不写优先级文件，回执 `priority_override` 为 `not_requested`；现有删除确认已包含显式 `reset_priority: true` 的该精确 namespace 覆盖清除（独立于 `delete_data`，无新配置开关）。opt-in 时包删除成功且结果确定后持久化清除覆盖，回执 `priority_override` 取 `not_attempted`/`absent`/`removed`/`partial_or_unknown`；清理不发插件重排通知，生效依赖删除后原本必需的整加载器重启。宿主按 namespace 稀疏持久化覆盖：未清理时重装同名插件会复用残留覆盖，已清理时重装回到默认。删除以后清理失败是明确错误：不回滚、不自动重试、其他 namespace 不动；覆盖文件损坏或不安全时删包前整体拒绝。
+
+## 插件优先级覆盖
+
+| 工具 | 参数 | 行为与边界 |
+|---|---|---|
+| `cockpit_plugin_priority_update` | `namespace`（已加载精确 namespace，含 `OlivOSCockpit`）、`operation`（`set`/`reset`）、`confirm: true`；`set` 另必填 `priority`（0..2**31 两端含真整数），`reset` 不收 `priority` | Full 使用 `full_real_account_write`，可改任一已加载插件；Lite 仅可改 `OlivOSCockpit`，不需要真实读或独立开关。写宿主 `conf/plugin_priority.json` 单目标覆盖后发原生 `plugin_priority_reload` 热重排，不重启加载器 |
+
+1. 调用前用 `cockpit_plugin_loaded_list` 核对目标：`namespace` 必须在当前加载清单中（含 Cockpit 自身），并记下 `priority_default` / `priority_user` / `priority_effective`；不猜未加载 namespace。查看优先级没有写路径之外的查询接口，也不做批量重排。
+2. 每次调用须用户明确确认（`confirm: true`）。`set` 接受 0 到 2**31 两端含的真整数，等于默认值仍是显式覆盖；`reset` 删除该 namespace 的覆盖并恢复默认，不传 `priority`。
+3. 写入只改该单目标条目并保留文档其他字段与条目；文件损坏或未知版本时拒绝，不以空文档覆盖；真正缺失时才首次创建。`persisted: true` / `changed: true` / `reload_requested: true` 分别表示落盘核验、有实际变更、已请求宿主热重排，三者不是同一个事实。
+4. **持久化成功不等于已生效**：落盘后通知失败保留 `persisted` 并报错；不自动回滚、不自动重试，无与桌面端/WebUI 的跨进程 CAS，外部写入方由使用者协调。磁盘已是目标值但运行未生效时，可在重新授权后再次调用并仅补发通知。
+5. 结果以 `cockpit_plugin_loaded_list` 复核 `priority_user` / `priority_effective`；已在处理的事件可能继续使用旧顺序，不假报已应用。
 
 ## 整加载器重载
 

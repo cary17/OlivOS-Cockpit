@@ -2,21 +2,15 @@
 
 import hashlib
 import json
-import os
 import posixpath
 import re
-import secrets
-import threading
 
-from . import config, fs, host, redaction
+from . import atomic_write, config, fs, host, redaction
 from .contracts import (MAX_FILE, MAX_JSON_DEPTH, MODE_FULL, Outcome, ToolError, ToolSpec,
                         check_json_budget, object_schema, validate_arguments)
 
 _SUFFIXES = frozenset(('.json', '.ini', '.toml', '.yaml', '.yml', '.conf', '.cfg'))
 _SHA256 = re.compile(r'[0-9a-fA-F]{64}\Z')
-_WRITE_LOCK = threading.Lock()
-_TEMP_FLAGS = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
-               | getattr(os, 'O_CLOEXEC', 0))
 
 
 def _has_marker(node, depth=0):
@@ -41,119 +35,21 @@ def _snapshot(ctx, generation=None):
             or getattr(current, 'full_real_account_write', False) is not True
             or type(getattr(current, 'generation', None)) is not int):
         raise ToolError('Writing plugin configuration is not permitted')
-    if generation is not None and current.generation != generation:
+    if any(expected is not None and current.generation != expected
+           for expected in (generation, getattr(ctx, 'request_generation', None))):
         raise ToolError('Configuration changed; retry with the current policy')
     return current.generation
 
 
-def _identity(info):
-    return ((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
-             info.st_nlink) + fs.permission_identity(info))
-
-
-def _original(parent, name):
-    fd, kind = fs.open_rel(parent, name)
-    try:
-        info = fs.fstat(fd)
-        if kind != 'file' or not fs.non_executable(info):
-            raise ToolError('Only non-executable configuration files can be updated')
-        if info.st_size > MAX_FILE:
-            raise ToolError('Configuration file is too large')
-        raw, _, truncated = fs.read_fd(fd, MAX_FILE)
-        if truncated:
-            raise ToolError('Configuration file is too large')
-        raw.decode('utf-8', 'strict')
-        if _identity(info) != _identity(fs.fstat(fd)):
-            raise ToolError('Configuration file changed; read it again')
-        return info, hashlib.sha256(raw).hexdigest()
-    finally:
-        fs.close(fd)
-
-
-_UNVERIFIED = ('Replacement may have completed but the final state could not be verified; '
-               'read the file again and do not retry automatically')
-
-
-def _verify_committed(parent, name, temp_fd, content):
-    """提交后核验（OPT-02）：重开最终路径，确认 inode 身份与完整内容。
-
-    最终文件 dev/ino 必须与仍持有的暂存 fd 一致，完整内容 SHA 与本次提交
-    一致；不与被替换的旧 inode 比较，也不比较 rename 前后的完整 stat 元组。
-    成功只说明核验观察点的路径解析、inode 身份与读到的内容符合本次提交，
-    不提供跨进程 CAS，也不承诺之后不被改写；失败不回滚、不清理外部对象。
-    """
-    try:
-        current, revision = _original(parent, name)
-    except (ToolError, OSError, UnicodeError):
-        return False
-    try:
-        owner = fs.fstat(temp_fd)
-    except OSError:
-        return False
-    if (current.st_dev, current.st_ino) != (owner.st_dev, owner.st_ino):
-        return False
-    return revision == hashlib.sha256(content).hexdigest()
-
-
 def _replace(ctx, parent, name, content, expected, generation, before_replace=None):
-    original, revision = _original(parent, name)
-    if revision != expected:
-        raise ToolError('Configuration revision mismatch; read the complete file again')
-    _snapshot(ctx, generation)
-    # 策略复核绑定同一目录句柄：authorize_rel 复核已开目录身份，拒绝父目录被按名替换。
-    fs.authorize_rel(parent, name, write=True)
-    temp = '.cockpit-' + secrets.token_hex(16) + '.tmp'
-    temp_fd = None
-    replaced = False
-    try:
-        temp_fd = fs.open_file(temp, _TEMP_FLAGS, 0o600, dir_fd=parent, directory=False)
-        fs.authorize_rel(parent, temp, write=True)
-        offset = 0
-        while offset < len(content):
-            written = fs.write(temp_fd, content[offset:])
-            if written <= 0:
-                raise ToolError('Configuration update failed safely')
-            offset += written
-        fs.preserve_permissions(temp_fd, original)
-        fs.fsync(temp_fd)
-        current, revision = _original(parent, name)
-        if _identity(original) != _identity(current) or revision != expected:
-            raise ToolError('Configuration file changed; read it again')
-        staged, staged_revision = _original(parent, temp)
-        if (_identity(staged) != _identity(fs.fstat(temp_fd))
-                or staged_revision != hashlib.sha256(content).hexdigest()):
-            raise ToolError('Configuration staging file changed')
-        if before_replace is not None:
-            before_replace()
-        # 发布前的最后一次路径策略复核仍在同一目录句柄上；被换出的目录在此被拒绝。
-        fs.authorize_rel(parent, name, write=True)
-        _snapshot(ctx, generation)
-        # shortcut: 最后复核与 replace 不是跨进程 CAS；需外部协作锁时再升级协议。
-        fs.replace(temp, name, src_dir_fd=parent, dst_dir_fd=parent)
-        # 提交后的失败不回滚，也不进入提交前清理分支。
-        replaced = True
-        try:
-            fs.fsync(parent)
-            durability = 'synced'
-        except OSError:
-            durability = 'unknown'
-        if not _verify_committed(parent, name, temp_fd, content):
-            raise ToolError(_UNVERIFIED)
-        return Outcome({'persisted': True, 'durability': durability,
-                        'sha256': hashlib.sha256(content).hexdigest(), 'reloaded': False,
-                        'note': 'File persisted; this does not mean the plugin has been reloaded'})
-    finally:
-        if temp_fd is not None:
-            try:
-                if not replaced:
-                    staged = fs.stat_at(temp, dir_fd=parent, follow_symlinks=False)
-                    owned = fs.fstat(temp_fd)
-                    if (staged.st_dev, staged.st_ino) == (owned.st_dev, owned.st_ino):
-                        fs.unlink(temp, dir_fd=parent)
-            except OSError:
-                pass
-            finally:
-                fs.close(temp_fd)
+    if expected is None:
+        raise ToolError('Existing configuration revision is required')
+    durability = atomic_write.replace(
+        parent, name, content, expected, lambda fd, leaf: fs.authorize_rel(fd, leaf, write=True),
+        lambda: _snapshot(ctx, generation), before_replace=before_replace)
+    return Outcome({'persisted': True, 'durability': durability,
+                    'sha256': hashlib.sha256(content).hexdigest(), 'reloaded': False,
+                    'note': 'File persisted; this does not mean the plugin has been reloaded'})
 
 
 def cockpit_plugin_file_update(ctx, args):
@@ -193,7 +89,7 @@ def cockpit_plugin_file_update(ctx, args):
     fs.require()
     if not fs.updates_supported():
         raise ToolError('Secure file updates are not supported on this platform')
-    with _WRITE_LOCK:
+    with atomic_write.WRITE_LOCK:
         _snapshot(ctx, generation)
         root = fs.open_root(ctx.data_root, context=ctx)
         try:

@@ -5,7 +5,7 @@ import json
 import os
 import re
 
-from . import account_tools, file_write, fs, host
+from . import account_tools, atomic_write, file_write, fs, host
 from .contracts import MAX_ENTRIES, MAX_FILE, Outcome, ToolError, ToolSpec, object_schema, validate_arguments
 
 MAX_CREDENTIAL = 4096
@@ -69,7 +69,7 @@ def cockpit_accounts_update(ctx, args):
     fs.require()
     if not fs.updates_supported():
         raise ToolError('Secure account updates are not supported on this platform')
-    with file_write._WRITE_LOCK:
+    with atomic_write.WRITE_LOCK:
         _policy(ctx, generation)
         path, boot_revision = account_tools._resolve(ctx)
         if (not path.lower().endswith('.json')
@@ -107,8 +107,8 @@ def cockpit_accounts_update(ctx, args):
                 raise ToolError('Updated account configuration exceeds the file limit')
             if account_tools._resolve(ctx) != (path, boot_revision):
                 raise ToolError('Disk boot configuration changed; read the account configuration again')
-            current, current_revision = file_write._original(parent, name)
-            if file_write._identity(current) != file_write._identity(original) or current_revision != expected:
+            current, current_revision = atomic_write._original(parent, name)
+            if atomic_write._identity(current) != atomic_write._identity(original) or current_revision != expected:
                 raise ToolError('Account configuration changed; read it again')
             _policy(ctx, generation)
 

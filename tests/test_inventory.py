@@ -88,7 +88,11 @@ class InventoryTests(unittest.TestCase):
                                  ensure_ascii=True, allow_nan=False).encode('utf-8')
             self.assertLess(len(payload), MAX_RESPONSE // 2)
         self.assertEqual({tool.name for tool in self.lite_tools if not tool.read_only},
-                         {'cockpit_terminal_input', 'cockpit_self_update'})
+                         {'cockpit_terminal_input', 'cockpit_self_update',
+                          'cockpit_plugin_priority_update'})
+        priority = next(tool for tool in self.lite_tools if tool.name == 'cockpit_plugin_priority_update')
+        self.assertIsNone(priority.required_permission)
+        self.assertEqual(priority.schema['properties']['namespace']['enum'], ['OlivOSCockpit'])
 
     def test_skill_references_cover_each_published_tool_once(self):
         references = ROOT / 'skills' / 'olivos-cockpit' / 'references'

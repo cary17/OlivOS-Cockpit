@@ -1,4 +1,4 @@
-"""Full 专属：按已核对的整包摘要删除 OPK，可选清理同 namespace 数据。"""
+"""Full 专属：删除已核对的 OPK，可选清理同 namespace 数据和优先级覆盖。"""
 
 import hashlib
 import hmac
@@ -6,7 +6,7 @@ import os
 import stat
 import time
 
-from . import fs, host, plugin_install
+from . import fs, host, plugin_install, plugin_priority
 from .config import PERMISSION_PLUGIN_DELETE as PERMISSION
 from .contracts import (MAX_OPK, Outcome, ToolError, ToolSpec, object_schema,
                         validate_arguments)
@@ -131,7 +131,55 @@ def _sync(parent):
     return True
 
 
-def _delete(ctx, filename, namespace, expected_sha256, delete_data, generation, deadline):
+def _remove_package(root, expected, result, check):
+    filename = result['filename']
+    check()
+    try:
+        fs.remove_checked(root, filename, expected)
+        if _exists(root, filename):
+            raise ToolError('Package path is not empty after removal')
+    except (OSError, ToolError):
+        result['error'] = ('Package removal was not confirmed; inspect the package before taking more action')
+        return None
+    result['package_removed'] = True
+    result['requires_loader_restart'] = True
+    return _sync(root)
+
+
+def _remove_package_and_priority(ctx, root, expected, result, check, scanned):
+    filename, namespace = result['filename'], result['namespace']
+    with plugin_priority._priority_document(ctx) as (parent, document, revision):
+        entries = document['plugins']
+        content = None
+        if namespace in entries:
+            if not scanned:
+                # 宿主按 namespace 共用覆盖；另有同名安装时不能清除其配置。
+                plugin_install._scan_existing(root, filename, namespace)
+            del entries[namespace]
+            content = plugin_priority._priority_content(document)
+        synced = _remove_package(root, expected, result, check)
+        if synced is None:
+            return None
+        try:
+            if content is not None:
+                check()
+                durability = plugin_priority._store_priority(parent, content, revision, check)
+                synced = durability == 'synced' and synced
+                result['priority_override'] = 'removed'
+            else:
+                current, _revision = plugin_priority._read_priority(parent)
+                if namespace in current['plugins']:
+                    raise ToolError('Plugin priority override was concurrently changed')
+                result['priority_override'] = 'absent'
+        except (OSError, ToolError, UnicodeError):
+            result['priority_override'] = 'partial_or_unknown'
+            result['error'] = ('Package removed; priority override cleanup was not confirmed. '
+                               'Inspect the host priority configuration and do not retry automatically')
+            return None
+        return synced
+
+
+def _delete(ctx, filename, namespace, expected_sha256, delete_data, reset_priority, generation, deadline):
     def check():
         _within_budget(deadline)
         _authorize(ctx, generation)
@@ -144,8 +192,9 @@ def _delete(ctx, filename, namespace, expected_sha256, delete_data, generation, 
         node = None
         result = {'filename': filename, 'namespace': namespace,
                   'package_removed': None, 'data': 'not_attempted' if delete_data else 'kept',
-                  'currently_loaded': _loaded(ctx, namespace), 'requires_loader_restart': None,
-                  'durability': 'unknown'}
+                  'priority_override': 'not_attempted' if reset_priority else 'not_requested',
+                  'currently_loaded': _loaded(ctx, namespace),
+                  'requires_loader_restart': None, 'durability': 'unknown'}
         if delete_data:
             # 与安装共用包/源码清单扫描，但只豁免这一个顶层文件。
             plugin_install._scan_existing(root, filename, namespace)
@@ -156,19 +205,17 @@ def _delete(ctx, filename, namespace, expected_sha256, delete_data, generation, 
             if (fs._within(data_path, package_path) or fs._within(package_path, data_path)
                     or _same_directory(fs.fstat(data_root), fs.fstat(root))):
                 raise ToolError('Plugin data path overlaps the package root')
+            priority_path = fs._denial_key(os.path.join(ctx.root, plugin_priority._PRIORITY_PATH))
+            if fs._within(priority_path, data_path):
+                raise ToolError('Plugin data path overlaps the host priority configuration')
             if _exists(data_root, namespace):
                 node = _inspect_data(data_root, namespace, [MAX_DATA_ENTRIES], 0, deadline)
-        check()
-        try:
-            fs.remove_checked(root, filename, expected)
-            if _exists(root, filename):
-                raise ToolError('Package path is not empty after removal')
-        except (OSError, ToolError):
-            result['error'] = ('Package removal was not confirmed; inspect the package before taking more action')
+        if reset_priority:
+            synced = _remove_package_and_priority(ctx, root, expected, result, check, delete_data)
+        else:
+            synced = _remove_package(root, expected, result, check)
+        if synced is None:
             return Outcome(result, is_error=True)
-        synced = _sync(root)
-        result['package_removed'] = True
-        result['requires_loader_restart'] = True
         if delete_data:
             try:
                 check()
@@ -208,7 +255,8 @@ def cockpit_plugin_delete(ctx, args):
         raise ToolError('Another plugin package operation is in progress')
     try:
         return _delete(ctx, filename, namespace, expected_sha256.lower(), args.get('delete_data', False),
-                       generation, time.monotonic() + _REMOVE_BUDGET_SECONDS)
+                       args.get('reset_priority', False), generation,
+                       time.monotonic() + _REMOVE_BUDGET_SECONDS)
     except (OSError, UnicodeError, ValueError):
         raise ToolError('Plugin removal preflight failed safely') from None
     finally:
@@ -219,8 +267,9 @@ TOOLS = (
     ToolSpec(
         'cockpit_plugin_delete',
         'Delete one installed top-level OPK after inspecting it with cockpit_meta and confirming '
-        'its filename, manifest namespace and complete SHA-256. Keeps the namespace data unless '
-        'delete_data is explicitly true. Does not restart the loader or unload running code. '
+        'its filename, manifest namespace and complete SHA-256. Keeps the native priority override '
+        'and plugin data unless reset_priority or delete_data is explicitly true, respectively. Does not '
+        'restart the loader or unload running code. '
         'Requires Full real write plus the separate plugin deletion switch. Inspect partial or '
         'unknown results before taking any further action; do not retry automatically.',
         object_schema({
@@ -228,6 +277,7 @@ TOOLS = (
             'namespace': {'type': 'string', 'minLength': 1, 'maxLength': 64},
             'expected_sha256': {'type': 'string', 'minLength': 64, 'maxLength': 64},
             'delete_data': {'type': 'boolean'},
+            'reset_priority': {'type': 'boolean', 'description': 'Remove the native priority override; default false.'},
         }, ('filename', 'namespace', 'expected_sha256')),
         cockpit_plugin_delete,
         read_only=False,

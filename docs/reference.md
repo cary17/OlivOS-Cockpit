@@ -28,9 +28,22 @@
 
 保留原有 `namespaces`、`count`、`truncated`，追加 `plugins`、`details_available` 与 `details_truncated`。原 `truncated` 仍只描述名称清单；详情达到独立预算时，`plugins` 可能只覆盖清单前部，以 `details_truncated: true` 标记，不改变名称清单和计数。
 
-每条详情只投影 `namespace`、`name`、`version`、`svn`、`info`、`author`、`compatible_svn`、`priority`、`priority_default`、`priority_user`、`priority_effective`。`unknown_fields` 列出未能从宿主记录确认的字段，其值默认为 `null`；`namespace` 仍尽可能保留所选名称以便与清单对应。`available` 表示该条全部白名单字段均可用，`details_available` 表示本次详情来源与所选条目均完整可用。宿主明确提供的 `priority_user: null` 表示无有效覆盖，不会列为未知；合法零值保留。优先级仅回报宿主字段，不重算，也不读取覆盖配置数据库。
+每条详情只投影 `namespace`、`name`、`version`、`svn`、`info`、`author`、`compatible_svn`、`priority`、`priority_default`、`priority_user`、`priority_effective`。`unknown_fields` 列出未能从宿主记录确认的字段，其值默认为 `null`；`namespace` 仍尽可能保留所选名称以便与清单对应。`available` 表示该条全部白名单字段均可用，`details_available` 表示本次详情来源与所选条目均完整可用。宿主明确提供的 `priority_user: null` 表示无有效覆盖，不会列为未知；合法零值保留。优先级仅回报宿主字段，不重算，也不读取覆盖配置数据库。`cockpit_plugin_priority_update` 写入后可用本工具的 `priority_user` / `priority_effective` 复核结果，见 [插件优先级覆盖更新](#插件优先级覆盖更新cockpit_plugin_priority_update仅-full)。
 
 字符串至多 200 字符、整数至多 256 bits、浮点必须有限；详情投影的紧凑 ASCII JSON 总量至多 128 KiB，之后仍受统一脱敏与完整响应上限约束。只读取当前加载器元数据，不导入或反射插件模块、不导出任意配置字段；这是尽力读取，不是跨字段原子快照。只有名称查询能力的宿主仍返回原清单，详情明确标记不可用。两版沿用原元数据权限，不增加工具或配置开关。
+
+### 插件优先级覆盖更新（cockpit_plugin_priority_update，两版同名，范围不同）
+
+`cockpit_plugin_priority_update` 是宿主优先级文件写入的专用窄例外，沿用 OlivOS 桌面端 / WebUI 的原生单插件优先级机制（固定基线 `webUI/pageAPI.py` 的写入与通知、`core/core/pluginAPI.py` 的控制队列发送），把持久化与热重排暴露给已授权客户端。Full 直接使用既有 `full_real_account_write` 开关（不新增独立配置开关），接受任一当前已加载的 namespace（含 Cockpit 自身）；Lite 无额外开关与真实读要求，但严格限定自身 `OlivOSCockpit`。调用前须获得用户对本次操作的明确确认（`confirm: true`）。
+
+参数与边界：
+
+- 必填 `namespace`（当前已加载的精确 namespace，含 `OlivOSCockpit` 自身）、`operation`（`set` / `reset`）与 `confirm: true`。`set` 另必填 `priority`：0 到 2**31（两端含）的真整数；`reset` 不接受 `priority`，删除该 namespace 的用户覆盖并恢复宿主清单默认值。不做批量重排，不增加新的优先级查询接口；查看用 `cockpit_plugin_loaded_list` 的 `priority_default` / `priority_user` / `priority_effective`。`set` 等于默认值仍表示设置显式覆盖，与 `reset` 区分。
+- 写入范围只有宿主运行目录下 `conf/plugin_priority.json` 的单目标覆盖，无客户端路径，不改通用文件工具。按原生 `version: 1, plugins: {...}` 文档修改：`set` 写 `plugins[namespace].priority`，`reset` 删除整条覆盖；保留其他字段与条目；读取兼容旧式裸整数文档。读取与序列化均有界；损坏或未知版本拒绝，不以空文档覆盖；文件真正缺失时才首次创建；已是目标值时不再重写文件。拒绝越界、`denied_paths` 及原有硬禁域（控制数据、宿主源码、插件包）。
+- 前置确认宿主 `pluginAPI.plugin_priority_path` 归一化后仍是允许根内的相对路径，且活加载器支持原生优先级热更新并有可用控制队列；缺失或不匹配返回结构化失败，不写文件。
+- 内部写锁只串行化 Cockpit 自身请求；基于文件身份与修订做提交前复核，但不声称能与桌面端/WebUI 跨进程 compare-and-swap，外部写入方由使用者协调。提交沿用受限写入的安全路径：已有文件原子替换，缺失时以同目录暂存和无覆盖方式创建；两种路径都复核目录/文件身份、路径政策、授权与落盘内容。
+- 持久化核验通过后，经 `Proc.sendControlEvent('send', …)` 发送与桌面端/WebUI 一致的 `plugin_priority_reload` 控制消息（`target.type = 'plugin'`，`target.fliter = 'control_only'`），由宿主控制线程重读、重排并广播；本插件不直接改内存表、不重启加载器。
+- 回执字段：`namespace`、`priority_user`、`persisted`（`true` 或 `null`）、`changed`（`true`/`false`）、`durability`（如适用）与 `reload_requested`（`true`/`false`/`null`）。**持久化成功不等于已生效**：落盘后通知失败保留 `persisted` 状态并报结构化错误；不自动回滚、不自动重试。同磁盘值但运行未生效时，经重新授权的调用可仅补发通知。已在处理的事件可能继续使用旧顺序；结果以 `cockpit_plugin_loaded_list` 复核，不假报已应用。
 
 ### 适配器文本发送（仅 Full）
 
@@ -122,6 +135,11 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 - 预检通过后**先删包，再尝试删数据**。包删除不等于卸载：已加载的插件代码仍在内存中，可能在数据删除后继续写回或重建数据；本工具不自动重载。
 - 操作结果区分 `package_removed`（`true`，或 `null` 表示删除结果未知）与 `data`（`kept` / `not_attempted` / `absent` / `removed` / `partial_or_unknown`），并返回 `currently_loaded`（布尔或 `null`）；删除包且结果确定时返回 `requires_loader_restart: true`。数据不存在不是失败。
 - `data: "partial_or_unknown"` 或 `package_removed` 未知是明确失败：不回滚、不自动重试，也不承诺"没有副作用"。与安装相同，服务端不提供跨进程 compare-and-swap，外部写入方由使用者协调。需要移除已加载实例时，`cockpit_reload`（整加载器）或宿主重启是单独授权的动作。
+- **优先级覆盖清理（opt-in）**：默认保留优先级覆盖——省略 `reset_priority` 或传 `false` 时既不读取也不写优先级文件，回执字段 `priority_override` 为 `not_requested`。显式传 `reset_priority: true` 后，包删除成功且结果确定时插件会持久化清除该精确 namespace 的原生优先级覆盖（任何来源），独立于 `delete_data`，无新配置开关，沿用删除授权。顺序为先核对配置与覆盖归属（含同 namespace 覆盖时的目标锁定），确认删除 OPK，再清除覆盖；清理不发插件重排控制消息，也不属于回滚范围：生效仍依赖删除后原本必需的整加载器重启。opt-in 时 `priority_override` 取 `not_attempted` / `absent` / `removed` / `partial_or_unknown`；删除以后清理失败是明确错误，不回滚、不自动重试，其他 namespace 不动；覆盖文件损坏或不安全时在删包前整体拒绝。现有删除确认已包含 opt-in 的优先级清理，不要求单独再次确认。宿主按 namespace 稀疏持久化覆盖：未清理时重新安装同名插件会复用残留覆盖，已清理时重装回到清单默认值。
+
+### 插件优先级覆盖文件（conf/plugin_priority.json）
+
+`cockpit_plugin_priority_update` 与插件删除的覆盖清理共享同一份宿主优先级文件边界：目标固定为宿主运行目录 `conf/plugin_priority.json`，读取兼容原生旧式裸整数文档，按 `version: 1, plugins: {...}` 保留未知字段与其他条目。文件读取与序列化均有界（单文件 ≤64 KiB、条目 ≤500）；损坏或未知版本拒绝且不以空文档覆盖，条目缺失时才允许首次创建；已是目标值时不重写。命名空间校验与普通文件工具一致：拒绝绝对路径、路径分隔符、`.`/`..` 与 Cockpit 控制数据；`denied_paths` 与宿主源码等禁域照常拒绝。写入经本项目的安全文件原语完成（同目录暂存、提交前授权与修订复核、原子替换或无覆盖创建、提交后核验）；内部写锁只协调 Cockpit 自身请求，桌面端/WebUI 是并发写入方，由使用者协调，不提供跨进程 compare-and-swap。
 
 ### 插件配置数据库（cockpit_plugin_config_set）
 
