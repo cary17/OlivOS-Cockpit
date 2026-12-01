@@ -24,6 +24,9 @@ NAMESPACE_DIR = 'OlivOSCockpit'
 CONTROL_DIR = 'control'
 
 MAX_FILE = 64 * 1024
+# Room for the v2 groups and a fallback port even for an already-full v1 file.
+MAX_CONFIG_FILE = MAX_FILE + 256
+CONFIG_VERSION = 2
 MAX_DENIED_PATHS = 256
 MAX_RULES = 256
 MAX_PATH_CHARS = 1024
@@ -63,7 +66,22 @@ class ConfigError(Exception):
         self.category = category
 
 
-def config_template():
+_CONFIG_LAYOUT = {
+    'server': {'listen_host': 'listen_host', 'listen_port': 'listen_port', 'api_key': 'api_key'},
+    'privacy': {'redaction_enabled': 'redaction_enabled', 'denied_paths': 'denied_paths'},
+    'permissions': {
+        'lite': {'real_account_read': 'lite_real_account_read'},
+        'full': {'real_account_write': {
+            'enabled': 'full_real_account_write',
+            'low_level_access': 'full_low_level_access',
+            'plugin_install': 'full_plugin_install',
+            'plugin_delete': 'full_plugin_delete',
+        }},
+    },
+}
+
+
+def _legacy_template():
     return {
         'listen_host': DEFAULT_HOST,
         'listen_port': DEFAULT_PORT,
@@ -76,6 +94,26 @@ def config_template():
         'full_plugin_install': False,
         'full_plugin_delete': False,
     }
+
+
+def _nest_config(flat, layout=_CONFIG_LAYOUT):
+    nested = {}
+    for key, child in layout.items():
+        if isinstance(child, dict):
+            group = _nest_config(flat, child)
+            if group:
+                nested[key] = group
+        elif child in flat:
+            nested[key] = flat[child]
+    return nested
+
+
+def _v2_config(flat):
+    return {'version': CONFIG_VERSION, **_nest_config(flat)}
+
+
+def config_template():
+    return _v2_config(_legacy_template())
 
 
 def redaction_template():
@@ -248,8 +286,28 @@ def _api_key(value):
     return value
 
 
+def _flatten_config(data, layout, label):
+    if type(data) is not dict:
+        raise ConfigError(label + ' must be a JSON object')
+    _known(data, layout, label)
+    flat = {}
+    for key, value in data.items():
+        child = layout[key]
+        if isinstance(child, dict):
+            flat.update(_flatten_config(value, child, label + '.' + key))
+        else:
+            flat[child] = value
+    return flat
+
+
 def _config_values(data):
-    _known(data, config_template(), CONFIG_NAME)
+    if 'version' in data:
+        if type(data['version']) is not int or data['version'] != CONFIG_VERSION:
+            raise ConfigError('Unsupported config.json version')
+        data = _flatten_config({key: value for key, value in data.items() if key != 'version'},
+                               _CONFIG_LAYOUT, CONFIG_NAME)
+    else:
+        _known(data, _legacy_template(), CONFIG_NAME)
     return {
         'listen_host': _host(data.get('listen_host', DEFAULT_HOST)),
         'listen_port': _port(data.get('listen_port', DEFAULT_PORT)),
@@ -279,7 +337,28 @@ def _redaction_values(data):
 
 
 def _encode(template):
-    return (json.dumps(template, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    return (json.dumps(template, ensure_ascii=False, indent=2) + '\n').encode('utf-8', 'backslashreplace')
+
+
+def _encode_config(data):
+    encoded = _encode(data)
+    if len(encoded) > MAX_CONFIG_FILE:
+        encoded = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8', 'backslashreplace')
+    if len(encoded) > MAX_CONFIG_FILE:
+        raise _too_large(CONFIG_NAME, MAX_CONFIG_FILE)
+    return encoded
+
+
+def _too_large(name, limit):
+    size = '64 KiB' if limit == MAX_FILE else '64 KiB + 256 bytes'
+    return ConfigError(name + ' exceeds the ' + size + ' limit', 'file_too_large')
+
+
+def _config_document(raw):
+    data = _json(raw, CONFIG_NAME)
+    if 'version' not in data and len(raw) > MAX_FILE:
+        raise _too_large(CONFIG_NAME, MAX_FILE)
+    return data
 
 
 def _read_bounded(fd, limit, name):
@@ -296,7 +375,7 @@ def _read_bounded(fd, limit, name):
         chunks.append(chunk)
         total += len(chunk)
     if total > limit:
-        raise ConfigError(name + ' exceeds the 64 KiB limit', 'file_too_large')
+        raise _too_large(name, limit)
     return b''.join(chunks)
 
 
@@ -312,9 +391,10 @@ def _read_file(dir_fd, name):
         info = fs.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise ConfigError(name + ' is not a regular file', 'file_type')
-        if info.st_size > MAX_FILE:
-            raise ConfigError(name + ' exceeds the 64 KiB limit', 'file_too_large')
-        data = _read_bounded(fd, MAX_FILE, name)
+        limit = MAX_CONFIG_FILE if name == CONFIG_NAME else MAX_FILE
+        if info.st_size > limit:
+            raise _too_large(name, limit)
+        data = _read_bounded(fd, limit, name)
         return data, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
     except OSError:
         raise ConfigError(name + ' could not be read; check file type and permissions',
@@ -390,7 +470,7 @@ def _create_new(dir_fd, name, data):
     return True
 
 
-def _replace_file(dir_fd, name, data, expected_identity):
+def _replace_file(dir_fd, name, data, expected_identity, guard=None):
     """保留原权限并原子替换；提交后核验本进程暂存对象及完整内容，不提供 CAS。"""
     original = None
     try:
@@ -419,6 +499,8 @@ def _replace_file(dir_fd, name, data, expected_identity):
         owner = fs.fstat(fd)
         if (staged.st_dev, staged.st_ino) != (owner.st_dev, owner.st_ino):
             raise ConfigError(name + ' staging file changed before publication', 'staging_changed')
+        if guard is not None and not guard():
+            return None
         fs.replace(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
         replaced = True
         try:
@@ -643,14 +725,19 @@ class ConfigManager:
             self._log('config.%s: %s' % (category, message), 3)
         self._notify(published)
 
-    def _observe(self, fingerprint, values):
+    def _observe(self, fingerprint, values, legacy=False):
         with self._lock:
+            if self._stop.is_set():
+                return
             current = self._snapshot
             if current.valid and current.fingerprint == fingerprint:
                 self._pending = None
                 return
             if self._pending == fingerprint:
                 self._pending = None
+                if legacy:
+                    # Migrate only a stable legacy pair, without authorizing it first.
+                    return True
                 published = self._commit_locked(
                     Snapshot(valid=True, error=None, fingerprint=fingerprint, **values))
             else:
@@ -711,57 +798,27 @@ class ConfigManager:
             self._finish_write(request, False)
             return
         try:
-            try:
-                config_raw, config_id = _read_file(dir_fd, CONFIG_NAME)
-                redaction_raw, redaction_id = _read_file(dir_fd, REDACTION_NAME)
-            except ConfigError:
-                self._finish_write(request, False)
-                return
-            current = _fingerprint((
-                (CONFIG_NAME, config_raw, config_id),
-                (REDACTION_NAME, redaction_raw, redaction_id),
-            ))
+            config_file = _read_file(dir_fd, CONFIG_NAME)
+            redaction_file = _read_file(dir_fd, REDACTION_NAME)
+            current = _fingerprint(((CONFIG_NAME, *config_file), (REDACTION_NAME, *redaction_file)))
             if current != expected:
-                # 人工编辑、删除或替换：不基于过期来源覆盖。
                 self._finish_write(request, False)
                 return
-            try:
-                data = _json(config_raw, CONFIG_NAME)
-                values = _config_values(data)
-            except ConfigError:
+            data = _config_document(config_file[0])
+            values = _config_values(data)
+            if 'version' not in data or values['listen_port'] == port:
                 self._finish_write(request, False)
                 return
-            if values['listen_port'] == port:
+            # Only the confirmed listener port changes; omitted settings stay omitted.
+            data.setdefault('server', {})['listen_port'] = port
+            encoded = _encode_config(data)
+            identity = _replace_file(dir_fd, CONFIG_NAME, encoded, config_file[1],
+                                     lambda: self._current_pair(dir_fd, config_file, redaction_file)
+                                     and not request['future'].done())
+            if identity is None:
                 self._finish_write(request, False)
                 return
-            # 只改 listen_port；其他键、值和缺失的可选字段保持原样。
-            data['listen_port'] = port
-            try:
-                encoded = _encode(data)
-            except (TypeError, ValueError, UnicodeError):
-                self._finish_write(request, False)
-                return
-            if len(encoded) > MAX_FILE:
-                self._finish_write(request, False)
-                return
-            try:
-                _replace_file(dir_fd, CONFIG_NAME, encoded, config_id)
-            except ConfigError:
-                self._finish_write(request, False)
-                return
-            try:
-                published_raw, published_id = _read_file(dir_fd, CONFIG_NAME)
-                redaction_raw, redaction_id = _read_file(dir_fd, REDACTION_NAME)
-            except ConfigError:
-                self._finish_write(request, False)
-                return
-            if published_raw != encoded:
-                self._finish_write(request, False)
-                return
-            fingerprint = _fingerprint((
-                (CONFIG_NAME, published_raw, published_id),
-                (REDACTION_NAME, redaction_raw, redaction_id),
-            ))
+            fingerprint = _fingerprint(((CONFIG_NAME, encoded, identity), (REDACTION_NAME, *redaction_file)))
             with self._lock:
                 if self._write_request is not request or request['future'].done():
                     return
@@ -836,21 +893,32 @@ class ConfigManager:
                 raise ConfigError(name + ' could not be created; check directory permissions',
                                   'file_create_failed')
 
+    def _current_pair(self, dir_fd, config_file, redaction_file):
+        return (not self._stop.is_set()
+                and _read_file(dir_fd, REDACTION_NAME) == redaction_file
+                and _read_file(dir_fd, CONFIG_NAME) == config_file
+                and not self._stop.is_set())
+
     def _poll_once(self):
+        if self._stop.is_set():
+            return
         dir_fd = self._control_fd(create=not self._seeded)
         try:
             self._seed(dir_fd)
-            config_raw, config_id = _read_file(dir_fd, CONFIG_NAME)
-            redaction_raw, redaction_id = _read_file(dir_fd, REDACTION_NAME)
+            config_file = _read_file(dir_fd, CONFIG_NAME)
+            redaction_file = _read_file(dir_fd, REDACTION_NAME)
+            data = _config_document(config_file[0])
+            values = _config_values(data)
+            values.update(_redaction_values(_json(redaction_file[0], REDACTION_NAME)))
+            fingerprint = _fingerprint(((CONFIG_NAME, *config_file), (REDACTION_NAME, *redaction_file)))
+            if self._observe(fingerprint, values, legacy='version' not in data):
+                encoded = _encode_config(_v2_config(data))
+                identity = _replace_file(dir_fd, CONFIG_NAME, encoded, config_file[1],
+                                         lambda: self._current_pair(dir_fd, config_file, redaction_file))
+                if identity is not None and not self._stop.is_set():
+                    self._log('config.migrated: Upgraded config.json to version 2.', 2)
         finally:
             fs.close(dir_fd)
-        values = _config_values(_json(config_raw, CONFIG_NAME))
-        values.update(_redaction_values(_json(redaction_raw, REDACTION_NAME)))
-        fingerprint = _fingerprint((
-            (CONFIG_NAME, config_raw, config_id),
-            (REDACTION_NAME, redaction_raw, redaction_id),
-        ))
-        self._observe(fingerprint, values)
 
 
 __all__ = [

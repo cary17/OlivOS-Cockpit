@@ -102,7 +102,10 @@ with tempfile.TemporaryDirectory() as directory:
     }
     def post(body, headers):
         settings = json.loads((control / 'config.json').read_text(encoding='utf-8'))
-        req = urllib.request.Request('http://127.0.0.1:' + str(settings['listen_port']) + '/mcp',
+        port = settings.get('server', {}).get('listen_port')
+        if port is None or port == original_port:
+            raise OSError('Migration and fallback have not both finished')
+        req = urllib.request.Request('http://127.0.0.1:' + str(port) + '/mcp',
             data=json.dumps(body).encode(), headers=headers, method='POST')
         try:
             response = urllib.request.urlopen(req, timeout=2)
@@ -113,11 +116,11 @@ with tempfile.TemporaryDirectory() as directory:
             return response.status, response.headers, json.loads(data) if data else None
     def read_when_ready(body, headers):
         # 仅用于只读请求；配置发布窗口的 503/重绑断线不触发写入重放。
-        for attempt in range(200):
+        for attempt in range(400):
             try:
                 result = post(body, headers)
             except OSError:
-                if attempt == 199:
+                if attempt == 399:
                     raise
             else:
                 if result[0] == 200:
@@ -134,7 +137,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert status == 200 and len(result['result']['tools']) == expected
     assert {tool['name'] for tool in result['result']['tools']} == names
     assert result['result']['resultType'] == 'complete'
-    assert json.loads((control / 'config.json').read_text(encoding='utf-8'))['listen_port'] != original_port
+    migrated = json.loads((control / 'config.json').read_text(encoding='utf-8'))
+    assert migrated['version'] == 2 and migrated['server']['listen_port'] != original_port
     blocker.close()
     initialize = {'jsonrpc':'2.0','id':2,'method':'initialize','params':{
         'protocolVersion':'2025-11-25','capabilities':{},
@@ -315,7 +319,7 @@ with tempfile.TemporaryDirectory() as directory:
     if mode == 'lite':
         settings_path = control / 'config.json'
         settings = json.loads(settings_path.read_text(encoding='utf-8'))
-        settings['lite_real_account_read'] = True
+        settings['permissions']['lite']['real_account_read'] = True
         settings_path.write_text(json.dumps(settings), encoding='utf-8')
         main._manager.refresh()
         main._manager.refresh()
@@ -405,7 +409,8 @@ with tempfile.TemporaryDirectory() as directory:
         assert denied['isError'], denied
         settings_path = control / 'config.json'
         settings = json.loads(settings_path.read_text(encoding='utf-8'))
-        settings.update(full_real_account_write=True, full_low_level_access=True, full_plugin_install=True)
+        settings['permissions']['full']['real_account_write'].update(
+            enabled=True, low_level_access=True, plugin_install=True)
         settings_path.write_text(json.dumps(settings), encoding='utf-8')
         main._manager.refresh()
         main._manager.refresh()

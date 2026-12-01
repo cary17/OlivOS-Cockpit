@@ -2,7 +2,7 @@
 
 第三方 OPK 安装/覆盖、删除和整加载器重载仅 Full；优先级覆盖在两版可用，Lite 只允许修改自身。普通文件工具不能写或删插件包。Cockpit 自身的安装与更新走 [self-update.md](self-update.md)，这里的优先级操作适用于 Cockpit 自身，但第三方包管理不适用。
 
-前置：用户明确授权目标包与动作；`full_real_account_write` 与对应独立开关（安装 `full_plugin_install`、删除 `full_plugin_delete`）均已开启——优先级覆盖不需要独立开关，直接使用 `full_real_account_write`。缺工具或授权时停止，不猜名调用、不建议为通过验证擅自开权限。
+前置：用户明确授权目标包与动作；`permissions.full.real_account_write.enabled` 与对应独立开关（安装 `permissions.full.real_account_write.plugin_install`、删除 `permissions.full.real_account_write.plugin_delete`）均已开启——优先级覆盖不需要独立开关，直接使用 `permissions.full.real_account_write.enabled`。缺工具或授权时停止，不猜名调用、不建议为通过验证擅自开权限。
 
 **两侧文件系统**：客户端能读取/打包本地文件，不等于服务端能读同一路径。服务端只接受 MCP 上传的包内容，目标根固定为宿主 `OlivOS.pluginAPI.plugin_path`；不传绝对路径、控制目录或 Cockpit 自身包，不把完整 base64 包体粘贴到对话。
 
@@ -38,7 +38,7 @@
 
 | 工具 | 参数 | 行为与边界 |
 |---|---|---|
-| `cockpit_plugin_priority_update` | `namespace`（已加载精确 namespace，含 `OlivOSCockpit`）、`operation`（`set`/`reset`）、`confirm: true`；`set` 另必填 `priority`（0..2**31 两端含真整数），`reset` 不收 `priority` | Full 使用 `full_real_account_write`，可改任一已加载插件；Lite 仅可改 `OlivOSCockpit`，不需要真实读或独立开关。写宿主 `conf/plugin_priority.json` 单目标覆盖后发原生 `plugin_priority_reload` 热重排，不重启加载器 |
+| `cockpit_plugin_priority_update` | `namespace`（已加载精确 namespace，含 `OlivOSCockpit`）、`operation`（`set`/`reset`）、`confirm: true`；`set` 另必填 `priority`（0..2**31 两端含真整数），`reset` 不收 `priority` | Full 使用 `permissions.full.real_account_write.enabled`，可改任一已加载插件；Lite 仅可改 `OlivOSCockpit`，不需要真实读或独立开关。写宿主 `conf/plugin_priority.json` 单目标覆盖后发原生 `plugin_priority_reload` 热重排，不重启加载器 |
 
 1. 调用前用 `cockpit_plugin_loaded_list` 核对目标：`namespace` 必须在当前加载清单中（含 Cockpit 自身），并记下 `priority_default` / `priority_user` / `priority_effective`；不猜未加载 namespace。查看优先级没有写路径之外的查询接口，也不做批量重排。
 2. 每次调用须用户明确确认（`confirm: true`）。`set` 接受 0 到 2**31 两端含的真整数，等于默认值仍是显式覆盖；`reset` 删除该 namespace 的覆盖并恢复默认，不传 `priority`。

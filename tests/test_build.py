@@ -231,7 +231,7 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as clean
     assert (control / config.CONFIG_NAME).exists()
     assert (control / config.REDACTION_NAME).exists()
     template = json.loads((control / config.CONFIG_NAME).read_text('utf-8'))
-    assert template['api_key'] == ''
+    assert template['server']['api_key'] == ''
     assert not manager.snapshot().ready
     shutil.rmtree(package)
     from OlivOSCockpit import protocol, redaction, self_update, service
@@ -245,9 +245,9 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as clean
     terminal_tool = next(tool for tool in TOOLS if tool.name == 'cockpit_terminal_input')
     assert not terminal_tool.read_only
     assert terminal_tool.handler(ctx, {'message': 'x'}).is_error  # 无宿主队列时安全失败
-    values = dict(template, api_key='OlivOS-' + 'A' * 16 + 'b' * 8 + '1' * 8,
-                  lite_real_account_read=True)
-    (control / config.CONFIG_NAME).write_text(json.dumps(values), encoding='utf-8')
+    template['server']['api_key'] = 'OlivOS-' + 'A' * 16 + 'b' * 8 + '1' * 8
+    template['permissions']['lite']['real_account_read'] = True
+    (control / config.CONFIG_NAME).write_text(json.dumps(template), encoding='utf-8')
     manager.refresh()
     manager.refresh()
     assert manager.snapshot().ready

@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "server": {
+    "listen_host": "127.0.0.1",
+    "listen_port": 8767,
+    "api_key": ""
+  },
+  "privacy": {
+    "redaction_enabled": true,
+    "denied_paths": []
+  },
+  "permissions": {
+    "lite": {
+      "real_account_read": false
+    },
+    "full": {
+      "real_account_write": {
+        "enabled": false,
+        "low_level_access": false,
+        "plugin_install": false,
+        "plugin_delete": false
+      }
+    }
+  }
+}

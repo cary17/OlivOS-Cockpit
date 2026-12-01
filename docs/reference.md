@@ -1,6 +1,6 @@
 # OlivOS Cockpit 深度参考
 
-本文件承接协议接入、工具行为、安全机制与失败边界的完整说明；README 面向真人使用者的安装、配置、风险提示与许可，[配套 skill](../skills/olivos-cockpit/SKILL.md) 指导 agent 使用全部已发布功能，[AGENTS.md](../AGENTS.md) 面向开发 agent。文档与实现不一致时，以源码为准并顺手更正文档。
+本文件承接协议接入、工具行为、安全机制与失败边界的完整说明；README 面向真人使用者的安装、接入、风险提示与许可，[配置指南](configuration.md) 承接本地字段、模板、屏蔽策略和迁移，[配套 skill](../skills/olivos-cockpit/SKILL.md) 指导 agent 使用全部已发布功能，[AGENTS.md](../AGENTS.md) 面向开发 agent。文档与实现不一致时，以源码为准并顺手更正文档。
 
 当前静态审阅基线：OlivOS Release 1.0.2-beta.3，commit [`c6a99fc2a3b4`](https://github.com/OlivOS-Team/OlivOS/tree/c6a99fc2a3b4cc7dd1ea8e7b6fe762b7bee7c7d4)；Full/Lite 两个 OPK 与配套 skill 使用同一发布版本。`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。每次源码开发的最新上游选择流程见 [AGENTS.md §8.0](../AGENTS.md#80-开发前识别最新上游源码)，不将此历史台账自动重标为新版本。
 
@@ -34,12 +34,12 @@
 
 ### 插件优先级覆盖更新（cockpit_plugin_priority_update，两版同名，范围不同）
 
-`cockpit_plugin_priority_update` 是宿主优先级文件写入的专用窄例外，沿用 OlivOS 桌面端 / WebUI 的原生单插件优先级机制（固定基线 `webUI/pageAPI.py` 的写入与通知、`core/core/pluginAPI.py` 的控制队列发送），把持久化与热重排暴露给已授权客户端。Full 直接使用既有 `full_real_account_write` 开关（不新增独立配置开关），接受任一当前已加载的 namespace（含 Cockpit 自身）；Lite 无额外开关与真实读要求，但严格限定自身 `OlivOSCockpit`。调用前须获得用户对本次操作的明确确认（`confirm: true`）。
+`cockpit_plugin_priority_update` 是宿主优先级文件写入的专用窄例外，沿用 OlivOS 桌面端 / WebUI 的原生单插件优先级机制（固定基线 `webUI/pageAPI.py` 的写入与通知、`core/core/pluginAPI.py` 的控制队列发送），把持久化与热重排暴露给已授权客户端。Full 直接使用既有 `permissions.full.real_account_write.enabled` 开关（不新增独立配置开关），接受任一当前已加载的 namespace（含 Cockpit 自身）；Lite 无额外开关与真实读要求，但严格限定自身 `OlivOSCockpit`。调用前须获得用户对本次操作的明确确认（`confirm: true`）。
 
 参数与边界：
 
 - 必填 `namespace`（当前已加载的精确 namespace，含 `OlivOSCockpit` 自身）、`operation`（`set` / `reset`）与 `confirm: true`。`set` 另必填 `priority`：0 到 2**31（两端含）的真整数；`reset` 不接受 `priority`，删除该 namespace 的用户覆盖并恢复宿主清单默认值。不做批量重排，不增加新的优先级查询接口；查看用 `cockpit_plugin_loaded_list` 的 `priority_default` / `priority_user` / `priority_effective`。`set` 等于默认值仍表示设置显式覆盖，与 `reset` 区分。
-- 写入范围只有宿主运行目录下 `conf/plugin_priority.json` 的单目标覆盖，无客户端路径，不改通用文件工具。按原生 `version: 1, plugins: {...}` 文档修改：`set` 写 `plugins[namespace].priority`，`reset` 删除整条覆盖；保留其他字段与条目；读取兼容旧式裸整数文档。读取与序列化均有界；损坏或未知版本拒绝，不以空文档覆盖；文件真正缺失时才首次创建；已是目标值时不再重写文件。拒绝越界、`denied_paths` 及原有硬禁域（控制数据、宿主源码、插件包）。
+- 写入范围只有宿主运行目录下 `conf/plugin_priority.json` 的单目标覆盖，无客户端路径，不改通用文件工具。按原生 `version: 1, plugins: {...}` 文档修改：`set` 写 `plugins[namespace].priority`，`reset` 删除整条覆盖；保留其他字段与条目；读取兼容旧式裸整数文档。读取与序列化均有界；损坏或未知版本拒绝，不以空文档覆盖；文件真正缺失时才首次创建；已是目标值时不再重写文件。拒绝越界、`privacy.denied_paths` 及原有硬禁域（控制数据、宿主源码、插件包）。
 - 前置确认宿主 `pluginAPI.plugin_priority_path` 归一化后仍是允许根内的相对路径，且活加载器支持原生优先级热更新并有可用控制队列；缺失或不匹配返回结构化失败，不写文件。
 - 内部写锁只串行化 Cockpit 自身请求；基于文件身份与修订做提交前复核，但不声称能与桌面端/WebUI 跨进程 compare-and-swap，外部写入方由使用者协调。提交沿用受限写入的安全路径：已有文件原子替换，缺失时以同目录暂存和无覆盖方式创建；两种路径都复核目录/文件身份、路径政策、授权与落盘内容。
 - 持久化核验通过后，经 `Proc.sendControlEvent('send', …)` 发送与桌面端/WebUI 一致的 `plugin_priority_reload` 控制消息（`target.type = 'plugin'`，`target.fliter = 'control_only'`），由宿主控制线程重读、重排并广播；本插件不直接改内存表、不重启加载器。
@@ -105,11 +105,11 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 - `cockpit_self_update` 必须传 `confirm: true`，可选 `version` 和 `target_profile`（`full` / `lite`）。省略档位则保持当前运行档位；客户端只在用户明确要求时传入不同档位。版本和档位都与运行状态一致时不下载、不替换、不重载；同版本跨档仍执行。这不是磁盘包校验。默认选最新正式版，不隐式回退；跨档回退也须明确指定旧版本。两版均使用现有 MCP 认证；连接、查询和监督不会更新，普通安装、删除和 `cockpit_reload` 权限不变。
 - 宿主经 HTTPS 从固定 GitHub 仓库下载目标档位 OPK，不发送 MCP Bearer key；校验附件大小、SHA-256、ZIP、命名空间、档位、版本和宿主兼容闸门。宿主包根中两个官方文件名只能存在一个，且包内清单必须匹配当前运行版本与档位；源码、重复候选及非标准布局不支持。替换保留原文件名，文件名不代表档位。客户端不能传 URL、文件路径或内容。更新不修改配置、用户数据或客户端 skill；切到 Full 后，原有 Full 权限开关按配置生效。
 - 下载和提交受工具等待预算与文件边界约束。写入后核验最终包身份和内容；替换前失败不会重载，替换后无法确认或响应超时不要自动重试，也不自动回滚。外部写入仍需协调，本操作不保证跨进程 compare-and-swap。GitHub SHA-256 核实下载内容匹配发布元数据，并非独立的代码签名。
-- 成功回执给出 `updated: true`、版本、原档位 `previous_profile`、目标档位 `profile`、摘要及 `persisted` / `durability`；`restart: "attempt_after_response"` 不保证成功入队或重载完成。MCP 回执完整写出且授权仍有效后才尝试 `Proc.set_restart()`；它重启整个插件加载器，没有单插件热更新路径。入队异常记录在宿主日志，不能追加到已发出的回执。旧会话失效后重新接入，用 `cockpit_status` 的 `cockpit_version` 和 `profile` 核对运行状态；旧版没有这些字段时，改查连接元数据中的 `serverInfo.version`，由维护者确认档位。回退不还原配置或数据；旧版若不接受当前配置、不能重新监听或没有自更新工具，由维护者在宿主上处理。
+- 成功回执给出 `updated: true`、版本、原档位 `previous_profile`、目标档位 `profile`、摘要及 `persisted` / `durability`；`restart: "attempt_after_response"` 不保证成功入队或重载完成。MCP 回执完整写出且授权仍有效后才尝试 `Proc.set_restart()`；它重启整个插件加载器，没有单插件热更新路径。入队异常记录在宿主日志，不能追加到已发出的回执。旧会话失效后重新接入，用 `cockpit_status` 的 `cockpit_version` 和 `profile` 核对运行状态；旧版没有这些字段时，改查连接元数据中的 `serverInfo.version`，由维护者确认档位。回退不还原配置或数据；降级到不识别 v2 的 OPK 前，请让维护者按[配置指南](configuration.md#热更新迁移与回退)安排离线回退。升级后首次启动可以触发配置迁移，但自更新工具本身不改配置。
 
 ### 其他插件的安装与更新（cockpit_plugin_install，仅 Full）
 
-`cockpit_plugin_install` 是普通文件写入禁令的专用窄例外，只用于在宿主插件包根内安装或替换 OPK。它需要 `full_real_account_write` 与独立的 `full_plugin_install` 同时开启；后者默认 `false`，旧配置缺少该字段仍有效。Lite 在构建时物理剔除安装实现，不通过运行时开关隐藏。
+`cockpit_plugin_install` 是普通文件写入禁令的专用窄例外，只用于在宿主插件包根内安装或替换 OPK。它需要 `permissions.full.real_account_write.enabled` 与独立的 `permissions.full.real_account_write.plugin_install` 同时开启；后者默认 `false`，旧配置缺少该字段仍有效。Lite 在构建时物理剔除安装实现，不通过运行时开关隐藏。
 
 动作与边界：
 
@@ -126,7 +126,7 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 
 ### 插件删除（cockpit_plugin_delete，仅 Full）
 
-`cockpit_plugin_delete` 是包删除的专用窄例外，只删除宿主插件包根内的顶层 `.opk` 包。它需要 `full_real_account_write` 与独立的 `full_plugin_delete` 同时开启；后者默认 `false`，旧配置缺少该字段仍有效。Lite 在构建时物理剔除删除实现。调用前须获得用户对精确目标与是否擦除数据的明确确认。
+`cockpit_plugin_delete` 是包删除的专用窄例外，只删除宿主插件包根内的顶层 `.opk` 包。它需要 `permissions.full.real_account_write.enabled` 与独立的 `permissions.full.real_account_write.plugin_delete` 同时开启；后者默认 `false`，旧配置缺少该字段仍有效。Lite 在构建时物理剔除删除实现。调用前须获得用户对精确目标与是否擦除数据的明确确认。
 
 参数与边界：
 
@@ -139,7 +139,7 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 
 ### 插件优先级覆盖文件（conf/plugin_priority.json）
 
-`cockpit_plugin_priority_update` 与插件删除的覆盖清理共享同一份宿主优先级文件边界：目标固定为宿主运行目录 `conf/plugin_priority.json`，读取兼容原生旧式裸整数文档，按 `version: 1, plugins: {...}` 保留未知字段与其他条目。文件读取与序列化均有界（单文件 ≤64 KiB、条目 ≤500）；损坏或未知版本拒绝且不以空文档覆盖，条目缺失时才允许首次创建；已是目标值时不重写。命名空间校验与普通文件工具一致：拒绝绝对路径、路径分隔符、`.`/`..` 与 Cockpit 控制数据；`denied_paths` 与宿主源码等禁域照常拒绝。写入经本项目的安全文件原语完成（同目录暂存、提交前授权与修订复核、原子替换或无覆盖创建、提交后核验）；内部写锁只协调 Cockpit 自身请求，桌面端/WebUI 是并发写入方，由使用者协调，不提供跨进程 compare-and-swap。
+`cockpit_plugin_priority_update` 与插件删除的覆盖清理共享同一份宿主优先级文件边界：目标固定为宿主运行目录 `conf/plugin_priority.json`，读取兼容原生旧式裸整数文档，按 `version: 1, plugins: {...}` 保留未知字段与其他条目。文件读取与序列化均有界（单文件 ≤64 KiB、条目 ≤500）；损坏或未知版本拒绝且不以空文档覆盖，条目缺失时才允许首次创建；已是目标值时不重写。命名空间校验与普通文件工具一致：拒绝绝对路径、路径分隔符、`.`/`..` 与 Cockpit 控制数据；`privacy.denied_paths` 与宿主源码等禁域照常拒绝。写入经本项目的安全文件原语完成（同目录暂存、提交前授权与修订复核、原子替换或无覆盖创建、提交后核验）；内部写锁只协调 Cockpit 自身请求，桌面端/WebUI 是并发写入方，由使用者协调，不提供跨进程 compare-and-swap。
 
 ### 插件配置数据库（cockpit_plugin_config_set）
 
@@ -165,10 +165,10 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 
 ## 5. 客户端输出脱敏
 
-默认开启（`redaction_enabled: true`），但它是用户可关的配置项，不是不可绕过的强制层。开启时：
+默认开启（`privacy.redaction_enabled: true`），但它是用户可关的配置项，不是不可绕过的强制层。开启时：
 
 - 字段规则按**完整字段名**、case-insensitive 精确匹配；优先级为 **用户 `allow_fields` > 用户 `redact_fields` > 内置凭据字段**。内置字段覆盖已核实的凭据名（password、token、cookie、private key、secret、api key、app_key/app_secret、qsign 使用的 key、bili_jct、ticket、中文“密码/令牌/私钥”等），并额外接受分隔符不敏感变体；不做泛化的手机号、邮箱、IP、路径、证件号或账号 ID 猜测。
-- 已知凭据只从 `api_key` 与宿主账号白名单中的 `password`、`post_info.access_token` 有界采集（≤500 账号、≤256 条），处理字段名缺失和常见 JSON 转义形式；逐次快照，不缓存历史值。`initialize`、`ping`、`server/discover` 和 `tools/list` 的固定成功响应不依赖宿主凭据快照，仍受字段规则及服务令牌脱敏约束。其他工具若因宿主凭据超限或采集失败而无法安全编码，返回固定错误，不回传原始结果；写操作收到该错误时不据此认定未执行。
+- 已知凭据只从 `server.api_key` 与宿主账号白名单中的 `password`、`post_info.access_token` 有界采集（≤500 账号、≤256 条），处理字段名缺失和常见 JSON 转义形式；逐次快照，不缓存历史值。`initialize`、`ping`、`server/discover` 和 `tools/list` 的固定成功响应不依赖宿主凭据快照，仍受字段规则及服务令牌脱敏约束。其他工具若因宿主凭据超限或采集失败而无法安全编码，返回固定错误，不回传原始结果；写操作收到该错误时不据此认定未执行。
 - 工具结果、日志/文件正文、错误与降级路径使用同一份规则和同一份干净数据；替换标记为 `[REDACTED]`，命中时结果带 `_meta.redacted: true`。
 - 按单一 JSON 文档路径解析的正文会递归脱敏并保持 JSON 语法；普通合法、未修改的 JSON 文本保留原格式。出站文本中的重复键按末值语义规范化，并从干净结构重新编码；带 Unicode 转义且无法安全解析的畸形普通 JSON 文本只遮盖该字符串，不丢工具其余数据；已确定的 JSONL 坏记录则安全失败。配置与协议请求的重复键拒绝策略不变。
 - 字典键保持不变，允许字段不会被后续已知凭据扫描覆盖。协议字段、错误码、请求 ID、schema 与正常握手头保持可用；`hash` / `bot_hash` / `namespace` 作为操作句柄，只匹配已知秘密。自动续读的 `next_cursor` 是清洗后生成的签名操作句柄，保持原值；文件正文中的同名字段仍正常脱敏。
@@ -201,7 +201,7 @@ Cockpit 的发现与维护全部只读：
 - 文件读取和受限写入通过平台文件门面执行：POSIX/macOS 使用逐组件目录句柄，Windows 使用句柄相对的原生文件系统操作；均拒绝越界链接或 reparse point（包括可信根祖先中的此类对象）、特殊文件与检查/打开之间的替换。Windows 后端不增加第三方依赖，句柄不向调用方暴露为可直接传给 `os.*` 的整数。
 - 如果基础文件后端不可用并影响控制文件或配置初始化，配置 fail-closed，服务不会监听，客户端无法取得工具列表；仅当服务已就绪、个别文件资源或操作原语不可用时，相关工具才保持注册并返回结构化错误。
 - 只允许各资源根内的普通文件和目录，拒绝路径穿越、绝对路径、特殊文件（FIFO/设备/socket）及检查与打开之间的链接替换。Windows 相对路径还拒绝 ADS 冒号、DOS 保留设备名、尾随点/空格和设备/绝对命名空间；macOS/Windows 的别名与大小写/Unicode 归一路径仍按已打开对象身份复核保护目录和拒绝路径。
-- `denied_paths` 按 NFC 归一化后 `casefold()` 比较；拒绝目标叶子尚不存在时，把剩余路径组件绑定到最近已存在父目录的对象身份，保护创建前的叶子。Windows 上，若拒绝路径包含尚未解析的 DOS 短名样式叶子，则保守拒绝该父目录下叶子的写入发布（包括替换已存在目标），因为新对象可能获得该短名；读取和其他父目录不额外拒绝。此策略可能阻止合法写入，维护者应本地核对 `denied_paths`，不要更换路径或别名绕过。
+- `privacy.denied_paths` 按 NFC 归一化后 `casefold()` 比较；拒绝目标叶子尚不存在时，把剩余路径组件绑定到最近已存在父目录的对象身份，保护创建前的叶子。Windows 上，若拒绝路径包含尚未解析的 DOS 短名样式叶子，则保守拒绝该父目录下叶子的写入发布（包括替换已存在目标），因为新对象可能获得该短名；读取和其他父目录不额外拒绝。此策略可能阻止合法写入，维护者应本地核对 `privacy.denied_paths`，不要更换路径或别名绕过。
 - 目标 OS/架构矩阵为 Linux x64/ARM64、Windows x86/x64/ARM64、macOS x64/ARM64，使用同一份架构无关 OPK，并要求 Python 3.11。新增的自动化 CI 在这些 runner 上运行单元测试与临时目录 Full/Lite 构建、Lite 剔除检查；CI 完成前不把目标矩阵写成已通过验收。即使矩阵作业通过，也不能替代目标 OlivOS 源码/二进制/容器与实际宿主的部署验证。
 - 单次日志扫描 ≤8 MiB、返回 ≤2000 行；单次文件源读取 ≤1 MiB；目录 ≤500 条；单请求体与最终 JSON 响应各 ≤1 MiB。超限结果标记截断或安全失败，不截断已编码的 JSON 字节。
 - OPK 最多读取 8 MiB 快照，在 `ZipFile` 构造前校验实际中央目录 ≤256 KiB / 1024 项，拒绝有歧义的 EOCD 注释；拒绝 ZIP64、多卷、加密包与重复清单；只读取 ≤64 KiB 的 `app.json`，不 `extractall`。
@@ -219,7 +219,7 @@ Cockpit 的发现与维护全部只读：
 - 同一加载器重复初始化且 Proc、路径根、OlivOS 引用与未停止 manager 均未改变时，复用原冻结 Context；来源变化会撤销旧 manager 并建立新 owner，不原地改写在途请求使用的路径字段。新监督目标先登记，旧监督循环退出后接替；旧回调不能用迟到结果覆盖新 owner 的待启动状态。
 - 旧服务或 worker 尚未退尽时保留有限待接替目标，不另建池；健康 tick 不重复 apply/reconcile。服务创建前有唯一启动占位，发布前重新检查 manager 停止/快照失效；失败候选也要关闭并等待 worker 退尽。关闭的池不再接收新任务。旧 refresh 或 SDK 阻塞可能无限期延后接替，不承诺一个轮询周期内恢复。
 - `request_stop` 先经 close/_closed 记住停止并关闭提交门，再通知 loop；loop 尚未发布也不丢失停止意图。首轮与后续配置重绑共用同一调度入口，同一服务峰值最多一个 reconcile，正常配置热更新不重建池。
-- `8767` 只是默认示例。绑定遇到地址占用时，在有限范围内依次尝试后续正整数端口，IPv4/IPv6 使用同一个实际端口；用户配置端口 0 被拒绝。只有真实绑定成功后，manager 才把 `listen_port` 写回 `config.json`，其余本地配置保持不变；自动写回不保证与并发外部编辑构成 compare-and-swap。候选绑定失败或配置已过期时关闭候选，实际端点写入监听成功日志，客户端必须据此更新 URL；使用者也可查看本地 `config.json` 的 `listen_port`，但不要通过 MCP 读取该控制文件。
+- 配置热更新、格式迁移和端口回写见[配置指南](configuration.md#热更新迁移与回退)。端口回退的候选须经 manager 核验写回与稳定发布才可接受请求；配置过期或写回未确认会关闭候选。
 - 配置代次在请求开始与响应写出之间变化时：已成功接受的通知保留 202 空正文；错误响应保留既有 HTTP 状态、头与已知 Reject 错误码；普通有 id 的工具成功结果被替换为固定安全错误且 `after_send` 不执行。
 - 会话有效性与协商版本在单锁内一次查询；过期、淘汰或 key 轮换都按未知会话返回 404。
 - 旧的固定地址入口 `service.start(...)` 已**显式弃用**（2026-11-08）：保留同名签名以便导入兼容，但调用即返回固定 `ToolError`，不再建池或监听。它没有配置快照，服务级放行与 handler 内代次/授权复核相互矛盾；请改用配置驱动的 `apply_config` / `start_managed` 入口。这是外部兼容性变化，依赖旧入口的仓库外调用方必须迁移。
@@ -234,15 +234,15 @@ Cockpit 的发现与维护全部只读：
 
 ### 客户端接入
 
-默认端点为 `http://127.0.0.1:8767/mcp`，其中 8767 只是示例默认值；实际端点随 `listen_host` / `listen_port` 变化，端口回退后以监听成功日志中的真实绑定端口为准；使用者也可查看本地 `config.json` 的 `listen_port`，但不要通过 MCP 读取该控制文件。通过 Streamable HTTP 的 POST 请求接入。请求头包括：
+默认端点为 `http://127.0.0.1:8767/mcp`，其中 8767 只是示例默认值；实际端点随 `server.listen_host` / `server.listen_port` 变化，端口回退后以监听成功日志中的真实绑定端口为准；使用者也可查看本地 `config.json` 的 `server.listen_port`，但不要通过 MCP 读取该控制文件。通过 Streamable HTTP 的 POST 请求接入。请求头包括：
 
 ```text
-Authorization: Bearer <config.json 中的 api_key>
+Authorization: Bearer <config.json 中的 server.api_key>
 Content-Type: application/json
 Accept: application/json, text/event-stream
 ```
 
-服务只返回 JSON，不实现 SSE，不接受批量请求。`Origin` 存在且与 `listen_host` 不一致时返回 403（DNS rebinding 防护；不是认证）。传统 `initialize.result.serverInfo` 和现代结果 `_meta["io.modelcontextprotocol/serverInfo"]` 沿用服务名和运行版本，并通过 `title` 标明 Full/Lite。现代客户端不必调用 `server/discover` 才能取得档位；`tools/list` 和工具结果也提供这份信息。客户端未展示元数据时，可从 `cockpit_status` 读取运行版本与档位。
+服务只返回 JSON，不实现 SSE，不接受批量请求。`Origin` 存在且与 `server.listen_host` 不一致时返回 403（DNS rebinding 防护；不是认证）。传统 `initialize.result.serverInfo` 和现代结果 `_meta["io.modelcontextprotocol/serverInfo"]` 沿用服务名和运行版本，并通过 `title` 标明 Full/Lite。现代客户端不必调用 `server/discover` 才能取得档位；`tools/list` 和工具结果也提供这份信息。客户端未展示元数据时，可从 `cockpit_status` 读取运行版本与档位。
 
 #### 传统客户端（2024-11-05 / 2025-03-26 / 2025-06-18 / 2025-11-25）
 
@@ -278,7 +278,7 @@ Accept: application/json, text/event-stream
 | 现象 | 含义与处理 |
 | --- | --- |
 | `401` | 缺少或错误的 Bearer key；检查 `Authorization` 头 |
-| `403` | `Origin` 与 `listen_host` 不一致 |
+| `403` | `Origin` 与 `server.listen_host` 不一致 |
 | `400 / -32020` | 现代必填头缺失或不一致（优先于版本错误） |
 | `400 / -32022` | 版本不在支持集（现代信封即使携带传统版本号也一样；`supported` 只含 `["2026-07-28"]`） |
 | `400 / -32602` | 缺少必需 `_meta` 字段（`protocolVersion`、`clientCapabilities`） |
@@ -288,7 +288,7 @@ Accept: application/json, text/event-stream
 | `503` | 并发名额满（入口与 worker 是两套独立 8 名额），立即返回不排队 |
 | `408` | 请求体读取超时 |
 | 游标失效 | `cockpit_data` 续读游标 5 分钟过期，或文件修订/清洗上下文/配置代次变化：从头重新读取 |
-| 端口回退 | 连接 `8767` 失败不代表服务未启动；读取监听成功日志中的实际端口后更新客户端 URL；本机也可查看 `config.json` 的 `listen_port`，不通过 MCP 读取控制文件 |
+| 端口回退 | 连接 `8767` 失败不代表服务未启动；读取监听成功日志中的实际端口后更新客户端 URL；本机也可查看 `config.json` 的 `server.listen_port`，不通过 MCP 读取控制文件 |
 | 安装上传失效 | 待上传包过期、被撤销或被取消：候选已关闭，重新 `begin`，不复用旧状态；归属/代次变化由监督 tick 清除 |
 | 安装写入被拒 | 其他 owner 的请求不清除持有者上传；同 owner 的 offset/base64/超限参数错误可能保留已接收字节，从原 offset 续传或同 owner `cancel` 后重新 `begin` |
 | 安装结果未知 | `commit` 超时/断线/核验失败：不自动重放；先读安装元数据与日志，再取得新授权 |

@@ -1238,8 +1238,8 @@ class ManagedPortFallbackTests(unittest.TestCase):
         control = Path(config.control_dir(data_root))
         path = control / config.CONFIG_NAME
         source = json.loads(path.read_text('utf-8'))
-        source.pop('denied_paths', None)  # 缺失的可选字段写回后仍缺失
-        source.update(listen_port=configured, api_key=VALID_KEY)
+        source['privacy'].pop('denied_paths')  # 缺失的可选字段写回后仍缺失
+        source['server'].update(listen_port=configured, api_key=VALID_KEY)
         path.write_text(json.dumps(source), encoding='utf-8')
         manager.refresh()
         manager.refresh()
@@ -1321,10 +1321,9 @@ class ManagedPortFallbackTests(unittest.TestCase):
                                   json.loads(raw)['result']['tools']], ['echo'])
 
                 written = json.loads(path.read_text('utf-8'))
-                expected = dict(source)
-                expected['listen_port'] = actual
-                self.assertEqual(written, expected)
-                self.assertNotIn('denied_paths', written)
+                source['server']['listen_port'] = actual
+                self.assertEqual(written, source)
+                self.assertNotIn('denied_paths', written['privacy'])
                 published = manager.snapshot()
                 self.assertTrue(published.ready)
                 self.assertEqual(published.listen_port, actual)

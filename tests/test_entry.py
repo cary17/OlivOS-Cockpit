@@ -209,8 +209,8 @@ class EntryTests(unittest.TestCase):
 
                 control = Path(config.control_dir(data_root))
                 template = json.loads((control / config.CONFIG_NAME).read_text('utf-8'))
-                self.assertEqual(template['api_key'], '')
-                template['api_key'] = KEY
+                self.assertEqual(template['server']['api_key'], '')
+                template['server']['api_key'] = KEY
                 (control / config.CONFIG_NAME).write_text(
                     json.dumps(template), encoding='utf-8')
                 # 内容变化先撤权，稳定确认后才发布可用快照。
@@ -231,7 +231,7 @@ class EntryTests(unittest.TestCase):
                 self.assertIn('config.invalid_json: config.json is not valid JSON',
                               self.messages[0][1])
 
-                template['api_key'] = KEY
+                template['server']['api_key'] = KEY
                 (control / config.CONFIG_NAME).write_text(
                     json.dumps(template), encoding='utf-8')
                 manager.refresh()

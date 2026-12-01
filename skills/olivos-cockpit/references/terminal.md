@@ -22,7 +22,7 @@
 
 ## 入站拦截与改写（仅 Full）
 
-`cockpit_intercept_rules` 需 Full 真实写 + `full_low_level_access` 双授权。先 `list`，不在不了解现有规则时 `set`/`clear`。
+`cockpit_intercept_rules` 需 Full 真实写 + `permissions.full.real_account_write.low_level_access` 双授权。先 `list`，不在不了解现有规则时 `set`/`clear`。
 
 | 工具 | 参数 | 行为与边界 |
 |---|---|---|

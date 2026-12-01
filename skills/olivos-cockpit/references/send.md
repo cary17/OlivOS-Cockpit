@@ -1,6 +1,6 @@
 # send
 
-真实账号消息发送（仅 Full，需 `full_real_account_write`）。接收方、账号与文本由用户确认；先读现状再执行，仅排查不构成发送授权。
+真实账号消息发送（仅 Full，需 `permissions.full.real_account_write.enabled`）。接收方、账号与文本由用户确认；先读现状再执行，仅排查不构成发送授权。
 
 ## 通用发送
 

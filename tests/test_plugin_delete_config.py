@@ -38,7 +38,8 @@ class PluginDeletePermissionTests(unittest.TestCase):
                          .allows('low_level_access', 'full'))
 
     def test_template_and_old_config_omission(self):
-        self.assertIs(config.config_template()['full_plugin_delete'], False)
+        default = config.config_template()['permissions']['full']['real_account_write']
+        self.assertIs(default['plugin_delete'], False)
         self.assertEqual(config.PERMISSION_PLUGIN_DELETE, 'plugin_delete')
         self.assertIn('PERMISSION_PLUGIN_DELETE', config.__all__)
         with tempfile.TemporaryDirectory() as directory:
@@ -50,23 +51,22 @@ class PluginDeletePermissionTests(unittest.TestCase):
                 manager.refresh()
                 manager.refresh()
                 path = Path(config.control_dir(data_root)) / config.CONFIG_NAME
+                path.write_text(json.dumps({'api_key': KEY, 'full_real_account_write': True}), encoding='utf-8')
+                for _ in range(4):
+                    manager.refresh()
                 data = json.loads(path.read_text('utf-8'))
-                data.pop('full_plugin_delete')
-                data['api_key'] = KEY
-                data['full_real_account_write'] = True
-                path.write_text(json.dumps(data), encoding='utf-8')
-                manager.refresh()
-                manager.refresh()
+                write = data['permissions']['full']['real_account_write']
+                self.assertNotIn('plugin_delete', write)
                 snapshot = manager.snapshot()
                 self.assertTrue(snapshot.valid and snapshot.ready)
                 self.assertIs(snapshot.full_plugin_delete, False)
                 self.assertFalse(snapshot.allows('plugin_delete', 'full'))
-                data['full_plugin_delete'] = True
+                write['plugin_delete'] = True
                 path.write_text(json.dumps(data), encoding='utf-8')
                 manager.refresh()
                 manager.refresh()
                 self.assertTrue(manager.snapshot().allows('plugin_delete', 'full'))
-                data['full_plugin_delete'] = 'yes'
+                write['plugin_delete'] = 'yes'
                 path.write_text(json.dumps(data), encoding='utf-8')
                 manager.refresh()
                 manager.refresh()

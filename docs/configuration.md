@@ -1,0 +1,67 @@
+# 配置指南
+
+## 找到本地配置
+
+首次启动 Cockpit 时会在 `<插件数据根>/OlivOSCockpit/control/` 创建 `config.json` 和 `redaction.json` 的缺失模板。插件数据根由 `OlivOS.infoAPI.OlivOS_plugin_data_path` 决定：绝对路径直接使用，相对路径按 OlivOS 启动时的工作目录解析；默认是 `<宿主运行目录>/plugin/data/`，不一定在程序安装目录内。容器部署请查看容器内的实际路径及对应挂载。Full 与 Lite 使用同一 namespace，共用同一个数据根时也共用这两个文件。
+
+- 下载模板：[config.example.json](examples/config.example.json) · [redaction.example.json](examples/redaction.example.json)。在 GitHub 文件页使用 **Raw** 或 **Download raw file**。使用旧 OPK 时，先切到与 OPK 相同的发布 tag 查看该版本的配置说明。
+- 本地文件名是 `config.json` 和 `redaction.json`，不带 `.example`。已有配置应当在原文件上修改，不要用默认模板覆盖。配置不通过环境变量或 MCP 读写；不要共享含真实密钥的文件。
+- 两个文件都要求 UTF-8 JSON 对象，推荐无 BOM；不要写注释、尾逗号或重复键。未知字段、组不是对象、字段类型不对都会导致配置失效。旧格式 `config.json` 和 `redaction.json` 限 64 KiB；新版 `config.json` 多留 256 字节给分组和端口写回。下表用点号表示对象层级，不是字面字段名；除了新版的 `version`，可省略字段或整组并采用默认值。
+
+## `config.json` 字段
+
+| 新版字段 | 默认值 | 写法与生效范围 | 对应旧字段 |
+| --- | --- | --- | --- |
+| `version` | `2`（模板） | 新版必填整数 `2`，不要用字符串或小数；无此字段时按旧平铺格式解析。 | 无 |
+| `server.listen_host` | `"127.0.0.1"` | `localhost` 或 IP 地址字符串，例如 `"::1"`。非回环地址会扩大访问范围；服务不提供 TLS，跨机调试优先用 SSH 隧道。容器的回环地址不是宿主的回环地址。 | `listen_host` |
+| `server.listen_port` | `8767` | 整数 `1`–`65535`，不接受 `0`。端口占用时服务会有界尝试后续端口，IPv4/IPv6 使用同一个实际端口。 | `listen_port` |
+| `server.api_key` | `""` | 为空不监听。填 `OlivOS-` 加 32–64 个 ASCII 字母或数字，后缀同时包含大写、小写及数字。客户端以 `Authorization: Bearer <密钥>` 认证。轮换密钥会使旧会话失效。 | `api_key` |
+| `privacy.redaction_enabled` | `true` | 两版共用。关闭后不替换输出中的敏感值；结构和限额校验、路径屏蔽仍生效。 | `redaction_enabled` |
+| `privacy.denied_paths` | `[]` | 两版共用。字符串数组，最多 256 条；每条非空、最多 1024 字符且不含 NUL。详见[路径屏蔽](#路径屏蔽)。 | `denied_paths` |
+| `permissions.lite.real_account_read` | `false` | 只影响 Lite；打开才允许受限的真实账号和文件读取。Full 默认允许真实账号读取，仍受路径、脱敏与资源限制。 | `lite_real_account_read` |
+| `permissions.full.real_account_write.enabled` | `false` | Full 写总开关：消息发送、整加载器重载、受限插件配置/文件更新、账号存档更新、已加载插件的优先级覆盖。 | `full_real_account_write` |
+| `permissions.full.real_account_write.low_level_access` | `false` | Full 底层状态与入站规则，要求 `enabled: true`。 | `full_low_level_access` |
+| `permissions.full.real_account_write.plugin_install` | `false` | Full 安装或替换其他 OPK，要求 `enabled: true`。 | `full_plugin_install` |
+| `permissions.full.real_account_write.plugin_delete` | `false` | Full 删除其他 OPK 及可选清理，要求 `enabled: true`。 | `full_plugin_delete` |
+
+权限开关只接受 JSON 布尔值 `true` / `false`。Full 总开关关闭时，子开关的值会保留，但一律不生效；Lite 不使用 Full 的权限组。两版仍可经认证调用虚拟终端输入和显式自更新；Lite 自身优先级覆盖也不需要真实账号读写授权，但仅限 `OlivOSCockpit`。虚拟终端不是沙箱，被触发的插件可能产生真实副作用。
+
+## 路径屏蔽
+
+`privacy.denied_paths` 阻止适用文件工具访问指定文件或目录；目录下的内容也会被拒绝。规则是**字面路径**，不支持 `*`、`?` 等通配符。按完整路径组件匹配，采用 Unicode NFC 和大小写折叠：`Demo/private` 不会屏蔽同级 `Demo/private-old`。屏蔽只能缩小允许范围，不能放行被硬性禁止的路径；Cockpit 自己的数据 namespace 永久不开放给文件工具。
+
+- **相对路径按两个根匹配**：例如 `"Demo/private"` 同时屏蔽 `<宿主运行目录>/Demo/private` 和 `<插件数据根>/Demo/private` 下的目标。它不是相对于 `control/`，也不是相对于 MCP 客户端的工作目录。MCP `cockpit_data.path` 则相对于它的目标 `namespace`；例如 `namespace: "Demo", path: "private/settings.json"` 对应 `<插件数据根>/Demo/private/settings.json`，会被上面这条规则屏蔽。
+- **绝对路径只指定一个位置**：如 Linux 的 `"/srv/olivos/plugin/data/Demo/private"`、macOS 的 `"/Users/example/OlivOS/plugin/data/Demo/private"`、Windows 的 `"C:\\OlivOS\\plugin\\data\\Demo\\private"`。请替换为宿主实际路径；JSON 中每个反斜杠写作 `\\`。
+- 文件名规则也可精确到一个文件，例如 `"Demo/settings/credentials.json"`，不会屏蔽同目录的其他文件。遇到路径拒绝不要改用别名重试；Windows 下未解析的 DOS 短文件名规则可能保守拒绝同目录叶子的写入。安全文件层的细节见[资源与安全限制](reference.md#7-资源与安全限制)。
+
+例如，将以下 `privacy` 组中的 `denied_paths` 值并入本地配置，保留其他字段：
+
+```json
+{
+  "privacy": {
+    "denied_paths": [
+      "Demo/private",
+      "Demo/settings/credentials.json"
+    ]
+  }
+}
+```
+
+## `redaction.json`：屏蔽输出字段
+
+`redaction.json` 默认是 `{"redact_fields": [], "allow_fields": []}`，内置凭据规则仍会生效。每组最多 256 个非空字段名，每个名称在大小写折叠前后均不超过 128 字符且不含 NUL。自定义规则按**完整字段名**且忽略大小写匹配，不支持通配符、JSON 路径或部分匹配。规则优先级：`allow_fields` > `redact_fields` > 内置凭据字段。
+
+```json
+{
+  "redact_fields": ["private_notes", "internal_reference"],
+  "allow_fields": ["public_label"]
+}
+```
+
+`redact_fields` 保留字段名，把值替换为 `[REDACTED]`；它不会拒绝文件读取，也不会修改磁盘原文。仅在确认信息可公开时使用 `allow_fields`：允许一个对象或数组字段会保留**整个子树**，包括其中原本会被替换的凭据。没有匹配的未知业务秘密仍可能返回；不要把脱敏当成路径访问控制。文本脱敏与输出失败边界见[客户端输出脱敏](reference.md#5-客户端输出脱敏)。
+
+## 热更新、迁移与回退
+
+- 监督线程约每秒检查两份文件。变化时先撤销旧授权，连续两次读到一致的有效配置才会恢复；不承诺固定时延。监控期间文件删除或损坏会停止监听、清空会话，不会自动补回；修复后重新生效。地址或端口变更会重新绑定，端口回退候选真实绑定成功后才自动写回 `server.listen_port`，其他值不变。用监听成功日志或本地文件中的实际端口更新客户端。
+- 升级时不用复制新版模板。有效的旧平铺配置在两次稳定读取后自动转成 `version: 2`；确认新版后才恢复监听。保留原值、列表顺序、未生效的 Full 开关；旧文件缺省字段仍取相同默认值。`redaction.json` 不重写。存在未知字段、坏 JSON 或不安全文件时不会按默认值替换。迁移、首次生成模板和端口回写以外，配置由维护者本地编辑；不要与外部编辑器或另一实例并发改同一份文件，原子替换不等于跨进程 CAS。
+- **降级到不识别新版格式的 OPK**：升级前可在 Cockpit 无法通过 MCP 访问的受限位置备份旧 `config.json`，保护好其中的密钥；程序不会自动另存副本。降级时先停宿主，用备份恢复旧配置，或按上表把需要保留的值转回旧版本支持的平铺字段（不带 `version`），再启动旧 OPK。不要在新版仍运行时恢复旧文件，否则会再次迁移。同代 Full/Lite 换档不用转换。

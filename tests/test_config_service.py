@@ -671,7 +671,7 @@ class ConfigServiceTests(unittest.IsolatedAsyncioTestCase):
             manager.refresh()  # 首次轮询生成两份模板
             control = Path(config.control_dir(data_root))
             template = json.loads((control / config.CONFIG_NAME).read_text('utf-8'))
-            template['api_key'] = KEY
+            template['server']['api_key'] = KEY
             (control / config.CONFIG_NAME).write_text(json.dumps(template), encoding='utf-8')
             manager.refresh()
             manager.refresh()
@@ -719,7 +719,7 @@ class ConfigServiceTests(unittest.IsolatedAsyncioTestCase):
             manager.refresh()
             template = json.loads(
                 (Path(config.control_dir(data_root)) / config.CONFIG_NAME).read_text('utf-8'))
-            template['api_key'] = KEY
+            template['server']['api_key'] = KEY
             (Path(config.control_dir(data_root)) / config.CONFIG_NAME).write_text(
                 json.dumps(template), encoding='utf-8')
             manager.refresh()
@@ -784,7 +784,8 @@ class PluginInstallPermissionTests(unittest.TestCase):
                          .allows('low_level_access', 'full'))
 
     def test_template_and_old_config_omission(self):
-        self.assertIs(config.config_template()['full_plugin_install'], False)
+        default = config.config_template()['permissions']['full']['real_account_write']
+        self.assertIs(default['plugin_install'], False)
         with tempfile.TemporaryDirectory() as directory:
             root = os.path.realpath(directory)
             data_root = os.path.join(root, 'data')
@@ -794,29 +795,175 @@ class PluginInstallPermissionTests(unittest.TestCase):
                 manager.refresh()
                 manager.refresh()
                 path = Path(config.control_dir(data_root)) / config.CONFIG_NAME
+                path.write_text(json.dumps({'api_key': KEY, 'full_real_account_write': True}), encoding='utf-8')
+                for _ in range(4):
+                    manager.refresh()
                 data = json.loads(path.read_text('utf-8'))
-                data.pop('full_plugin_install')
-                data['api_key'] = KEY
-                data['full_real_account_write'] = True
-                path.write_text(json.dumps(data), encoding='utf-8')
-                manager.refresh()
-                manager.refresh()
+                write = data['permissions']['full']['real_account_write']
+                self.assertNotIn('plugin_install', write)
                 snapshot = manager.snapshot()
                 self.assertTrue(snapshot.valid and snapshot.ready)
                 self.assertIs(snapshot.full_plugin_install, False)
                 self.assertFalse(snapshot.allows('plugin_install', 'full'))
-                data['full_plugin_install'] = True
+                write['plugin_install'] = True
                 path.write_text(json.dumps(data), encoding='utf-8')
                 manager.refresh()
                 manager.refresh()
                 self.assertTrue(manager.snapshot().allows('plugin_install', 'full'))
-                data['full_plugin_install'] = 'yes'
+                write['plugin_install'] = 'yes'
                 path.write_text(json.dumps(data), encoding='utf-8')
                 manager.refresh()
                 manager.refresh()
                 self.assertFalse(manager.snapshot().valid)
             finally:
                 manager.stop()
+
+
+class ConfigMigrationTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='cockpit-migration-')
+        self.addCleanup(temp.cleanup)
+        self.data_root = os.path.realpath(temp.name)
+        self.control = Path(config.control_dir(self.data_root))
+        self.control.mkdir(parents=True)
+        self.path = self.control / config.CONFIG_NAME
+        self.rules = self.control / config.REDACTION_NAME
+        self.rules.write_text('{\n  "redact_fields": ["私密"], "allow_fields": []\n}', encoding='utf-8')
+        self.manager = config.ConfigManager(self.data_root, 'lite')
+        self.addCleanup(self.manager.stop)
+
+    def test_startup_migrates_once_without_activating_disabled_permissions(self):
+        paths = ['Demo/内部', 'Demo/内部', 'Other/private']
+        legacy = dict(api_key=KEY, listen_host='localhost', listen_port=8973,
+                      redaction_enabled=False, denied_paths=paths, lite_real_account_read=True,
+                      full_real_account_write=False, full_low_level_access=True,
+                      full_plugin_install=True, full_plugin_delete=True)
+        self.path.write_text(json.dumps(legacy), encoding='utf-8')
+        before = self.path.read_bytes()
+        rules = self.rules.read_bytes()
+        self.manager.refresh()
+        self.assertEqual(self.path.read_bytes(), before)
+        with patch.object(config.fs, 'preserve_permissions', wraps=config.fs.preserve_permissions) as preserve:
+            self.manager.refresh()
+        preserve.assert_called_once()
+        migrated = self.path.read_bytes()
+        self.assertEqual(json.loads(migrated), {
+            'version': 2,
+            'server': {'api_key': KEY, 'listen_host': 'localhost', 'listen_port': 8973},
+            'privacy': {'redaction_enabled': False, 'denied_paths': paths},
+            'permissions': {'lite': {'real_account_read': True}, 'full': {'real_account_write': {
+                'enabled': False, 'low_level_access': True, 'plugin_install': True, 'plugin_delete': True}}},
+        })
+        self.assertEqual(self.rules.read_bytes(), rules)
+        self.assertFalse(self.manager.snapshot().ready)
+        self.manager.refresh()
+        self.assertFalse(self.manager.snapshot().ready)
+        self.manager.refresh()
+        snapshot = self.manager.snapshot()
+        self.assertTrue(snapshot.ready)
+        self.assertFalse(snapshot.redaction_enabled)
+        self.assertEqual(snapshot.denied_paths, (paths[0], paths[-1]))
+        for mode in ('lite', 'full'):
+            self.assertTrue(snapshot.allows('real_account_read', mode))
+            for permission in ('real_account_write', 'low_level_access', 'plugin_install', 'plugin_delete'):
+                self.assertFalse(snapshot.allows(permission, mode))
+        identity = self.path.stat()
+        self.manager.refresh()
+        self.assertEqual(self.path.read_bytes(), migrated)
+        self.assertTrue(os.path.samestat(self.path.stat(), identity))
+
+    def test_migrates_legacy_at_size_limit_without_a_key(self):
+        paths = [str(i).zfill(3) + '界' * 1018 + '\ud800' for i in range(21)]
+        paths.append('界' * 376 + 'x')
+        raw = json.dumps({'denied_paths': paths}, ensure_ascii=False, separators=(',', ':'))
+        payload = raw.encode('utf-8', 'backslashreplace')
+        self.assertEqual(len(payload), config.MAX_FILE)
+        self.path.write_bytes(payload)
+        for _ in range(4):
+            self.manager.refresh()
+        self.assertGreater(self.path.stat().st_size, config.MAX_FILE)
+        self.assertEqual(json.loads(self.path.read_bytes())['privacy']['denied_paths'], paths)
+        snapshot = self.manager.snapshot()
+        self.assertTrue(snapshot.valid)
+        self.assertFalse(snapshot.ready)
+
+    def test_config_limits_remain_bounded_by_format(self):
+        for document, size in ((b'{}', config.MAX_FILE), (b'{"version":2}', config.MAX_CONFIG_FILE)):
+            self.path.write_bytes(document.ljust(size + 1, b' '))
+            for _ in range(2):
+                self.manager.refresh()
+            self.assertIn('exceeds', self.manager.snapshot().error)
+            self.assertEqual(self.path.stat().st_size, size + 1)
+
+    def test_invalid_rules_or_config_never_trigger_a_rewrite(self):
+        for raw in (
+                b'{"api_key":"","denied_paths":[],"privacy":{}}',
+                b'{"version":3}', b'{"version":2.0}',
+                b'{"version":2,"server":{"api_key":"","api_key":""}}',
+                b'{"version":2,"privacy":false}',
+                b'{"version":2,"permissions":{"full":{"real_account_write":{"unexpected":true}}}}',
+                b'{"version":2,"listen_port":8767}'):
+            with self.subTest(raw=raw):
+                self.path.write_bytes(raw)
+                for _ in range(4):
+                    self.manager.refresh()
+                self.assertFalse(self.manager.snapshot().valid)
+                self.assertEqual(self.path.read_bytes(), raw)
+        self.path.write_bytes(b'{ "api_key": "" }')
+        before = self.path.read_bytes()
+        self.rules.write_bytes(b'{"unknown":true}')
+        for _ in range(4):
+            self.manager.refresh()
+        self.assertFalse(self.manager.snapshot().valid)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_edit_during_staging_aborts_stale_migration(self):
+        self.path.write_bytes(b'{ "listen_port": 8999 }')
+        before = self.path.read_bytes()
+        self.manager.refresh()
+        original = config._write_temp
+
+        def edit_rules(*args):
+            staged = original(*args)
+            self.rules.write_bytes(b'{"allow_fields":["updated"]}')
+            return staged
+
+        with patch.object(config, '_write_temp', side_effect=edit_rules):
+            self.manager.refresh()
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(self.manager.snapshot().ready)
+        self.assertEqual(sorted(path.name for path in self.control.iterdir()), ['config.json', 'redaction.json'])
+        for _ in range(4):
+            self.manager.refresh()
+        self.assertEqual(self.manager.snapshot().allow_fields, ('updated',))
+        self.assertEqual(json.loads(self.path.read_bytes())['server']['listen_port'], 8999)
+
+    def test_stop_or_replace_error_does_not_publish_a_migration(self):
+        before = b'{"listen_port":8999}'
+        self.path.write_bytes(before)
+        self.manager.refresh()
+        with patch.object(config.fs, 'replace', side_effect=OSError(errno.EACCES, 'denied')):
+            self.manager.refresh()
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(self.manager.snapshot().valid)
+        self.manager.refresh()
+        original = config._write_temp
+
+        def stop_during_stage(*args):
+            staged = original(*args)
+            self.manager.stop()
+            return staged
+
+        with patch.object(config, '_write_temp', side_effect=stop_during_stage):
+            self.manager.refresh()
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.manager.snapshot().error, config.STOPPED)
+        self.assertFalse(list(self.control.glob('*.tmp')))
+
+    def test_published_examples_match_first_start_templates(self):
+        root = Path(__file__).resolve().parents[1] / 'docs' / 'examples'
+        for name, template in (('config', config.config_template), ('redaction', config.redaction_template)):
+            self.assertEqual(json.loads((root / (name + '.example.json')).read_bytes()), template())
 
 
 class PortPersistenceTests(unittest.TestCase):
@@ -836,8 +983,7 @@ class PortPersistenceTests(unittest.TestCase):
 
     def ready(self, **updates):
         data = json.loads(self.path.read_text('utf-8'))
-        data.update({'api_key': KEY, 'listen_port': 8710})
-        data.update(updates)
+        data['server'].update({'api_key': KEY, 'listen_port': 8710}, **updates)
         self.path.write_text(json.dumps(data), encoding='utf-8')
         self.manager.refresh()
         self.manager.refresh()
@@ -851,8 +997,9 @@ class PortPersistenceTests(unittest.TestCase):
 
     def test_writeback_changes_only_port_and_keeps_missing_fields(self):
         data = json.loads(self.path.read_text('utf-8'))
-        data.pop('denied_paths', None)
-        data.update(listen_port=8710, api_key=KEY, full_real_account_write=True)
+        data['privacy'].pop('denied_paths')
+        data['server'].update(listen_port=8710, api_key=KEY)
+        data['permissions']['full']['real_account_write']['enabled'] = True
         self.path.write_text(json.dumps(data, ensure_ascii=False, indent=4), encoding='utf-8')
         self.manager.refresh()
         self.manager.refresh()
@@ -868,10 +1015,9 @@ class PortPersistenceTests(unittest.TestCase):
         self.cycle()  # 第二次一致观测：发布并确认
         self.assertTrue(future.result(0))
         written = json.loads(self.path.read_text('utf-8'))
-        expected = dict(data)
-        expected['listen_port'] = 8711
-        self.assertEqual(written, expected)
-        self.assertNotIn('denied_paths', written)
+        data['server']['listen_port'] = 8711
+        self.assertEqual(written, data)
+        self.assertNotIn('denied_paths', written['privacy'])
         published = self.manager.snapshot()
         self.assertTrue(published.ready)
         self.assertEqual(published.listen_port, 8711)
@@ -879,7 +1025,8 @@ class PortPersistenceTests(unittest.TestCase):
     def test_source_change_aborts_without_overwrite(self):
         data, snapshot = self.ready(listen_port=8710)
         future = self.manager.request_listen_port(8711, snapshot.fingerprint)
-        changed = dict(data, api_key=NEW_KEY)
+        data['server']['api_key'] = NEW_KEY
+        changed = data
         self.path.write_text(json.dumps(changed), encoding='utf-8')
         self.cycle()
         self.assertFalse(future.result(0))
