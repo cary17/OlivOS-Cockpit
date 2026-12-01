@@ -43,7 +43,7 @@ class PluginDeleteTests(unittest.TestCase):
         self.priority = root / 'conf/plugin_priority.json'
         self.priority.parent.mkdir()
         self.snapshot = config.Snapshot(api_key='test-key', valid=True, generation=1,
-                                        full_real_account_write=True, full_plugin_delete=True)
+                                        full_real_account_write=True, full_plugin_manage=True)
         self.proc = SimpleNamespace(get_plugin_list=lambda: ['Demo'], set_restart=Mock())
         olivos = SimpleNamespace(pluginAPI=SimpleNamespace(
             plugin_path=str(self.app), plugin_priority_path='./conf/plugin_priority.json'))
@@ -173,11 +173,11 @@ class PluginDeleteTests(unittest.TestCase):
         self.assertTrue(self.file.exists())
         self.assertTrue(self.record.exists())
 
-    def test_delete_permission_is_independent_of_install_and_disabled_on_lite(self):
-        self.snapshot = replace(self.snapshot, full_plugin_delete=False, full_plugin_install=True)
+    def test_delete_permission_requires_opk_management_and_is_disabled_on_lite(self):
+        self.snapshot = replace(self.snapshot, full_plugin_manage=False)
         with self.assertRaises(ToolError):
             self.delete()
-        self.snapshot = replace(self.snapshot, full_plugin_delete=True)
+        self.snapshot = replace(self.snapshot, full_plugin_manage=True)
         self.ctx = replace(self.ctx, permission_mode=MODE_LITE)
         with self.assertRaises(ToolError):
             self.delete()

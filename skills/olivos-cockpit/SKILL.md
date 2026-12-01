@@ -24,7 +24,7 @@ metadata:
 ## 2. 最小权限
 
 - 真实操作按最小权限启用。Full 真实账号读默认允许（仍受路径、字段与资源上限约束）；Full 真实写默认关闭。Lite 真实账号读默认关闭，开启本地配置 `permissions.lite.real_account_read` 后才允许；`cockpit_terminal_input` 在两版都不受真实写开关约束。readOnlyHint 不是授权。
-- Full 写能力分层：优先级更新沿用 `permissions.full.real_account_write.enabled`，可操作任一已加载插件。Lite 也可设置或恢复 `OlivOSCockpit` 自身优先级，不需要真实读或新增开关，两版都须逐次确认。插件安装、删除各自另需独立默认关闭的 `permissions.full.real_account_write.plugin_install` / `permissions.full.real_account_write.plugin_delete`；删除时可选的 `reset_priority: true` 沿用删除权限。
+- Full 写能力分层：优先级更新沿用 `permissions.full.real_account_write.enabled`，可操作任一已加载插件。Lite 也可设置或恢复 `OlivOSCockpit` 自身优先级，不需要真实读或新增开关，两版都须逐次确认。插件安装与删除共用同一独立默认关闭的 `permissions.full.real_account_write.plugin_manage`（需 `enabled: true`）；删除时可选的 `reset_priority: true` 沿用同一权限。
 - Full-only 工具未出现在当前工具集中就不能调用；不猜内部候选或隐藏接口。权限拒绝时说明缺少的能力，由维护者决定是否调整本地配置；不读写 Cockpit 控制文件，不为通过验证擅自开权限。配置键以 `config.json` 实际接受的为准。
 
 ## 3. 任务路由

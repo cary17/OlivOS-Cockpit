@@ -2,7 +2,7 @@
 
 第三方 OPK 安装/覆盖、删除和整加载器重载仅 Full；优先级覆盖在两版可用，Lite 只允许修改自身。普通文件工具不能写或删插件包。Cockpit 自身的安装与更新走 [self-update.md](self-update.md)，这里的优先级操作适用于 Cockpit 自身，但第三方包管理不适用。
 
-前置：用户明确授权目标包与动作；`permissions.full.real_account_write.enabled` 与对应独立开关（安装 `permissions.full.real_account_write.plugin_install`、删除 `permissions.full.real_account_write.plugin_delete`）均已开启——优先级覆盖不需要独立开关，直接使用 `permissions.full.real_account_write.enabled`。缺工具或授权时停止，不猜名调用、不建议为通过验证擅自开权限。
+前置：用户明确授权目标包与动作；`permissions.full.real_account_write.enabled` 与 `permissions.full.real_account_write.plugin_manage`（安装与删除共用的独立开关，默认关闭）均已开启——优先级覆盖不需要该开关，直接使用 `permissions.full.real_account_write.enabled`。缺工具或授权时停止，不猜名调用、不建议为通过验证擅自开权限。
 
 **两侧文件系统**：客户端能读取/打包本地文件，不等于服务端能读同一路径。服务端只接受 MCP 上传的包内容，目标根固定为宿主 `OlivOS.pluginAPI.plugin_path`；不传绝对路径、控制目录或 Cockpit 自身包，不把完整 base64 包体粘贴到对话。
 

@@ -80126,7 +80126,7 @@
       "handler": "OlivOSCockpit.plugin_delete.cockpit_plugin_delete",
       "handler_file": "OlivOSCockpit/plugin_delete.py",
       "handler_line": 243,
-      "required_permission": "plugin_delete",
+      "required_permission": "plugin_manage",
       "read_only": false,
       "profiles": [
         "full"
@@ -80134,6 +80134,7 @@
       "tests": [
         "tests/test_plugin_delete.py",
         "tests/test_service.py",
+        "tests/test_config_service.py",
         "tests/test_build.py"
       ],
       "verification": "repository_stub_tests; not_live_platform_verification"
@@ -80157,13 +80158,15 @@
       "handler": "OlivOSCockpit.plugin_install.cockpit_plugin_install",
       "handler_file": "OlivOSCockpit/plugin_install.py",
       "handler_line": 189,
-      "required_permission": "plugin_install",
+      "required_permission": "plugin_manage",
       "read_only": false,
       "profiles": [
         "full"
       ],
       "tests": [
         "tests/test_plugin_install.py",
+        "tests/test_service.py",
+        "tests/test_config_service.py",
         "tests/test_build.py",
         "tests/test_loader.py"
       ],

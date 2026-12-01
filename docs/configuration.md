@@ -6,13 +6,13 @@
 
 - 下载模板：[config.example.json](examples/config.example.json) · [redaction.example.json](examples/redaction.example.json)。在 GitHub 文件页使用 **Raw** 或 **Download raw file**。使用旧 OPK 时，先切到与 OPK 相同的发布 tag 查看该版本的配置说明。
 - 本地文件名是 `config.json` 和 `redaction.json`，不带 `.example`。已有配置应当在原文件上修改，不要用默认模板覆盖。配置不通过环境变量或 MCP 读写；不要共享含真实密钥的文件。
-- 两个文件都要求 UTF-8 JSON 对象，推荐无 BOM；不要写注释、尾逗号或重复键。未知字段、组不是对象、字段类型不对都会导致配置失效。旧格式 `config.json` 和 `redaction.json` 限 64 KiB；新版 `config.json` 多留 256 字节给分组和端口写回。下表用点号表示对象层级，不是字面字段名；除了新版的 `version`，可省略字段或整组并采用默认值。
+- 两个文件都要求 UTF-8 JSON 对象，推荐无 BOM；不要写注释、尾逗号或重复键。未知字段、组不是对象、字段类型不对都会导致配置失效。旧平铺格式（无 `version`）的 `config.json` 与 `redaction.json` 限 64 KiB；v2 / v3 版本化 `config.json` 多留 256 字节给分组和端口写回。下表用点号表示对象层级，不是字面字段名；除了 `version`，可省略字段或整组并采用默认值。
 
 ## `config.json` 字段
 
 | 新版字段 | 默认值 | 写法与生效范围 | 对应旧字段 |
 | --- | --- | --- | --- |
-| `version` | `2`（模板） | 新版必填整数 `2`，不要用字符串或小数；无此字段时按旧平铺格式解析。 | 无 |
+| `version` | `3`（模板） | 新版必填整数 `3`，不要用字符串或小数；无 `version` 的旧平铺格式与 `version: 2` 嵌套格式均自动迁移，详见[v3 迁移说明](#configjson-字段)。 | 无 |
 | `server.listen_host` | `"127.0.0.1"` | `localhost` 或 IP 地址字符串，例如 `"::1"`。非回环地址会扩大访问范围；服务不提供 TLS，跨机调试优先用 SSH 隧道。容器的回环地址不是宿主的回环地址。 | `listen_host` |
 | `server.listen_port` | `8767` | 整数 `1`–`65535`，不接受 `0`。端口占用时服务会有界尝试后续端口，IPv4/IPv6 使用同一个实际端口。 | `listen_port` |
 | `server.api_key` | `""` | 为空不监听。填 `OlivOS-` 加 32–64 个 ASCII 字母或数字，后缀同时包含大写、小写及数字。客户端以 `Authorization: Bearer <密钥>` 认证。轮换密钥会使旧会话失效。 | `api_key` |
@@ -21,10 +21,15 @@
 | `permissions.lite.real_account_read` | `false` | 只影响 Lite；打开才允许受限的真实账号和文件读取。Full 默认允许真实账号读取，仍受路径、脱敏与资源限制。 | `lite_real_account_read` |
 | `permissions.full.real_account_write.enabled` | `false` | Full 写总开关：消息发送、整加载器重载、受限插件配置/文件更新、账号存档更新、已加载插件的优先级覆盖。 | `full_real_account_write` |
 | `permissions.full.real_account_write.low_level_access` | `false` | Full 底层状态与入站规则，要求 `enabled: true`。 | `full_low_level_access` |
-| `permissions.full.real_account_write.plugin_install` | `false` | Full 安装或替换其他 OPK，要求 `enabled: true`。 | `full_plugin_install` |
-| `permissions.full.real_account_write.plugin_delete` | `false` | Full 删除其他 OPK 及可选清理，要求 `enabled: true`。 | `full_plugin_delete` |
+| `permissions.full.real_account_write.plugin_manage` | `false` | Full 安装/替换与删除其他 OPK（两个动作合用一个开关），要求 `enabled: true`。删除时可选的 `reset_priority: true` 沿用本开关。 | v2 嵌套 `plugin_install` / `plugin_delete`；平铺 `full_plugin_install` / `full_plugin_delete`（合并，见迁移说明） |
 
 权限开关只接受 JSON 布尔值 `true` / `false`。Full 总开关关闭时，子开关的值会保留，但一律不生效；Lite 不使用 Full 的权限组。两版仍可经认证调用虚拟终端输入和显式自更新；Lite 自身优先级覆盖也不需要真实账号读写授权，但仅限 `OlivOSCockpit`。虚拟终端不是沙箱，被触发的插件可能产生真实副作用。
+
+**v3 迁移说明（插件包管理开关合并）**：v2 把安装与删除拆成 `permissions.full.real_account_write.plugin_install` / `plugin_delete` 两个子开关；v3 合并为单个 `plugin_manage`（默认 `false`）。按格式分别迁移，不混用两种 schema：
+
+- 仅 `version: 2` 的嵌套配置接受上述两个嵌套旧子开关；仅无 `version` 的旧平铺配置接受平铺旧键 `full_plugin_install` / `full_plugin_delete`。
+- `version: 3` 配置写旧别名（嵌套 `plugin_install` / `plugin_delete` 或平铺 `full_plugin_*`）按未知字段拒绝，不回退兼容。
+- 两个旧开关均为 `true` 时迁移为 `plugin_manage: true`；仅一个为 `true`（另一个为 `false` 或缺省）时迁移为 `plugin_manage: false`（等效缺省，不写出该叶），并向宿主日志写入 `config.opk_permission_reduced` 安全警告，提示原授权组合不再等价，需要人工复核；两个均为 `false` 或全部缺省时不写新叶（取默认 `false`），也不告警；其他设置原样保留。
 
 ## 路径屏蔽
 
@@ -63,5 +68,5 @@
 ## 热更新、迁移与回退
 
 - 监督线程约每秒检查两份文件。变化时先撤销旧授权，连续两次读到一致的有效配置才会恢复；不承诺固定时延。监控期间文件删除或损坏会停止监听、清空会话，不会自动补回；修复后重新生效。地址或端口变更会重新绑定，端口回退候选真实绑定成功后才自动写回 `server.listen_port`，其他值不变。用监听成功日志或本地文件中的实际端口更新客户端。
-- 升级时不用复制新版模板。有效的旧平铺配置在两次稳定读取后自动转成 `version: 2`；确认新版后才恢复监听。保留原值、列表顺序、未生效的 Full 开关；旧文件缺省字段仍取相同默认值。`redaction.json` 不重写。存在未知字段、坏 JSON 或不安全文件时不会按默认值替换。迁移、首次生成模板和端口回写以外，配置由维护者本地编辑；不要与外部编辑器或另一实例并发改同一份文件，原子替换不等于跨进程 CAS。
-- **降级到不识别新版格式的 OPK**：升级前可在 Cockpit 无法通过 MCP 访问的受限位置备份旧 `config.json`，保护好其中的密钥；程序不会自动另存副本。降级时先停宿主，用备份恢复旧配置，或按上表把需要保留的值转回旧版本支持的平铺字段（不带 `version`），再启动旧 OPK。不要在新版仍运行时恢复旧文件，否则会再次迁移。同代 Full/Lite 换档不用转换。
+- 升级时不用复制新版模板。有效的旧平铺配置和 v2 嵌套配置在两次稳定读取后自动转成 `version: 3`；确认新版后才恢复监听。保留原值、列表顺序和未生效的 Full 开关；旧文件缺省字段仍取相同默认值。旧格式各按上表的字段名迁移：v2 的嵌套 `plugin_install` / `plugin_delete` 与平铺 `full_plugin_install` / `full_plugin_delete` 均按[v3 迁移说明](#configjson-字段)合并为 `plugin_manage`。`redaction.json` 不重写。存在未知字段、坏 JSON 或不安全文件时不会按默认值替换。迁移、首次生成模板和端口回写以外，配置由维护者本地编辑；不要与外部编辑器或另一实例并发改同一份文件，原子替换不等于跨进程 CAS。
+- **降级到不识别新版格式的 OPK**：升级前可在 Cockpit 无法通过 MCP 访问的受限位置备份旧 `config.json`，保护好其中的密钥；程序不会自动另存副本。降级时先停宿主，用备份恢复旧配置，或按上表把需要保留的值转回旧版本支持的格式（v3 的 `plugin_manage: true` 拆回平铺 `full_plugin_install` / `full_plugin_delete` 或 v2 的对应嵌套子开关；`plugin_manage: false` 省略即可），再启动旧 OPK。不要在新版仍运行时恢复旧文件，否则会再次迁移。同代 Full/Lite 换档不用转换。

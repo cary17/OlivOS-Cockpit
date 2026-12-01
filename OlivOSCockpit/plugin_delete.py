@@ -7,7 +7,7 @@ import stat
 import time
 
 from . import fs, host, plugin_install, plugin_priority
-from .config import PERMISSION_PLUGIN_DELETE as PERMISSION
+from .config import PERMISSION_PLUGIN_MANAGE as PERMISSION
 from .contracts import (MAX_OPK, Outcome, ToolError, ToolSpec, object_schema,
                         validate_arguments)
 

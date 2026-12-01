@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as directory:
     else:
         assert FULL_ONLY <= names
         assert all(tool.name in explicit_shared_writes or tool.required_permission in (
-            'real_account_write', 'low_level_access', 'plugin_install', 'plugin_delete')
+            'real_account_write', 'low_level_access', 'plugin_manage')
             for tool in TOOLS if not tool.read_only)
     # 保持一个已占用端口，验证真实加载器回退后客户端使用回写的端口。
     blocker = socket.socket()
@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert {tool['name'] for tool in result['result']['tools']} == names
     assert result['result']['resultType'] == 'complete'
     migrated = json.loads((control / 'config.json').read_text(encoding='utf-8'))
-    assert migrated['version'] == 2 and migrated['server']['listen_port'] != original_port
+    assert migrated['version'] == 3 and migrated['server']['listen_port'] != original_port
     blocker.close()
     initialize = {'jsonrpc':'2.0','id':2,'method':'initialize','params':{
         'protocolVersion':'2025-11-25','capabilities':{},
@@ -410,7 +410,7 @@ with tempfile.TemporaryDirectory() as directory:
         settings_path = control / 'config.json'
         settings = json.loads(settings_path.read_text(encoding='utf-8'))
         settings['permissions']['full']['real_account_write'].update(
-            enabled=True, low_level_access=True, plugin_install=True)
+            enabled=True, low_level_access=True, plugin_manage=True)
         settings_path.write_text(json.dumps(settings), encoding='utf-8')
         main._manager.refresh()
         main._manager.refresh()

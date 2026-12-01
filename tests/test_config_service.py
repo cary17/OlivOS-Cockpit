@@ -760,32 +760,32 @@ class ConfigServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(snapshot.generation, generation)
 
 
-class PluginInstallPermissionTests(unittest.TestCase):
-    """安装权限：默认关闭，旧配置缺键按 false，非布尔仍拒绝。"""
+class PluginManagePermissionTests(unittest.TestCase):
+    """OPK 管理权限默认关闭；保留旧配置缺省行为。"""
 
     def test_truth_table(self):
         def snapshot(**values):
             base = dict(api_key=KEY, valid=True, full_real_account_write=True,
-                        full_plugin_install=True)
+                        full_plugin_manage=True)
             base.update(values)
             return config.Snapshot(**base)
 
-        self.assertTrue(snapshot().allows('plugin_install', 'full'))
-        self.assertFalse(snapshot(full_plugin_install=False)
-                         .allows('plugin_install', 'full'))
+        self.assertTrue(snapshot().allows('plugin_manage', 'full'))
+        self.assertFalse(snapshot(full_plugin_manage=False)
+                         .allows('plugin_manage', 'full'))
         self.assertFalse(snapshot(full_real_account_write=False)
-                         .allows('plugin_install', 'full'))
-        self.assertFalse(snapshot(valid=False).allows('plugin_install', 'full'))
-        self.assertFalse(snapshot(api_key='').allows('plugin_install', 'full'))
-        self.assertFalse(snapshot().allows('plugin_install', 'lite'))
-        self.assertFalse(snapshot().allows('plugin_install', 'bogus'))
+                         .allows('plugin_manage', 'full'))
+        self.assertFalse(snapshot(valid=False).allows('plugin_manage', 'full'))
+        self.assertFalse(snapshot(api_key='').allows('plugin_manage', 'full'))
+        self.assertFalse(snapshot().allows('plugin_manage', 'lite'))
+        self.assertFalse(snapshot().allows('plugin_manage', 'bogus'))
         # 其他权限不因新开关放宽。
-        self.assertFalse(snapshot(full_plugin_install=False, full_real_account_write=False)
+        self.assertFalse(snapshot(full_plugin_manage=False, full_real_account_write=False)
                          .allows('low_level_access', 'full'))
 
     def test_template_and_old_config_omission(self):
         default = config.config_template()['permissions']['full']['real_account_write']
-        self.assertIs(default['plugin_install'], False)
+        self.assertIs(default['plugin_manage'], False)
         with tempfile.TemporaryDirectory() as directory:
             root = os.path.realpath(directory)
             data_root = os.path.join(root, 'data')
@@ -800,17 +800,17 @@ class PluginInstallPermissionTests(unittest.TestCase):
                     manager.refresh()
                 data = json.loads(path.read_text('utf-8'))
                 write = data['permissions']['full']['real_account_write']
-                self.assertNotIn('plugin_install', write)
+                self.assertNotIn('plugin_manage', write)
                 snapshot = manager.snapshot()
                 self.assertTrue(snapshot.valid and snapshot.ready)
-                self.assertIs(snapshot.full_plugin_install, False)
-                self.assertFalse(snapshot.allows('plugin_install', 'full'))
-                write['plugin_install'] = True
+                self.assertIs(snapshot.full_plugin_manage, False)
+                self.assertFalse(snapshot.allows('plugin_manage', 'full'))
+                write['plugin_manage'] = True
                 path.write_text(json.dumps(data), encoding='utf-8')
                 manager.refresh()
                 manager.refresh()
-                self.assertTrue(manager.snapshot().allows('plugin_install', 'full'))
-                write['plugin_install'] = 'yes'
+                self.assertTrue(manager.snapshot().allows('plugin_manage', 'full'))
+                write['plugin_manage'] = 'yes'
                 path.write_text(json.dumps(data), encoding='utf-8')
                 manager.refresh()
                 manager.refresh()
@@ -848,11 +848,11 @@ class ConfigMigrationTests(unittest.TestCase):
         preserve.assert_called_once()
         migrated = self.path.read_bytes()
         self.assertEqual(json.loads(migrated), {
-            'version': 2,
+            'version': 3,
             'server': {'api_key': KEY, 'listen_host': 'localhost', 'listen_port': 8973},
             'privacy': {'redaction_enabled': False, 'denied_paths': paths},
             'permissions': {'lite': {'real_account_read': True}, 'full': {'real_account_write': {
-                'enabled': False, 'low_level_access': True, 'plugin_install': True, 'plugin_delete': True}}},
+                'enabled': False, 'low_level_access': True, 'plugin_manage': True}}},
         })
         self.assertEqual(self.rules.read_bytes(), rules)
         self.assertFalse(self.manager.snapshot().ready)
@@ -865,12 +865,46 @@ class ConfigMigrationTests(unittest.TestCase):
         self.assertEqual(snapshot.denied_paths, (paths[0], paths[-1]))
         for mode in ('lite', 'full'):
             self.assertTrue(snapshot.allows('real_account_read', mode))
-            for permission in ('real_account_write', 'low_level_access', 'plugin_install', 'plugin_delete'):
+            for permission in ('real_account_write', 'low_level_access', 'plugin_manage'):
                 self.assertFalse(snapshot.allows(permission, mode))
         identity = self.path.stat()
         self.manager.refresh()
         self.assertEqual(self.path.read_bytes(), migrated)
         self.assertTrue(os.path.samestat(self.path.stat(), identity))
+
+    def test_old_opk_switches_merge_without_granting_new_access(self):
+        cases = (({}, False, False), ({'plugin_install': True}, False, True),
+                 ({'plugin_delete': True}, False, True),
+                 ({'plugin_install': True, 'plugin_delete': False}, False, True),
+                 ({'plugin_install': False, 'plugin_delete': False}, False, False),
+                 ({'plugin_install': True, 'plugin_delete': True}, True, False))
+        logs = []
+        self.manager.set_log(lambda msg, level: logs.append((msg, level)))
+        for version in (None, 2):
+            for flags, allowed, warning in cases:
+                with self.subTest(version=version, flags=flags):
+                    if version is None:
+                        source = {'api_key': KEY, 'full_real_account_write': True,
+                                  **{'full_' + name: value for name, value in flags.items()}}
+                    else:
+                        source = {'version': 2, 'server': {'api_key': KEY}, 'privacy': {},
+                                  'permissions': {'full': {'real_account_write': {'enabled': True, **flags}}}}
+                    logs.clear()
+                    self.path.write_text(json.dumps(source), encoding='utf-8')
+                    for _ in range(4):
+                        self.manager.refresh()
+                    snapshot = self.manager.snapshot()
+                    self.assertTrue(snapshot.ready)
+                    self.assertIs(snapshot.allows('plugin_manage', 'full'), allowed)
+                    self.assertFalse(snapshot.allows('plugin_manage', 'lite'))
+                    document = json.loads(self.path.read_bytes())
+                    write = document['permissions']['full']['real_account_write']
+                    self.assertEqual(document['version'], 3)
+                    self.assertEqual(write, {'enabled': True, **({'plugin_manage': True} if allowed else {})})
+                    if version == 2:
+                        self.assertEqual(document['privacy'], {})
+                    alerts = [level for msg, level in logs if msg.startswith('config.opk_permission_reduced:')]
+                    self.assertEqual(alerts, [3] if warning else [])
 
     def test_migrates_legacy_at_size_limit_without_a_key(self):
         paths = [str(i).zfill(3) + '界' * 1018 + '\ud800' for i in range(21)]
@@ -898,11 +932,15 @@ class ConfigMigrationTests(unittest.TestCase):
     def test_invalid_rules_or_config_never_trigger_a_rewrite(self):
         for raw in (
                 b'{"api_key":"","denied_paths":[],"privacy":{}}',
-                b'{"version":3}', b'{"version":2.0}',
+                b'{"version":4}', b'{"version":2.0}',
                 b'{"version":2,"server":{"api_key":"","api_key":""}}',
                 b'{"version":2,"privacy":false}',
                 b'{"version":2,"permissions":{"full":{"real_account_write":{"unexpected":true}}}}',
-                b'{"version":2,"listen_port":8767}'):
+                b'{"version":2,"listen_port":8767}',
+                b'{"full_plugin_install":true,"full_plugin_delete":1}',
+                b'{"full_plugin_install":true,"full_plugin_manage":true}',
+                b'{"version":2,"permissions":{"full":{"real_account_write":{"plugin_manage":true}}}}',
+                b'{"version":3,"permissions":{"full":{"real_account_write":{"plugin_delete":true}}}}'):
             with self.subTest(raw=raw):
                 self.path.write_bytes(raw)
                 for _ in range(4):

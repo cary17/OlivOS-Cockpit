@@ -18,7 +18,9 @@ from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from OlivOSCockpit import config, files, plugin_delete, plugin_priority, protocol, redaction, self_update, service  # noqa: E402
+from OlivOSCockpit import (  # noqa: E402
+    config, files, plugin_delete, plugin_install, plugin_priority, protocol, redaction, self_update, service,
+)
 from OlivOSCockpit.contracts import (  # noqa: E402
     CALL_TIMEOUT,
     MAX_RESPONSE,
@@ -819,19 +821,23 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 @unittest.skipUnless(web is not None, 'aiohttp unavailable')
-class PluginDeletePermissionTests(unittest.IsolatedAsyncioTestCase):
-    async def test_both_eras_require_the_independent_delete_switch(self):
+class PluginManagePermissionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_both_eras_apply_the_same_permission_to_install_and_delete(self):
         calls = []
-        spec = replace(plugin_delete.TOOLS[0], handler=lambda ctx, args: (
-            calls.append(args), Outcome({'package_removed': True}))[1])
-        snapshot = config.Snapshot(api_key=TOKEN, valid=True, full_real_account_write=True,
-                                   full_plugin_install=True, generation=1)
+
+        def handle(ctx, args):
+            calls.append(args)
+            return Outcome({'ok': True})
+
+        specs = tuple(replace(module.TOOLS[0], handler=handle) for module in (plugin_install, plugin_delete))
+        snapshot = config.Snapshot(api_key=TOKEN, valid=True, full_real_account_write=True, generation=1)
         manager = SimpleNamespace(snapshot=lambda: snapshot)
-        svc = service._Service(CONTEXT, None, (spec,), CALL_TIMEOUT, manager)
+        svc = service._Service(CONTEXT, None, specs, CALL_TIMEOUT, manager)
         self.addCleanup(svc.close)
         app = web.Application()
         app.router.add_route('*', '/mcp', svc.handle)
-        args = {'filename': 'Demo.opk', 'namespace': 'Demo', 'expected_sha256': 'a' * 64}
+        install = {'operation': 'begin', 'filename': 'Demo.opk', 'namespace': 'Demo', 'size': 1}
+        delete = {'filename': 'Demo.opk', 'namespace': 'Demo', 'expected_sha256': 'a' * 64}
         async with TestClient(TestServer(app)) as client:
             async def post(body, headers):
                 async with client.post('/mcp', data=json.dumps(body), headers=headers) as response:
@@ -839,20 +845,17 @@ class PluginDeletePermissionTests(unittest.IsolatedAsyncioTestCase):
                     return dict(response.headers), (await response.json())['result']
 
             headers, _ = await post(*legacy('initialize', INIT_PARAMS))
-            requests = (
+            requests = [request for spec, args in zip(specs, (install, delete)) for request in (
                 modern('tools/call', {'arguments': args}, tool=spec.name),
                 legacy('tools/call', {'name': spec.name, 'arguments': args},
                        session=headers['Mcp-Session-Id']),
-            )
-            for body, headers in requests:
-                _, result = await post(body, headers)
-                self.assertTrue(result['isError'])
-            self.assertEqual(calls, [])
-            snapshot = replace(snapshot, full_plugin_delete=True)
-            for body, headers in requests:
-                _, result = await post(body, headers)
-                self.assertFalse(result['isError'])
-            self.assertEqual(calls, [args, args])
+            )]
+            for has_write, has_manage in ((True, False), (False, True), (True, True)):
+                snapshot = replace(snapshot, full_real_account_write=has_write, full_plugin_manage=has_manage)
+                for body, headers in requests:
+                    _, result = await post(body, headers)
+                    self.assertIs(result['isError'], not (has_write and has_manage))
+            self.assertEqual(calls, [install, install, delete, delete])
 
     async def test_both_eras_gate_priority_on_existing_full_write_permission(self):
         calls = []

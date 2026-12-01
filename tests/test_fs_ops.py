@@ -196,7 +196,7 @@ class FilesystemFlowTests(unittest.TestCase):
 
     def assert_install_denied(self, app, filename, denied, *, aliases=None, package_path=None):
         self.addCleanup(plugin_install.detach, None)
-        self.snapshot = replace(self.snapshot, api_key='test-key', full_plugin_install=True,
+        self.snapshot = replace(self.snapshot, api_key='test-key', full_plugin_manage=True,
                                 denied_paths=(str(denied),))
         ctx = replace(self.ctx, olivos=types.SimpleNamespace(
             pluginAPI=types.SimpleNamespace(plugin_path=str(package_path or app))))

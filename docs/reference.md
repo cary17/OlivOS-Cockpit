@@ -105,11 +105,11 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 - `cockpit_self_update` 必须传 `confirm: true`，可选 `version` 和 `target_profile`（`full` / `lite`）。省略档位则保持当前运行档位；客户端只在用户明确要求时传入不同档位。版本和档位都与运行状态一致时不下载、不替换、不重载；同版本跨档仍执行。这不是磁盘包校验。默认选最新正式版，不隐式回退；跨档回退也须明确指定旧版本。两版均使用现有 MCP 认证；连接、查询和监督不会更新，普通安装、删除和 `cockpit_reload` 权限不变。
 - 宿主经 HTTPS 从固定 GitHub 仓库下载目标档位 OPK，不发送 MCP Bearer key；校验附件大小、SHA-256、ZIP、命名空间、档位、版本和宿主兼容闸门。宿主包根中两个官方文件名只能存在一个，且包内清单必须匹配当前运行版本与档位；源码、重复候选及非标准布局不支持。替换保留原文件名，文件名不代表档位。客户端不能传 URL、文件路径或内容。更新不修改配置、用户数据或客户端 skill；切到 Full 后，原有 Full 权限开关按配置生效。
 - 下载和提交受工具等待预算与文件边界约束。写入后核验最终包身份和内容；替换前失败不会重载，替换后无法确认或响应超时不要自动重试，也不自动回滚。外部写入仍需协调，本操作不保证跨进程 compare-and-swap。GitHub SHA-256 核实下载内容匹配发布元数据，并非独立的代码签名。
-- 成功回执给出 `updated: true`、版本、原档位 `previous_profile`、目标档位 `profile`、摘要及 `persisted` / `durability`；`restart: "attempt_after_response"` 不保证成功入队或重载完成。MCP 回执完整写出且授权仍有效后才尝试 `Proc.set_restart()`；它重启整个插件加载器，没有单插件热更新路径。入队异常记录在宿主日志，不能追加到已发出的回执。旧会话失效后重新接入，用 `cockpit_status` 的 `cockpit_version` 和 `profile` 核对运行状态；旧版没有这些字段时，改查连接元数据中的 `serverInfo.version`，由维护者确认档位。回退不还原配置或数据；降级到不识别 v2 的 OPK 前，请让维护者按[配置指南](configuration.md#热更新迁移与回退)安排离线回退。升级后首次启动可以触发配置迁移，但自更新工具本身不改配置。
+- 成功回执给出 `updated: true`、版本、原档位 `previous_profile`、目标档位 `profile`、摘要及 `persisted` / `durability`；`restart: "attempt_after_response"` 不保证成功入队或重载完成。MCP 回执完整写出且授权仍有效后才尝试 `Proc.set_restart()`；它重启整个插件加载器，没有单插件热更新路径。入队异常记录在宿主日志，不能追加到已发出的回执。旧会话失效后重新接入，用 `cockpit_status` 的 `cockpit_version` 和 `profile` 核对运行状态；旧版没有这些字段时，改查连接元数据中的 `serverInfo.version`，由维护者确认档位。回退不还原配置或数据；降级到不识别 v3 的 OPK 前，请让维护者按[配置指南](configuration.md#热更新迁移与回退)安排离线回退。升级后首次启动可以触发配置迁移，但自更新工具本身不改配置。
 
 ### 其他插件的安装与更新（cockpit_plugin_install，仅 Full）
 
-`cockpit_plugin_install` 是普通文件写入禁令的专用窄例外，只用于在宿主插件包根内安装或替换 OPK。它需要 `permissions.full.real_account_write.enabled` 与独立的 `permissions.full.real_account_write.plugin_install` 同时开启；后者默认 `false`，旧配置缺少该字段仍有效。Lite 在构建时物理剔除安装实现，不通过运行时开关隐藏。
+`cockpit_plugin_install` 是普通文件写入禁令的专用窄例外，只用于在宿主插件包根内安装或替换 OPK。它需要 `permissions.full.real_account_write.enabled` 与 `permissions.full.real_account_write.plugin_manage` 同时开启；后者默认 `false`，覆盖安装与删除两个动作（见[配置指南的迁移说明](configuration.md#configjson-字段)）。Lite 在构建时物理剔除安装实现，不通过运行时开关隐藏。
 
 动作与边界：
 
@@ -126,7 +126,7 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 
 ### 插件删除（cockpit_plugin_delete，仅 Full）
 
-`cockpit_plugin_delete` 是包删除的专用窄例外，只删除宿主插件包根内的顶层 `.opk` 包。它需要 `permissions.full.real_account_write.enabled` 与独立的 `permissions.full.real_account_write.plugin_delete` 同时开启；后者默认 `false`，旧配置缺少该字段仍有效。Lite 在构建时物理剔除删除实现。调用前须获得用户对精确目标与是否擦除数据的明确确认。
+`cockpit_plugin_delete` 是包删除的专用窄例外，只删除宿主插件包根内的顶层 `.opk` 包。它需要 `permissions.full.real_account_write.enabled` 与 `permissions.full.real_account_write.plugin_manage` 同时开启；后者默认 `false`，与安装共用同一开关（见[配置指南的迁移说明](configuration.md#configjson-字段)）。Lite 在构建时物理剔除删除实现。调用前须获得用户对精确目标与是否擦除数据的明确确认。
 
 参数与边界：
 

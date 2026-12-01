@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "server": {
     "listen_host": "127.0.0.1",
     "listen_port": 8767,
@@ -17,8 +17,7 @@
       "real_account_write": {
         "enabled": false,
         "low_level_access": false,
-        "plugin_install": false,
-        "plugin_delete": false
+        "plugin_manage": false
       }
     }
   }

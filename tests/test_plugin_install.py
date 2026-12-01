@@ -33,7 +33,7 @@ class Manager:
     def __init__(self, **values):
         values.setdefault('api_key', 'test-key')
         values.setdefault('full_real_account_write', True)
-        values.setdefault('full_plugin_install', True)
+        values.setdefault('full_plugin_manage', True)
         self.current = config.Snapshot(valid=True, generation=1, **values)
 
     def snapshot(self):
@@ -282,7 +282,7 @@ class InstallTests(Base):
     def test_denied_package_root_is_rejected(self):
         self.manager.current = config.Snapshot(
             valid=True, generation=1, api_key='test-key', full_real_account_write=True,
-            full_plugin_install=True, denied_paths=(self.app,))
+            full_plugin_manage=True, denied_paths=(self.app,))
         with self.assertRaises(ToolError):
             self.begin(package())
 
@@ -290,7 +290,7 @@ class InstallTests(Base):
         for mode, values in (
                 (MODE_LITE, {}),
                 (MODE_FULL, {'full_real_account_write': False}),
-                (MODE_FULL, {'full_plugin_install': False})):
+                (MODE_FULL, {'full_plugin_manage': False})):
             with self.subTest(mode=mode, values=values):
                 manager = Manager(**values)
                 ctx = make_ctx(self.root, manager, mode=mode)
@@ -362,7 +362,7 @@ class UploadTests(Base):
         upload_id = self.begin().data['upload_id']
         self.manager.current = config.Snapshot(
             valid=True, generation=2, api_key='test-key', full_real_account_write=True,
-            full_plugin_install=True)
+            full_plugin_manage=True)
         with self.assertRaises(ToolError):
             self.tool.handler(self.ctx, {
                 'operation': 'write', 'upload_id': upload_id, 'offset': 0,
@@ -398,7 +398,7 @@ class UploadTests(Base):
 
     def test_schema_and_operation_fields(self):
         spec = self.tool
-        self.assertEqual(spec.required_permission, 'plugin_install')
+        self.assertEqual(spec.required_permission, 'plugin_manage')
         self.assertFalse(spec.read_only)
         self.assertEqual(spec.schema['properties']['operation']['enum'],
                          ['begin', 'write', 'commit', 'cancel'])

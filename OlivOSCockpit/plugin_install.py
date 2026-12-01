@@ -23,7 +23,7 @@ from .contracts import (MAX_MANIFEST, MAX_OPK, MAX_ZIP_ENTRIES, Outcome, ToolErr
                         ToolSpec, check_json_budget, failure, object_schema,
                         validate_arguments)
 
-PERMISSION = 'plugin_install'
+PERMISSION = config.PERMISSION_PLUGIN_MANAGE
 MAX_CHUNK = 512 * 1024
 MAX_CHUNK_B64 = 4 * ((MAX_CHUNK + 2) // 3)
 UPLOAD_TTL = 300.0

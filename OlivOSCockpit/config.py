@@ -24,9 +24,9 @@ NAMESPACE_DIR = 'OlivOSCockpit'
 CONTROL_DIR = 'control'
 
 MAX_FILE = 64 * 1024
-# Room for the v2 groups and a fallback port even for an already-full v1 file.
+# Room for grouping and a fallback port even for an already-full flat file.
 MAX_CONFIG_FILE = MAX_FILE + 256
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
 MAX_DENIED_PATHS = 256
 MAX_RULES = 256
 MAX_PATH_CHARS = 1024
@@ -46,8 +46,7 @@ STOPPED = 'Configuration monitor stopped'
 PERMISSION_REAL_ACCOUNT_READ = 'real_account_read'
 PERMISSION_REAL_ACCOUNT_WRITE = 'real_account_write'
 PERMISSION_LOW_LEVEL_ACCESS = 'low_level_access'
-PERMISSION_PLUGIN_INSTALL = 'plugin_install'
-PERMISSION_PLUGIN_DELETE = 'plugin_delete'
+PERMISSION_PLUGIN_MANAGE = 'plugin_manage'
 
 _KEY_RE = re.compile(r'OlivOS-[A-Za-z0-9]{32,64}\Z')
 _DIR_FLAGS = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_CLOEXEC', 0)
@@ -74,14 +73,13 @@ _CONFIG_LAYOUT = {
         'full': {'real_account_write': {
             'enabled': 'full_real_account_write',
             'low_level_access': 'full_low_level_access',
-            'plugin_install': 'full_plugin_install',
-            'plugin_delete': 'full_plugin_delete',
+            'plugin_manage': 'full_plugin_manage',
         }},
     },
 }
 
 
-def _legacy_template():
+def _flat_template():
     return {
         'listen_host': DEFAULT_HOST,
         'listen_port': DEFAULT_PORT,
@@ -91,8 +89,7 @@ def _legacy_template():
         'full_real_account_write': False,
         'full_low_level_access': False,
         'denied_paths': [],
-        'full_plugin_install': False,
-        'full_plugin_delete': False,
+        'full_plugin_manage': False,
     }
 
 
@@ -108,12 +105,12 @@ def _nest_config(flat, layout=_CONFIG_LAYOUT):
     return nested
 
 
-def _v2_config(flat):
+def _group_config(flat):
     return {'version': CONFIG_VERSION, **_nest_config(flat)}
 
 
 def config_template():
-    return _v2_config(_legacy_template())
+    return _group_config(_flat_template())
 
 
 def redaction_template():
@@ -138,8 +135,7 @@ class Snapshot:
     error: str | None = None
     generation: int = 0
     fingerprint: str | None = None
-    full_plugin_install: bool = False
-    full_plugin_delete: bool = False
+    full_plugin_manage: bool = False
 
     @property
     def ready(self):
@@ -158,14 +154,9 @@ class Snapshot:
         if permission == PERMISSION_LOW_LEVEL_ACCESS:
             return (mode == MODE_FULL and self.full_real_account_write
                     and self.full_low_level_access)
-        if permission == PERMISSION_PLUGIN_INSTALL:
-            # 安装插件是新写入能力：Full 且已就绪，并同时具备真实写开关。
+        if permission == PERMISSION_PLUGIN_MANAGE:
             return (mode == MODE_FULL and self.ready and self.full_real_account_write
-                    and self.full_plugin_install)
-        if permission == PERMISSION_PLUGIN_DELETE:
-            # 删除插件包不可逆：同安装门控，另需独立的删除开关。
-            return (mode == MODE_FULL and self.ready and self.full_real_account_write
-                    and self.full_plugin_delete)
+                    and self.full_plugin_manage)
         return False
 
 
@@ -300,14 +291,43 @@ def _flatten_config(data, layout, label):
     return flat
 
 
+def _merge_opk_permissions(data, prefix=''):
+    install, delete, manage = (prefix + name for name in ('plugin_install', 'plugin_delete', 'plugin_manage'))
+    if manage in data:
+        raise ConfigError('Unknown legacy OPK permission field')
+    installed = _boolean(data, install, False)
+    deleted = _boolean(data, delete, False)
+    data.pop(install, None)
+    data.pop(delete, None)
+    # Omit the default false so even a legacy file at its byte limit can migrate.
+    if installed and deleted:
+        data[manage] = True
+    return installed != deleted
+
+
+def _upgrade_config(data):
+    if 'version' not in data:
+        allowed = set(_flat_template()) - {'full_plugin_manage'} | {'full_plugin_install', 'full_plugin_delete'}
+        _known(data, allowed, CONFIG_NAME)
+        reduced = _merge_opk_permissions(data, 'full_')
+        return _group_config(data), reduced
+    if type(data['version']) is int and data['version'] == 2:
+        data['version'] = CONFIG_VERSION
+        write = data
+        for group in ('permissions', 'full', 'real_account_write'):
+            write = write.get(group)
+            if type(write) is not dict:
+                # _config_values rejects malformed groups and accepts omitted groups.
+                return data, False
+        return data, _merge_opk_permissions(write)
+    return data, False
+
+
 def _config_values(data):
-    if 'version' in data:
-        if type(data['version']) is not int or data['version'] != CONFIG_VERSION:
-            raise ConfigError('Unsupported config.json version')
-        data = _flatten_config({key: value for key, value in data.items() if key != 'version'},
-                               _CONFIG_LAYOUT, CONFIG_NAME)
-    else:
-        _known(data, _legacy_template(), CONFIG_NAME)
+    if type(data.get('version')) is not int or data['version'] != CONFIG_VERSION:
+        raise ConfigError('Unsupported config.json version')
+    data = _flatten_config({key: value for key, value in data.items() if key != 'version'},
+                           _CONFIG_LAYOUT, CONFIG_NAME)
     return {
         'listen_host': _host(data.get('listen_host', DEFAULT_HOST)),
         'listen_port': _port(data.get('listen_port', DEFAULT_PORT)),
@@ -317,9 +337,7 @@ def _config_values(data):
         'full_real_account_write': _boolean(data, 'full_real_account_write', False),
         'full_low_level_access': _boolean(data, 'full_low_level_access', False),
         'denied_paths': _strings(data, 'denied_paths', MAX_PATH_CHARS, MAX_DENIED_PATHS),
-        # 旧配置没有该键时按关闭处理；类型仍须是布尔值。
-        'full_plugin_install': _boolean(data, 'full_plugin_install', False),
-        'full_plugin_delete': _boolean(data, 'full_plugin_delete', False),
+        'full_plugin_manage': _boolean(data, 'full_plugin_manage', False),
     }
 
 
@@ -806,7 +824,7 @@ class ConfigManager:
                 return
             data = _config_document(config_file[0])
             values = _config_values(data)
-            if 'version' not in data or values['listen_port'] == port:
+            if values['listen_port'] == port:
                 self._finish_write(request, False)
                 return
             # Only the confirmed listener port changes; omitted settings stay omitted.
@@ -908,15 +926,20 @@ class ConfigManager:
             config_file = _read_file(dir_fd, CONFIG_NAME)
             redaction_file = _read_file(dir_fd, REDACTION_NAME)
             data = _config_document(config_file[0])
+            legacy = data.get('version') != CONFIG_VERSION
+            data, reduced = _upgrade_config(data)
             values = _config_values(data)
             values.update(_redaction_values(_json(redaction_file[0], REDACTION_NAME)))
             fingerprint = _fingerprint(((CONFIG_NAME, *config_file), (REDACTION_NAME, *redaction_file)))
-            if self._observe(fingerprint, values, legacy='version' not in data):
-                encoded = _encode_config(_v2_config(data))
+            if self._observe(fingerprint, values, legacy=legacy):
+                encoded = _encode_config(data)
                 identity = _replace_file(dir_fd, CONFIG_NAME, encoded, config_file[1],
                                          lambda: self._current_pair(dir_fd, config_file, redaction_file))
                 if identity is not None and not self._stop.is_set():
-                    self._log('config.migrated: Upgraded config.json to version 2.', 2)
+                    self._log('config.migrated: Upgraded config.json to version 3.', 2)
+                    if reduced:
+                        self._log('config.opk_permission_reduced: Only one legacy OPK permission was enabled; '
+                                  'plugin_manage is disabled. Review the new permission locally.', 3)
         finally:
             fs.close(dir_fd)
 
@@ -924,7 +947,7 @@ class ConfigManager:
 __all__ = [
     'CONFIG_NAME', 'CONTROL_DIR', 'ConfigError', 'ConfigManager', 'DEFAULT_HOST',
     'DEFAULT_PORT', 'NAMESPACE_DIR', 'PERMISSION_LOW_LEVEL_ACCESS',
-    'PERMISSION_PLUGIN_DELETE', 'PERMISSION_PLUGIN_INSTALL',
+    'PERMISSION_PLUGIN_MANAGE',
     'PERMISSION_REAL_ACCOUNT_READ',
     'PERMISSION_REAL_ACCOUNT_WRITE', 'REDACTION_NAME', 'Snapshot', 'config_template',
     'control_dir', 'is_protected', 'redaction_template',
