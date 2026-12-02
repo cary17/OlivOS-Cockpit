@@ -22,9 +22,14 @@
 | `cockpit_plugins` | 无 | 已安装 OPK/解包目录的安全元数据；扫描到达预算会截断，清单不证明已加载 |
 | `cockpit_meta` | namespace 或 filename 选一 | 读 `app.json`，不整体解包；精确 `.opk` 文件名查询另返回整个包的 `sha256` 和 `size`。按 namespace 不能完成完整扫描不等于未安装，改用已核实的精确 filename |
 | `cockpit_plugin_loaded_list` | 无 | 当前加载清单 + 可取得的插件详情；注意 `available/unknown_fields` 与独立的 `details_truncated`（详情截断不改名称清单与计数） |
-| `cockpit_log` | 可选 filename、lines、level、namespace | 只读宿主日志目录；最多 2000 行，先少量尾部再缩小范围。插件数据 namespace 内的 `.log` 文件用 `cockpit_data` 读。当前 `lines` 返回拼接字符串，按换行处理。解读 Cockpit 自身日志：`client.legacy_established` 是服务端写出了初始化响应、`client.legacy_invalidated` 是会话失效（按原因说明）、`client.modern_activity` 是去重后的请求活动；产品标签自报，都不足以判断客户端退出或操作成功 |
+| `cockpit_log` | 可选 filename、lines、level、namespace | 只读宿主已落盘的日志，最多 2000 行；先读少量尾部，`lines` 返回按换行拼接的字符串。插件数据 namespace 内的 `.log` 用 `cockpit_data` 读。审查 MCP 行为按下节解读 |
 | `cockpit_raw_events` | 可选 limit（1–8） | 加载器 `run_plugin` 转换前的白名单字段快照；有界缓存约 5 分钟。不覆盖适配器接缝前丢弃的帧、控制面/菜单/WebUI，也不记录插件出站调用——不是网络抓包或全流量。Lite 真实读关闭时只保留选中虚拟终端范围 |
 | `cockpit_proc_get` | `path` 仅限 `plugin_names`/`bot_hashes`/`olivos_version`/`olivos_svn` | 加载器内存白名单读取；需 Full 写 + `permissions.full.real_account_write.low_level_access` 双授权。空数组要检查截断/采样，不等同于“全局没有账号” |
+
+## 审查 MCP 操作与会话
+
+- `audit.tool_call` 是逐调用的服务端记录。报告 `tool`、`access`、`outcome` 和 `duration_ms`；`success` 不证明送达或回执后的动作已生效，`timeout_unknown` 表示工具可能仍在运行。宿主可能丢弃日志，查不到记录不等于操作未发生。
+- `client.legacy_established` 表示服务端写出了初始化响应，`client.legacy_closed` 表示客户端通过 DELETE 主动结束传统会话，`client.legacy_invalidated` 表示服务端使会话失效；这三者都不证明任务完成。`client.modern_activity` 只是去重后的请求活动，不从静默推断断开。产品标签和自报版本不是身份凭证；会话终止和重连由客户端处理，不用 MCP 工具试探。
 
 ## 平台与端口错误
 

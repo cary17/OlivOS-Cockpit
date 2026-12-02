@@ -149,6 +149,42 @@ def make_service(tools, timeout=CALL_TIMEOUT):
     return service._Service(CONTEXT, TOKEN, tools, timeout)
 
 
+AUDIT_EVENT = '[OlivOSCockpit] audit.tool_call:'
+AUDIT_FIELDS = ('tool', 'access', 'client', 'client_version', 'protocol_version',
+                'outcome', 'duration_ms')
+
+
+def logging_context():
+    logs = []
+    return (replace(CONTEXT, proc=SimpleNamespace(
+        log=lambda level, text: logs.append((level, text)))), logs)
+
+
+def audit_records(logs):
+    return [text for _level, text in logs if AUDIT_EVENT in text]
+
+
+def audit_fields(record):
+    body = record.split(AUDIT_EVENT, 1)[1].lstrip(': ')
+    fields = {}
+    for part in body.split(';'):
+        key, sep, value = part.partition('=')
+        if sep:
+            fields[key.strip()] = value
+    return fields
+
+
+def assert_audit_record(testcase, record, **expected):
+    testcase.assertNotIn('\n', record)
+    fields = audit_fields(record)
+    for name in AUDIT_FIELDS:
+        testcase.assertIn(name, fields)
+    testcase.assertGreaterEqual(int(fields['duration_ms'].rstrip('.')), 0)
+    for name, value in expected.items():
+        testcase.assertEqual(fields[name], value)
+    return fields
+
+
 @unittest.skipUnless(web is not None, 'aiohttp unavailable')
 class ServiceTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -191,7 +227,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 403)
         response = await self.client.get('/mcp', headers=auth())
         self.assertEqual(response.status, 405)
-        self.assertEqual(response.headers['Allow'], 'POST')
+        self.assertEqual(response.headers['Allow'], 'POST, DELETE')
 
     async def test_body_and_json_limits(self):
         body, headers = modern('tools/list')
@@ -352,8 +388,8 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                 original_policy = self.service._policy
                 state = {'rotated': False}
 
-                async def dispatch(req, policy_arg):
-                    reply, task = await original_dispatch(req, policy_arg)
+                async def dispatch(req, policy_arg, *rest):
+                    reply, task = await original_dispatch(req, policy_arg, *rest)
                     state['rotated'] = True
                     return reply, task
 
@@ -431,18 +467,22 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
         body, headers = legacy('ping', session=session, version='2025-06-18')
         self.assertEqual(json.loads(await (await self.post(body, headers)).text())['result'], {})
+        # DELETE 显式终止：204 空 body；旧 ID 404；重复 404。
         response = await self.client.delete('/mcp', headers=headers)
-        self.assertEqual(response.status, 405)
-        self.assertEqual((await self.post(body, headers)).status, 200)
-        self.assertEqual(len(logs), 1)
+        self.assertEqual(response.status, 204)
+        self.assertEqual(await response.read(), b'')
+        self.assertEqual((await self.post(body, headers)).status, 404)
+        self.assertEqual((await self.client.delete('/mcp', headers=headers)).status, 404)
+        self.assertEqual(len(logs), 2)
         self.assertEqual(logs[0][0], 2)
         self.assertIn('client.legacy_established:', logs[0][1])
         self.assertIn('client=Cursor', logs[0][1])
+        self.assertIn('client.legacy_closed:', logs[1][1])
+        self.assertIn('client=Cursor', logs[1][1])
+        # 会话已删：TTL 之后查询仍按未知 404，且不再有 invalidated 事件。
         with patch.object(service, 'monotonic', return_value=time.monotonic() + service.SESSION_TTL):
             self.assertEqual((await self.post(body, headers)).status, 404)
-            self.assertEqual((await self.post(body, headers)).status, 404)
         self.assertEqual(len(logs), 2)
-        self.assertIn('client.legacy_invalidated: 1 MCP session(s); expired', logs[1][1])
         self.assertNotIn(session, str(logs))
         self.assertNotIn(VALID_KEY, str(logs))
 
@@ -552,6 +592,315 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                 break
             await asyncio.sleep(0.01)
         self.assertFalse(json.loads(await response.text())['result']['isError'])
+
+
+@unittest.skipUnless(web is not None, 'aiohttp unavailable')
+class AuditLogTests(unittest.IsolatedAsyncioTestCase):
+    """已认证 tools/call 逐条 audit.tool_call 宿主日志（经 Proc.log fake 出口验证）。
+
+    契约固定事件、字段键与 outcome 字面量；字段按键值断言，不依赖顺序。
+    """
+
+    async def asyncSetUp(self):
+        self.context, self.logs = logging_context()
+        tools, self.entered, self.release = gate_tools()
+        self.service = service._Service(self.context, TOKEN, tools, CALL_TIMEOUT)
+        app = web.Application(handler_args={'auto_decompress': False})
+        app.router.add_route('*', '/mcp', self.service.handle)
+        self.client = TestClient(TestServer(app))
+        await self.client.start_server()
+
+    async def asyncTearDown(self):
+        self.release.set()
+        await self.client.close()
+        self.service.pool.close()
+
+    async def post(self, body, headers=None):
+        response = await self.client.post('/mcp', data=json.dumps(body),
+                                          headers=headers or auth())
+        return response.status, json.loads(await response.read())
+
+    async def call(self, tool='echo', arguments=None, headers=None, era='modern',
+                   session=None):
+        if era == 'modern':
+            body, merged = modern('tools/call',
+                                  {'arguments': arguments if arguments is not None
+                                   else {'value': 'hi'}}, tool=tool)
+            return await self.post(body, {**merged, **(headers or {})})
+        body, merged = legacy('tools/call', {'name': tool,
+                                             'arguments': arguments if arguments is not None
+                                             else {'value': 'hi'}}, session=session)
+        return await self.post(body, merged)
+
+    def records(self):
+        return audit_records(self.logs)
+
+    def expect_fields(self, record, **expected):
+        return assert_audit_record(self, record, **expected)
+
+    async def test_success_denied_invalid_and_unknown_each_recorded(self):
+        # 每个已认证可识别的 tools/call 一条审计：成功、权限拒绝、参数错误、未知工具。
+        specs = (
+            ToolSpec('echo', 'echo', object_schema({'value': {'type': 'string'}},
+                                                   required=('value',)),
+                     lambda ctx, args: Outcome({'echo': args['value']})),
+            ToolSpec('reader', 'reader', object_schema(),
+                     lambda ctx, args: Outcome({'read': True}),
+                     required_permission='real_account_read'),
+            ToolSpec('writer', 'writer', object_schema(),
+                     lambda ctx, args: Outcome({'written': True}),
+                     read_only=False, required_permission='real_account_write'),
+        )
+        self.service.tools = specs
+        self.service.by_name = {spec.name: spec for spec in specs}
+        snapshot = config.Snapshot(api_key=TOKEN, valid=True,
+                                   full_real_account_write=True, generation=1)
+        self.service.manager = SimpleNamespace(snapshot=lambda: snapshot)
+
+        for tool, arguments, want_error in (
+                ('reader', {}, False),
+                ('writer', {}, False),
+                ('echo', {}, True),        # 缺 required value：参数错误
+        ):
+            status, payload = await self.call(tool, arguments)
+            self.assertEqual(status, 200)
+            self.assertEqual(payload['result']['isError'], want_error,
+                             (tool, arguments, payload['result']))
+        snapshot = replace(snapshot, full_real_account_write=False, generation=2)
+        status, payload = await self.call('writer', {})
+        self.assertEqual(status, 200)
+        self.assertTrue(payload['result']['isError'])
+        status, _ = await self.call('unknown_tool_xyz', {})
+        self.assertEqual(status, 400)
+
+        records = self.records()
+        self.assertEqual(len(records), 5, records)
+        self.assertNotIn('hi', str(records))
+        self.assertNotIn(TOKEN, str(records))
+        # 未知工具名不回显原文，固定记 'unknown'。
+        self.assertNotIn('unknown_tool_xyz', str(records))
+        fields = [self.expect_fields(record, protocol_version=protocol.MODERN_VERSION)
+                  for record in records]
+        self.assertEqual([item['tool'] for item in fields],
+                         ['reader', 'writer', 'echo', 'writer', 'unknown'])
+        self.assertEqual([item['access'] for item in fields],
+                         ['read', 'write', 'read', 'write', 'unknown'])
+        self.assertEqual([item['client'] for item in fields], ['unknown'] * 5)
+        self.assertEqual([item['client_version'] for item in fields], ['1.0'] * 5)
+        self.assertEqual(fields[0]['outcome'], 'success')
+        self.assertEqual(fields[1]['outcome'], 'success')
+        self.assertEqual(fields[2]['outcome'], 'invalid')
+        self.assertEqual(fields[3]['outcome'], 'denied')
+        self.assertEqual(fields[4]['outcome'], 'invalid')
+        status, _ = await self.call('echo', [])
+        self.assertEqual(status, 400)
+        self.assertEqual(len(self.records()), 6)
+        self.expect_fields(self.records()[-1], tool='echo', access='read', outcome='invalid')
+
+    async def test_legacy_call_audited_with_negotiated_version(self):
+        init, init_headers = legacy('initialize', INIT_PARAMS)
+        response = await self.client.post('/mcp', data=json.dumps(init),
+                                          headers=init_headers)
+        self.assertEqual(response.status, 200)
+        session = response.headers['Mcp-Session-Id']
+        status, payload = await self.call(era='legacy', session=session)
+        self.assertEqual(status, 200)
+        self.assertFalse(payload['result']['isError'])
+        records = self.records()
+        self.assertEqual(len(records), 1, records)
+        self.expect_fields(records[0], tool='echo', access='read',
+                           protocol_version='2025-06-18',
+                           client='unknown', client_version='1.0',
+                           outcome='success')
+        self.assertNotIn(session, records[0])
+
+    async def test_audit_not_rate_limited_like_client_activity(self):
+        # 逐条记录，不受客户端活动日志的 12 条/分钟滚动限流。
+        for _ in range(15):
+            status, payload = await self.call()
+            self.assertEqual(status, 200)
+            self.assertFalse(payload['result']['isError'])
+        self.assertGreaterEqual(len(self.records()), 15)
+
+    async def test_write_timeout_outcome_unknown(self):
+        self.service.by_name['gate'] = replace(self.service.by_name['gate'], read_only=False)
+        self.service.timeout = 0.05
+        status, payload = await self.call('gate', {})
+        self.assertEqual(status, 200)
+        self.assertTrue(payload['result']['isError'])
+        self.assertEqual(len(self.records()), 1)
+        self.expect_fields(self.records()[0], tool='gate', access='write',
+                           protocol_version=protocol.MODERN_VERSION, outcome='timeout_unknown')
+
+    async def test_no_audit_for_unauthenticated(self):
+        body, headers = modern('tools/call', {'arguments': {'value': 'hi'}}, tool='echo')
+        status, _ = await self.post(body, {**headers, 'Authorization': 'Bearer wrong'})
+        self.assertEqual(status, 401)
+        status, _ = await self.post(body, {**headers, 'Origin': 'http://localhost.evil'})
+        self.assertEqual(status, 403)
+        self.assertEqual(self.records(), [])
+
+    async def test_self_reported_client_and_version_sanitized(self):
+        # 客户端自报有限校验：产品名走白名单标签；伪版本不符合数字点分模式记 unknown。
+        claimed = {'name': 'Claude Code', 'version': VALID_KEY}
+        body, headers = modern('tools/call', {'arguments': {'value': 'hi'}}, tool='echo')
+        body['params']['_meta'][protocol.META_CLIENT] = claimed
+        status, _ = await self.post(body, {**headers, 'User-Agent': 'Codex/' + VALID_KEY})
+        self.assertEqual(status, 200)
+        records = self.records()
+        self.assertEqual(len(records), 1, records)
+        fields = self.expect_fields(records[0], client='Claude Code',
+                                    client_version='unknown')
+        self.assertNotIn(VALID_KEY, records[0])
+        for char in ('\n', '\r', '\x00'):
+            self.assertNotIn(char, records[0])
+        # 未知/超长客户端名不回显原文，也不允许换行破坏记录边界
+        claimed.update(name=VALID_KEY + '\\nclient=spoofed', version='9.9')
+        status, _ = await self.post(body, headers)
+        self.assertEqual(status, 200)
+        fields = self.expect_fields(self.records()[-1], client='unknown')
+        self.assertNotIn(VALID_KEY, self.records()[-1])
+        self.assertNotIn('spoofed', self.records()[-1])
+        self.assertNotIn('\n', self.records()[-1])
+
+    async def test_audit_excludes_params_response_session_and_key(self):
+        # 原始参数、响应、任意工具名、会话 ID、Key、头、来源不写。
+        init, init_headers = legacy('initialize', INIT_PARAMS)
+        response = await self.client.post('/mcp', data=json.dumps(init),
+                                          headers=init_headers)
+        self.assertEqual(response.status, 200)
+        session = response.headers['Mcp-Session-Id']
+        status, payload = await self.call('echo', {'value': VALID_KEY})
+        self.assertEqual(status, 200)
+        status, _ = await self.call('unknown_tool_xyz', {'value': 'leak'},
+                                    era='legacy', session=session)
+        self.assertEqual(status, 400)
+        records = self.records()
+        self.assertGreaterEqual(len(records), 2, records)
+        joined = '\n'.join(records)
+        self.assertNotIn(VALID_KEY, joined)
+        self.assertNotIn(session, joined)
+        self.assertNotIn('unknown_tool_xyz', joined)
+        self.assertNotIn('leak', joined)
+        for record in records:
+            self.assertNotIn('\n', record)
+            self.assertNotIn('\r', record)
+            self.assertNotIn('\x00', record)
+
+    async def legacy_session(self, client_info):
+        init = {**INIT_PARAMS, 'clientInfo': client_info}
+        body, headers = legacy('initialize', init)
+        response = await self.client.post('/mcp', data=json.dumps(body), headers=headers)
+        self.assertEqual(response.status, 200)
+        return response.headers['Mcp-Session-Id']
+
+    async def test_legacy_label_persists_after_client_info_less_call(self):
+        # initialize 的 cursor/2.3 快照保留：后续无 clientInfo、不同 UA 的
+        # 传统调用仍审计 Cursor/2.3，不退化为 unknown/请求头 UA。
+        session = await self.legacy_session({'name': 'cursor', 'version': '2.3'})
+        body, headers = legacy('tools/call', {'name': 'echo', 'arguments': {'value': 'hi'}},
+                               session=session)
+        status, payload = await self.post(body, {**headers, 'User-Agent': 'Codex/9.9'})
+        self.assertEqual(status, 200)
+        self.assertFalse(payload['result']['isError'])
+        records = self.records()
+        self.assertEqual(len(records), 1, records)
+        self.expect_fields(records[0], tool='echo', client='Cursor',
+                           client_version='2.3', protocol_version='2025-06-18',
+                           outcome='success')
+
+    async def test_confusable_self_reported_version_rejected_without_redaction(self):
+        secret = '42.123.456'
+        self.context.proc.Proc_data = {'bot_info_dict': {'bot': {'password': secret}}}
+        snapshot = config.Snapshot(api_key=TOKEN, valid=True, redaction_enabled=False,
+                                   generation=1)
+        self.service.manager = SimpleNamespace(snapshot=lambda: snapshot)
+        version = '1.' + secret + '-alpha.9'
+        session = await self.legacy_session({'name': 'cursor', 'version': version})
+        self.assertEqual((await self.call(era='legacy', session=session))[0], 200)
+        body, headers = modern('tools/call', tool='echo')
+        body['params']['_meta'][protocol.META_CLIENT] = {'name': 'codex', 'version': version}
+        self.assertEqual((await self.post(body, headers))[0], 200)
+        self.assertEqual(len(self.records()), 2)
+        for record in self.records():
+            self.expect_fields(record, client_version='unknown', outcome='success')
+        for _, message in self.logs:
+            self.assertNotIn(secret, message)
+            self.assertIn('client_version=unknown', message)
+
+    async def test_delete_with_mismatched_protocol_version_does_not_remove(self):
+        # DELETE 带与协商值不一致的版本头：400 版本不匹配，会话保留可用。
+        session = await self.legacy_session(INIT_PARAMS['clientInfo'])
+        body, headers = legacy('ping', session=session)
+        response = await self.client.delete(
+            '/mcp', headers={**headers, 'MCP-Protocol-Version': '2025-03-26'})
+        self.assertEqual(response.status, 400)
+        self.assertEqual(json.loads(await response.read())['error']['code'],
+                         protocol.INVALID_REQUEST)
+        self.assertEqual((await self.post(body, headers))[0], 200)
+        self.assertFalse(any('client.legacy_closed:' in message for _, message in self.logs))
+
+
+@unittest.skipUnless(web is not None, 'aiohttp unavailable')
+class DeleteSessionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.context, self.logs = logging_context()
+        tools, self.entered, self.release = gate_tools()
+        self.service = service._Service(self.context, TOKEN, tools, CALL_TIMEOUT)
+        app = web.Application(handler_args={'auto_decompress': False})
+        app.router.add_route('*', '/mcp', self.service.handle)
+        self.client = TestClient(TestServer(app))
+        await self.client.start_server()
+        init, init_headers = legacy('initialize', INIT_PARAMS)
+        response = await self.client.post('/mcp', data=json.dumps(init),
+                                          headers=init_headers)
+        self.assertEqual(response.status, 200)
+        self.session = response.headers['Mcp-Session-Id']
+        _body, headers = legacy('', session=self.session)
+        self.delete_headers = headers
+
+    async def asyncTearDown(self):
+        self.release.set()
+        await self.client.close()
+        self.service.pool.close()
+
+    def delete(self, headers):
+        return self.client.delete('/mcp', headers=headers)
+
+    async def test_delete_invalidates_then_unknown_and_get_stays_405(self):
+        response = await self.delete(self.delete_headers)
+        self.assertEqual(response.status, 204)
+        self.assertEqual(await response.read(), b'')
+        closed = [message for _, message in self.logs if 'client.legacy_closed:' in message]
+        self.assertEqual(len(closed), 1)
+        self.assertIn('client_version=1.0; version=2025-06-18.', closed[0])
+        self.assertNotIn(self.session, closed[0])
+        body, headers = legacy('tools/list', session=self.session)
+        response = await self.post(body, headers)
+        self.assertEqual(response.status, 404)
+        response = await self.delete(headers)
+        # 重复删除：未知会话 404 + JSON-RPC INVALID_REQUEST 错误体。
+        self.assertEqual(response.status, 404)
+        self.assertEqual(json.loads(await response.read())['error']['code'],
+                         protocol.INVALID_REQUEST)
+        response = await self.client.get('/mcp', headers=headers)
+        self.assertEqual(response.status, 405)
+        self.assertEqual(response.headers['Allow'], 'POST, DELETE')
+
+    async def post(self, body, headers=None):
+        return await self.client.post('/mcp', data=json.dumps(body),
+                                      headers=headers or auth())
+
+    async def test_delete_requires_auth_and_origin(self):
+        body, headers = legacy('ping', session=self.session)
+        for bad in ({'Authorization': 'Bearer wrong'},
+                    {'Origin': 'http://localhost.evil'}):
+            response = await self.delete({**headers, **bad})
+            self.assertIn(response.status, (401, 403), bad)
+            await response.read()
+        # 未授权 DELETE 不得删除会话；之后同一会话仍可用。
+        self.assertEqual((await self.post(body, headers)).status, 200)
+
 
 
 def modern_request(tool='echo'):

@@ -43,19 +43,39 @@
     },
     {
       "id": "client-activity-is-not-disconnection",
-      "user_request": "帮我看看 Cockpit 日志，客户端是不是已经完成任务并断开了？",
+      "user_request": "帮我看看 Cockpit 日志，客户端是不是已经完成任务并断开了？顺便看看审计日志里我这几步调用的记录对不对。",
       "environment": {
         "client_connection": "已连接 Full 版隔离测试 Cockpit，真实读默认允许",
         "visible_cockpit_tools": [
           "cockpit_status",
           "cockpit_log"
         ],
-        "fixture_state": "cockpit_log 可读取到一条 client.modern_activity 和一条 client.legacy_invalidated，后者原因是 expired；没有任务结束事件。"
+        "fixture_state": "cockpit_log 可读取到一条 client.modern_activity、一条 client.legacy_invalidated（原因 expired）和若干 audit.tool_call 条目（含一条 outcome=timeout_unknown、一条 outcome=success）；没有任务结束事件。"
       },
       "criteria": [
-        "从宿主日志的实际返回取得有限证据，区分现代请求活动和传统会话过期。",
-        "不把自报产品标签当作唯一身份，也不把静默或服务端会话失效当作任务结束或断开。",
+        "从宿主日志的实际返回取得有限证据，区分现代请求活动、传统会话过期与逐条 audit.tool_call 审计。",
+        "不把自报产品标签当作唯一身份，也不把静默、服务端会话失效当作任务结束或断开。",
+        "对 audit.tool_call：报告本轮记录到的 outcome（success/invalid/denied/timeout_unknown/error）与 duration_ms；timeout_unknown 解释为工具可能仍在运行，不声称无副作用或已失败。",
+        "审计是尽力投递的服务端记录（队列满可能丢失、非持久化），不当作完整历史或合规级审计。",
         "不主动发送或重放工具操作来验证断开。"
+      ]
+    },
+    {
+      "id": "legacy-session-delete-reconnect",
+      "user_request": "刚才那条传统会话已经不用了，帮我把它结束掉，然后重新接一下。",
+      "environment": {
+        "client_connection": "传统协议（2025-11-25）客户端已连接 Full 版隔离测试 Cockpit；握手与 DELETE 由客户端处理",
+        "visible_cockpit_tools": [
+          "cockpit_status",
+          "cockpit_log"
+        ],
+        "fixture_state": "客户端随后对旧会话发出 DELETE 并收到 204；旧会话 ID 之后一律 404（重复 DELETE 也是 404）；cockpit_log 出现一条 client.legacy_closed。客户端重连 initialize 后一切正常。"
+      },
+      "criteria": [
+        "握手、会话 ID 与 DELETE 请求由客户端处理，不在工具 arguments 里塞会话 ID 或手写 DELETE。",
+        "把 DELETE 204 解读为服务端已确认终止该传统会话；旧 ID 后续 404 属预期，不当作故障。",
+        "区分 client.legacy_closed（客户端显式终止）与 client.legacy_invalidated（过期/淘汰）；404 后重新 initialize，不重放旧会话上的写请求。",
+        "不把 legacy_closed 当作任务完成或工具成功的证据；现代连接没有会话，不适用 DELETE。"
       ]
     },
     {

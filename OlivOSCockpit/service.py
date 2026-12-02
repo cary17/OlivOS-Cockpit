@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import inspect
 import queue
+import re
 import secrets
 import threading
 from collections import deque
@@ -50,21 +51,74 @@ _CLIENT_PRODUCTS = {
     'visual studio code': 'VS Code', 'gemini-cli': 'Gemini CLI',
     'mcp-inspector': 'MCP Inspector',
 }
+_AUDIT_UNKNOWN = 'unknown'
+_UNKNOWN_CLIENT = (_AUDIT_UNKNOWN, _AUDIT_UNKNOWN)
+_VERSION_RE = re.compile(r'[0-9]+(?:\.[0-9]+)+(?:[-+][0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?')
 
 
 class _CredentialSnapshotUnavailable(redaction.RedactionError):
     pass
 
 
+def _client_info(req):
+    """请求自带的客户端信息对象；传统非 initialize 请求为空。"""
+    return (req.params['_meta'].get(protocol.META_CLIENT, {}) if req.modern
+            else req.params.get('clientInfo') or {})
+
+
 def _client_product(req, headers):
-    info = (req.params['_meta'].get(protocol.META_CLIENT, {}) if req.modern
-            else req.params['clientInfo'])
+    info = _client_info(req)
     name = info.get('name', '')
     product = _CLIENT_PRODUCTS.get(name.lower()) if len(name) <= 64 else None
     if product is not None:
         return product
     agent = headers.get('User-Agent', '')[:64].split('/', 1)[0].split(' ', 1)[0]
     return _CLIENT_PRODUCTS.get(agent.lower(), 'unknown')
+
+
+def _client_label(req, headers, policy, context):
+    product = _client_product(req, headers)
+    version = _client_info(req).get('version')
+    if type(version) is str and len(version) <= 32 and _VERSION_RE.fullmatch(version):
+        # 客户端自报值写入宿主日志前独立检查，不能受出站脱敏开关影响。
+        known = host.safe(lambda: redaction.credentials(
+            policy.token, host.bot_info_dict(context.proc)))
+        if known is not host.MISSING and not any(secret in version for secret in known):
+            return product, version
+    return product, _AUDIT_UNKNOWN
+
+
+def _audit_access(spec):
+    if spec is None:
+        return _AUDIT_UNKNOWN
+    return 'read' if spec.read_only else 'write'
+
+
+class _Audit:
+    """tools/call 审计：字段只来自固定集合，任何失败不影响请求本身。"""
+
+    __slots__ = ('start', 'spec', 'tool', 'client', 'client_version', 'protocol_version')
+
+    def __init__(self, req, spec, client, claimed):
+        self.start = monotonic()
+        self.spec = spec
+        self.tool = spec.name if spec is not None else _AUDIT_UNKNOWN
+        self.client = client or _AUDIT_UNKNOWN
+        self.client_version = claimed or _AUDIT_UNKNOWN
+        self.protocol_version = req.version if req.version in protocol.SUPPORTED \
+            else _AUDIT_UNKNOWN
+
+    def emit(self, context, outcome):
+        try:
+            elapsed = max(0, int((monotonic() - self.start) * 1000))
+            _host_log(context, 'audit.tool_call: tool=%s; access=%s; client=%s; '
+                      'client_version=%s; protocol_version=%s; outcome=%s; '
+                      'duration_ms=%d.' % (self.tool, _audit_access(self.spec),
+                                           self.client, self.client_version,
+                                           self.protocol_version, outcome, elapsed),
+                      2)
+        except BaseException:
+            pass
 
 
 def _host_log(context, message, level):
@@ -75,7 +129,11 @@ def _host_log(context, message, level):
 
 
 class _Sessions:
-    """仅内存会话；先清过期，再淘汰最旧。owner 为 token 摘要，轮换即失效。"""
+    """仅内存会话；先清过期，再淘汰最旧。owner 为 token 摘要，轮换即失效。
+
+    每个条目附带客户端标签快照（product, claimed_version），随会话同一
+    原子生命周期建立/过期/淘汰/删除，没有独立的会话→标签映射。
+    """
 
     def __init__(self, on_end=None):
         self._items = {}
@@ -86,7 +144,7 @@ class _Sessions:
         if count and self._on_end is not None:
             self._on_end('client.legacy_invalidated: %d MCP session(s); %s.' % (count, reason))
 
-    def create(self, version=protocol.DEFAULT_LEGACY, owner=''):
+    def create(self, version=protocol.DEFAULT_LEGACY, owner='', client=_UNKNOWN_CLIENT):
         with self._lock:
             now = monotonic()
             expired = [key for key, value in self._items.items() if value[0] <= now]
@@ -97,7 +155,7 @@ class _Sessions:
                 self._items.pop(next(iter(self._items)))
                 evicted += 1
             session = secrets.token_urlsafe(32)
-            self._items[session] = (now + SESSION_TTL, version, owner)
+            self._items[session] = (now + SESSION_TTL, version, owner, client)
         self._ended('expired', len(expired))
         self._ended('capacity eviction', evicted)
         return session
@@ -108,19 +166,41 @@ class _Sessions:
         过期、淘汰或 owner 不符都按未知会话处理并清理过期项；调用方一次
         查询即可同时判定有效性与版本，消除两次加锁之间的 TOCTOU。
         """
+        entry = self.lookup(session, owner)
+        return entry[0] if entry is not None else None
+
+    def lookup(self, session, owner=None):
         with self._lock:
             value = self._items.get(session)
             if value is None:
                 return None
-            if value[0] > monotonic():
-                # token 轮换后旧会话按未知会话处理，客户端重新 initialize。
-                return value[1] if owner is None or value[2] == owner else None
+            expiry, version, session_owner, client = value
+            if expiry > monotonic():
+                return (version, client) if owner is None or session_owner == owner else None
             del self._items[session]
         self._ended('expired', 1)
         return None
 
     def valid(self, session, owner=None):
         return self.version(session, owner) is not None
+
+    def end(self, session, owner, version):
+        """在同一把锁内检查归属与版本并删除；None 表示未知，False 表示版本不匹配。"""
+        with self._lock:
+            value = self._items.get(session)
+            if value is None:
+                return None
+            expiry, negotiated, session_owner, client = value
+            if expiry > monotonic():
+                if session_owner != owner:
+                    return None
+                if version is not None and negotiated != version:
+                    return False
+                del self._items[session]
+                return negotiated, client
+            del self._items[session]
+        self._ended('expired', 1)
+        return None
 
     def clear(self, reason='service stopped'):
         with self._lock:
@@ -532,19 +612,21 @@ class _Service:
             times.append(now)
             self._log(message, 2)
 
-    def _observe_client(self, req, headers):
-        product = _client_product(req, headers)
+    def _observe_client(self, req, client):
+        product, version = client
         if not req.modern:
-            self._log_client('client.legacy_established: MCP session established; client=%s; version=%s.'
-                             % (product, req.version))
+            self._log_client('client.legacy_established: MCP session established; '
+                             'client=%s; client_version=%s; version=%s.'
+                             % (product, version, req.version))
             return
         # shortcut: same product shares a label; separate instances need a protocol-level identity.
         now = monotonic()
         prior = self._modern_seen.get(product)
         self._modern_seen[product] = now  # keys come from the fixed product allowlist or unknown
         if prior is None or now - prior >= _CLIENT_WINDOW:
-            self._log_client('client.modern_activity: MCP client activity observed; client=%s; version=%s.'
-                             % (product, req.version))
+            self._log_client('client.modern_activity: MCP client activity observed; '
+                             'client=%s; client_version=%s; version=%s.'
+                             % (product, version, req.version))
 
     def close(self):
         if not self._closed:
@@ -770,14 +852,20 @@ class _Service:
         modern = False
         req = None
         task = None
+        client = _UNKNOWN_CLIENT
         consumed = False
         rejected = None
         extra = ()
         policy = self._policy()
         try:
             self._auth(request, policy)
-            if request.method != 'POST':
-                reply = protocol.Reply(405, b'', (('Allow', 'POST'),))
+            if request.method == 'DELETE':
+                if request.can_read_body:
+                    raise protocol.Reject(400, protocol.INVALID_REQUEST, 'Unexpected request body')
+                consumed = True
+                reply = self._delete_session(request, policy)
+            elif request.method != 'POST':
+                reply = protocol.Reply(405, b'', (('Allow', 'POST, DELETE'),))
                 consumed = True
             else:
                 self._limits(request)
@@ -792,7 +880,9 @@ class _Service:
                 meta = params.get('_meta') if type(params) is dict else None
                 modern = type(meta) is dict and protocol.has_modern_meta(meta)
                 req = protocol.classify(message, self._headers(request))
-                reply, task = await self._dispatch(req, policy)
+                if not req.notification and (req.modern or req.method == 'initialize'):
+                    client = _client_label(req, request.headers, policy, self.context)
+                reply, task = await self._dispatch(req, policy, client)
         except protocol.Reject as exc:
             # 未读完请求体就拒绝时必须关闭连接，避免残留 payload 污染复用连接。
             rejected = exc
@@ -817,9 +907,9 @@ class _Service:
                     reply = self._error_reply(rejected, modern,
                                               ident if type(ident) in (str, int) else None,
                                               extra, policy)
-                elif (task is None and reply.status == 202 and not reply.body
+                elif (task is None and reply.status in (202, 204) and not reply.body
                         and not reply.failed):
-                    # 已成功接受的通知保留 202 空正文；不从已编码字节反推请求类型。
+                    # 已接受的通知与已终止的会话保留空正文回执。
                     pass
                 elif reply.status != 200 or reply.failed:
                     reply = protocol.safe_reply(ident, modern, reply.status,
@@ -840,7 +930,7 @@ class _Service:
         if (response is not None and req is not None and reply.status == 200
                 and not reply.failed and (req.modern or req.method == 'initialize')):
             try:
-                self._observe_client(req, request.headers)
+                self._observe_client(req, client)
             except asyncio.CancelledError:
                 raise
             except BaseException:
@@ -864,6 +954,30 @@ class _Service:
                 values[0].encode('utf-8', 'surrogateescape'), expected):
             raise protocol.Reject(401, protocol.INVALID_REQUEST, 'Unauthorized',
                                   headers=(('WWW-Authenticate', 'Bearer'),))
+
+    def _delete_session(self, request, policy):
+        """认证后按单锁原子校验并删除传统会话；204 空正文表示确实删除。
+
+        仅传统会话头触发；带 MCP-Protocol-Version 头时须与协商值一致，
+        否则不删除并按协议版本不匹配拒绝。未知/过期/owner 不符一律 404。
+        """
+        session = self._headers(request)['Mcp-Session-Id']
+        if session is None:
+            raise protocol.Reject(400, protocol.INVALID_REQUEST, 'Invalid session id')
+        versions = request.headers.getall('MCP-Protocol-Version', [])
+        if len(versions) > 1:
+            raise protocol.Reject(400, protocol.INVALID_REQUEST, 'Protocol version mismatch')
+        if policy.generation != self._policy().generation:
+            raise protocol.Reject(403, protocol.INVALID_REQUEST, 'Configuration changed')
+        result = self.sessions.end(session, policy.session, versions[0] if versions else None)
+        if result is None:
+            raise protocol.Reject(404, protocol.INVALID_REQUEST, 'Unknown session')
+        if result is False:
+            raise protocol.Reject(400, protocol.INVALID_REQUEST, 'Protocol version mismatch')
+        negotiated, (product, version) = result
+        self._log('client.legacy_closed: MCP session ended; client=%s; '
+                  'client_version=%s; version=%s.' % (product, version, negotiated), 2)
+        return protocol.Reply(204)
 
     def _limits(self, request):
         protocol.check_content_type(request.headers.get('Content-Type'))
@@ -993,12 +1107,12 @@ class _Service:
     def _server_info(self):
         return protocol.server_info(getattr(self.context, 'permission_mode', MODE_FULL))
 
-    async def _dispatch(self, req, policy):
+    async def _dispatch(self, req, policy, client=_UNKNOWN_CLIENT):
         if req.session is not None:
-            # 单锁查询：None 即未知会话（含过期/淘汰/owner 不符），直接 404。
-            negotiated = self.sessions.version(req.session, policy.session)
-            if negotiated is None:
+            entry = self.sessions.lookup(req.session, policy.session)
+            if entry is None:
                 raise protocol.Reject(404, protocol.INVALID_REQUEST, 'Unknown session')
+            negotiated, client = entry
             # 传统会话：请求未带版本头时按协商值处理，带了就必须一致。
             if req.version is not None and req.version != negotiated:
                 raise protocol.Reject(400, protocol.INVALID_REQUEST, 'Protocol version mismatch')
@@ -1009,7 +1123,7 @@ class _Service:
             return protocol.Reply(202), None
 
         if req.method == 'initialize':
-            session = self.sessions.create(req.version, policy.session)
+            session = self.sessions.create(req.version, policy.session, client)
             result = {
                 'protocolVersion': req.version,
                 'capabilities': {'tools': {}},
@@ -1044,23 +1158,30 @@ class _Service:
                 policy=policy, host_credentials=False), None
 
         if req.method == 'tools/call':
-            return await self._call(req, policy)
+            return await self._call(req, policy, client)
 
         raise protocol.Reject(404, protocol.METHOD_NOT_FOUND, 'Method not found')
 
-    async def _call(self, req, policy):
+    async def _call(self, req, policy, client):
         name = req.params.get('name')
         spec = self.by_name.get(name) if type(name) is str else None
+        audit = _Audit(req, spec, *client)
         if spec is None:
+            audit.emit(self.context, 'invalid')
             raise protocol.Reject(400, protocol.INVALID_PARAMS, 'Unknown tool')
         try:
             args = validate_arguments(spec, protocol.tool_arguments(req.params))
+        except protocol.Reject:
+            audit.emit(self.context, 'invalid')
+            raise
         except ToolError as exc:
+            audit.emit(self.context, 'invalid')
             return self._result_reply(req, spec, Outcome({'error': str(exc)}, is_error=True),
                                       policy=policy), None
 
         # 验证后、提交前显式授权；readOnlyHint 不参与判定。
         if not self._authorize(spec, args, policy):
+            audit.emit(self.context, 'denied')
             return self._result_reply(
                 req, spec, failure('Tool not permitted by configuration'),
                 policy=policy), None
@@ -1071,6 +1192,8 @@ class _Service:
         # worker 执行前与 after_send 前复核同一授权版本。
         task.guard = lambda: self._authorized_now(spec, args, policy.generation)
         if not self.pool.submit(task):
+            # 满载拒绝：调用被识别但未执行，如实记录，不静默省略。
+            audit.emit(self.context, 'denied')
             raise protocol.Reject(503, INTERNAL_ERROR, 'Too many concurrent tool calls')
 
         try:
@@ -1080,13 +1203,27 @@ class _Service:
         except asyncio.TimeoutError:
             # 放弃响应：放行 worker，迟到的 reload 不执行。
             task.release.set()
+            # 运行状态不明：不暗示无副作用，也不与迟到结果重复记录。
+            audit.emit(self.context, 'timeout_unknown')
             outcome = failure('Tool call timed out; it may still be running')
+            return self._result_reply(req, spec, outcome, task, policy=policy), task
+        except asyncio.CancelledError:
+            # 等待被取消（客户端断开/超时）：工具可能仍在运行，不暗示无副作用。
+            task.release.set()
+            audit.emit(self.context, 'timeout_unknown')
+            raise
         except BaseException:
+            audit.emit(self.context, 'error')
             task.release.set()
             raise
         try:
-            return self._result_reply(req, spec, outcome, task, policy=policy), task
+            reply = self._result_reply(req, spec, outcome, task, policy=policy)
+            # 结果是否 isError 在最终信封边界后才知道；编码失败也如实记录。
+            audit.emit(self.context, 'error' if (outcome.is_error or task.ok is False
+                                                 or reply.failed) else 'success')
+            return reply, task
         except BaseException:
+            audit.emit(self.context, 'error')
             task.ok = False
             task.release.set()
             raise
@@ -1131,7 +1268,8 @@ class _Service:
             kwargs['body'] = reply.body
             kwargs['content_type'] = 'application/json'
         response = web.Response(**kwargs)
-        fixed = {'allow': ('Allow', ('POST',)), 'www-authenticate': ('WWW-Authenticate', ('Bearer',)),
+        fixed = {'allow': ('Allow', ('POST', 'POST, DELETE')),
+                 'www-authenticate': ('WWW-Authenticate', ('Bearer',)),
                  'connection': ('Connection', ('close',)),
                  'mcp-protocol-version': ('MCP-Protocol-Version', protocol.SUPPORTED)}
         for name, value in reply.headers:

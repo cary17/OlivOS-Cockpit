@@ -228,9 +228,15 @@ Cockpit 的发现与维护全部只读：
 ### 日志与客户端活动
 
 - 日志沿用 OlivOS 宿主渠道。`config.*` 区分正常确认与需要处理的配置故障；正常确认时仍先撤权，但不报 WARN。同一配置故障持续存在时不重复记录。`service.*` 说明监听或启动在哪一步失败；例如 `service.bind_permission` 应检查宿主权限，`service.dependency_unavailable` 应核实宿主是否能导入 `aiohttp`。端口回退成功与正常绑定一样记录实际端点（INFO）。
-- 传统 MCP：`client.legacy_established` 表示服务器成功写出了 `initialize` 响应，不表示客户端已收到响应。`client.legacy_invalidated` 按原因汇总会话的过期（在查询或建会话时发现）、容量淘汰、因配置未就绪而清空或服务清理。它是服务端状态，不代表用户任务结束；`DELETE /mcp` 仍返回 405（通过认证后），不会主动结束会话。
-- 现代 MCP：`client.modern_activity` 表示服务器为一个受支持的请求写出了正常协议响应，不代表工具操作一定成功。按产品标签合并活动；同一标签距上次有效活动不足 5 分钟不重报。无协议会话，不推断断开；同产品的不同实例会合并。
-- 产品标签优先识别客户端自报 `clientInfo.name`，其次识别 `User-Agent` 的已知产品，无法识别时记 `unknown`。标签不用于认证，不回显自报版本、原始头、来源地址或会话 ID；日志中的 `version` 是协议版本。两代客户端事件合计每服务实例最多 12 条/滚动分钟，不是完整审计记录。
+- 传统 MCP：`client.legacy_established` 表示服务器写出了 `initialize` 响应，不表示客户端已收到。`client.legacy_invalidated` 汇总过期、容量淘汰、配置未就绪或服务停止导致的失效。`client.legacy_closed` 单独记录客户端通过 `DELETE /mcp` 主动终止会话；这不等于客户端进程退出，也不表示任务完成或取消。
+- 现代 MCP：`client.modern_activity` 表示服务器为一个受支持的请求写出了正常协议响应，不代表工具操作成功。活动按产品标签合并，同一标签距上次有效活动不足 5 分钟不重报。现代没有协议会话，服务端不推断断开。会话建立、失效汇总和现代活动共用每服务实例每滚动分钟 12 条的预算，显式会话终止不占此预算。
+- `client` 优先识别 `clientInfo.name`，其次用 `User-Agent` 匹配已知产品；无法识别记 `unknown`。`client_version` 只取自报版本（最多 32 个 ASCII 字符的点分数字及可选后缀），缺失、形状不符、命中已知凭据或凭据快照超限时记 `unknown`，与出站脱敏开关无关。传统会话沿用握手时的标签，现代按请求识别。产品和软件版本只供排障，不证明身份；活动日志的 `version` 与审计的 `protocol_version` 都指 MCP 协议版本。
+
+### 工具调用审计（audit.tool_call）
+
+- Full 和 Lite 默认记录通过认证、协议校验及适用会话校验并进入工具分派的 `tools/call`。两代都逐调用记一条 INFO，不受客户端活动预算限制。字段为 `tool`（注册工具名）、`access`（`read` / `write`）、`client`、`client_version`、`protocol_version`、`outcome` 和 `duration_ms`（服务端工具处理耗时，整数毫秒）。未知工具的 `tool` 和 `access` 记 `unknown`，不回显原名；不记工具参数、响应内容、请求标识、会话 ID、原始头、地址、密钥或异常原文。
+- `outcome` 为 `success`（工具返回非错误并构造出响应，不保证送达或回执后动作完成）、`invalid`（未知工具或参数错误）、`denied`（权限或执行容量拒绝）、`timeout_unknown`（等待超时或被取消，工具可能仍在运行）、`error`（工具报错或结果构造失败）。等待结束后不因迟到结果补记，不根据超时或失败推断无写入副作用。
+- 审计尽力投递给宿主；宿主队列满可能丢日志，是否写盘及保留多久由宿主决定。`cockpit_log` 只能读取已落盘的有限窗口，查不到记录不等于操作未发生。
 
 ### 客户端接入
 
@@ -249,9 +255,10 @@ Accept: application/json, text/event-stream
 1. POST `initialize`（`protocolVersion`、`capabilities`、`clientInfo` 必填；未知版本协商回落到 `2025-11-25`），响应头返回 `Mcp-Session-Id`。
 2. 带会话 ID 发送 `notifications/initialized`，返回 202 空正文。
 3. 后续请求携带会话 ID 与已协商的协议版本头；版本头与协商值不一致返回 400。
-4. 会话 30 分钟过期、被淘汰、key 轮换或加载器重启后返回 404，客户端不带旧 ID 重新 `initialize`。
+4. 结束会话时可发送无正文的 `DELETE /mcp`，携带 Bearer 和一个有效的 `Mcp-Session-Id`，如提供协议版本头则必须与协商版本一致。成功返回 204 空正文，后续请求（含重复 DELETE）用旧 ID 会收到 404。认证、Origin、会话头或版本校验未通过不会终止会话。GET 仍返回 405（`Allow: POST, DELETE`）。
+5. 会话已终止、30 分钟过期、被淘汰、key 轮换或加载器重启后，若仍需调用，客户端不带旧 ID 重新 `initialize`。
 
-`2024-11-05` 仅通过本服务的 POST 绑定承载；先等 SSE `endpoint` 事件的原生 HTTP+SSE 老客户端不在支持范围。
+`2024-11-05` 仅承载其消息与握手语义；先等 SSE `endpoint` 事件的原生 HTTP+SSE 老客户端不在支持范围。
 
 #### 现代客户端（2026-07-28）
 

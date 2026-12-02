@@ -381,7 +381,7 @@ OlivOS 框架已有接口覆盖所需语义时直接复用，不另写同功能�
 
 ```
 传输      Streamable HTTP
-端点      POST /mcp
+端点      POST /mcp（JSON-RPC）；传统会话另可用 DELETE /mcp 显式终止
 格式      JSON-RPC 2.0（单请求单响应，不批量）
 编码      JSON（不实现 SSE）
 ```
@@ -420,7 +420,7 @@ tools/call 的 Mcp-Name 缺失或与 params.name 不一致             → 400 /
 未实现的 method                                               → 404 / -32601
 ```
 
-传统头处理按已协商的会话判断，不套用现代必填头规则；有有效传统会话且缺版本头时，按该会话协商的版本处理，完全没有时代依据时仍按分类阶梯第 4 条返回 400。传统服务端必须实现 `initialize` 并接受 `notifications/initialized`：初始化校验成功后才分配会话，通知接受后返回 HTTP 202 且无 body。会话 TTL 与存储上限见 §2.3，过期或淘汰按未知会话处理；服务恢复后，旧会话收到 404 时客户端不带旧 ID 重新 `initialize`。轮换 `server.api_key` 也会使旧会话失效。
+传统头处理按已协商的会话判断，不套用现代必填头规则；有有效传统会话且缺版本头时，按该会话协商的版本处理，完全没有时代依据时仍按分类阶梯第 4 条返回 400。传统服务端必须实现 `initialize` 并接受 `notifications/initialized`：初始化校验成功后才分配会话，通知接受后返回 HTTP 202 且无 body。传统客户端可对 `/mcp` 发 `DELETE` 显式终止活会话：认证与 Origin 校验通过且会话头命中活会话时返回 204 无 body，未知/过期会话回 404，DELETE 成功与 TTL 失效分开记录（`client.legacy_closed` / `client.legacy_invalidated`）。会话 TTL 与存储上限见 §2.3，过期或淘汰按未知会话处理；服务恢复后，旧会话收到 404 时客户端不带旧 ID 重新 `initialize`。轮换 `server.api_key` 也会使旧会话失效。
 
 现代服务端必须实现 `server/discover`，客户端可不调用；现代请求无需会话或握手，断线重试仍逐请求携带 `_meta`，不要求 `initialize`。两者共用 `tools/list`、`tools/call`；`ping` 属于传统核心方法，不列为现代核心方法或依赖。
 
@@ -582,7 +582,12 @@ C 扩展死循环占满 GIL            → 加载器进程卡死
                现代必填头缺失/不一致返回 400/-32020，优先于版本不支持错误
                现代信封携带传统或未知版本时，-32022 的 supported 仅含现代版本
                传统 notifications/initialized 返回 202 无 body；会话过期/淘汰回 404
+               传统认证后 DELETE 活会话 204 无 body，旧 ID 与重复 DELETE 回 404；
+               未认证/坏 Origin/无会话头不删除，GET 保持 405（Allow: POST, DELETE）
                现代无会话可直接调用工具，重连不要求 initialize 或 server/discover
+               audit.tool_call 逐条记录已认证可识别 tools/call（成功/参数错误/
+               权限拒绝/超时 unknown/错误），独立于活动限流；不写参数、响应、
+               会话 ID、key 或来源；自报版本按形状校验，不符记 unknown
 生命周期       init 失败按对象身份执行完整拆除序列，旧钩子/服务/规则不存活
                manager.stop 撤权后迟到轮询不能恢复授权或监听
                托管发布前重查停止/失效；request_stop 先记停止再通知 loop

@@ -228,8 +228,8 @@ class ConfigServiceTests(unittest.IsolatedAsyncioTestCase):
         if rotate == 'dispatch':
             original = self.service._dispatch
 
-            async def dispatch(req, policy):
-                reply, task = await original(req, policy)
+            async def dispatch(req, policy, *rest):
+                reply, task = await original(req, policy, *rest)
                 self.service.manager.rotate(NEW_KEY, 2)
                 return reply, task
 
@@ -560,39 +560,16 @@ class ConfigServiceTests(unittest.IsolatedAsyncioTestCase):
     # ---- BUG-19：会话单锁查询 ---------------------------------------------
 
     async def test_dispatch_queries_sessions_once(self):
-        real = self.service.sessions
-
-        class Counting:
-            def __init__(self, target):
-                self._target = target
-                self.version_calls = 0
-                self.valid_calls = 0
-
-            def __getattr__(self, name):
-                return getattr(self._target, name)
-
-            def version(self, session, owner=None):
-                self.version_calls += 1
-                return self._target.version(session, owner)
-
-            def valid(self, session, owner=None):
-                self.valid_calls += 1
-                return self._target.valid(session, owner)
-
-        counting = Counting(real)
-        self.service.sessions = counting
-        try:
-            session = await self._legacy_session()
-            listing = {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}
+        sessions = self.service.sessions
+        session = await self._legacy_session()
+        listing = {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}
+        with patch.object(sessions, 'lookup', wraps=sessions.lookup) as lookup:
             reply = await self.post(listing, Headers([
                 ('Content-Type', 'application/json'),
                 ('Authorization', 'Bearer ' + KEY),
                 ('Mcp-Session-Id', session)]))
-            self.assertEqual(reply.status, 200)
-            self.assertEqual(counting.version_calls, 1)
-            self.assertEqual(counting.valid_calls, 0)
-        finally:
-            self.service.sessions = real
+        self.assertEqual(reply.status, 200)
+        self.assertEqual(lookup.call_count, 1)
 
     # ---- OPT-03：启动/停止窗口与 reconcile 收敛 ----------------------------
 
