@@ -852,6 +852,18 @@ class ReplyTests(unittest.TestCase):
         self.assertTrue(reply.failed)
         self.assertNotIn(b'Infinity', reply.body)
 
+    def test_task_without_optional_audit_still_cleans_successful_result(self):
+        for task in (SimpleNamespace(ok=True), SimpleNamespace(ok=True, audit=None)):
+            with self.subTest(task=task):
+                reply = result(stub_service(), Outcome({'safe': 'ok', 'raw': TOKEN}), task=task)
+                self.assertFalse(reply.failed)
+                self.assertTrue(task.ok)
+                payload = json.loads(reply.body)['result']
+                self.assertFalse(payload['isError'])
+                self.assertEqual(payload['structuredContent'], {'safe': 'ok', 'raw': MARKER})
+                self.assertNotIn('io.olivoscockpit/operationId', payload.get('_meta', {}))
+                self.assertNotIn(TOKEN.encode(), reply.body)
+
     def test_redactor_baseexception_fallback_is_bounded_and_never_reenters(self):
         for error in (SystemExit, KeyboardInterrupt):
             with patch.object(redaction, 'Cleaner', side_effect=error) as broken:

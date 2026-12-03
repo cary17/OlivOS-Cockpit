@@ -1300,8 +1300,9 @@ class _Service:
             known = self._known(policy)
             # 最终信封边界统一校验/清理，并从同一份数据生成 text 与 structuredContent。
             result = protocol.tool_result(outcome, '')
-            if task is not None and task.audit is not None:
-                operation_id = task.audit.operation_id
+            audit = getattr(task, 'audit', None)
+            if audit is not None:
+                operation_id = audit.operation_id
             if operation_id is not None:
                 result.setdefault('_meta', {})['io.olivoscockpit/operationId'] = operation_id
             if server is not None:

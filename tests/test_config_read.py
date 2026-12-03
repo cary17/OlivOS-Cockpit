@@ -23,7 +23,7 @@ class ConfigReadTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        root = Path(self.temp.name)
+        root = Path(self.temp.name).resolve()
         db = root / 'plugin/conf/UserConfAll.db'
         db.parent.mkdir(parents=True)
         db.write_bytes(b'not opened by this tool')
@@ -85,6 +85,16 @@ class ConfigReadTests(unittest.TestCase):
         with patch.object(fs, 'authorize_path', side_effect=ToolError('denied')):
             with self.assertRaises(ToolError):
                 self.read()
+
+    def test_symlinked_root_is_still_rejected(self):
+        alias = Path(self.ctx.root) / 'alias'
+        try:
+            alias.symlink_to(self.ctx.root, target_is_directory=True)
+        except OSError:
+            self.skipTest('symlinks unavailable')
+        self.ctx = replace(self.ctx, root=str(alias))
+        with self.assertRaises(ToolError):
+            self.read()
 
     def test_lite_requires_read_permission_and_generation_rechecked(self):
         self.ctx = replace(self.ctx, permission_mode='lite')
