@@ -13,7 +13,8 @@ COMMON = (
     '__init__.py', 'main.py', 'contracts.py', 'config.py', 'protocol.py', 'service.py',
     'fs.py', '_winfs.py', 'files.py', 'host.py', 'terminal.py', 'redaction.py', 'raw.py',
     'raw_tools.py', 'read_tools.py', 'account_tools.py', 'self_update.py',
-    'atomic_write.py', 'plugin_priority.py',
+    'atomic_write.py', 'plugin_priority.py', 'config_read.py', 'event_trace.py',
+    'log_tools.py', 'plugin_diagnostics.py',
 )
 
 

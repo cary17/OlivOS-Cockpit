@@ -21,6 +21,7 @@ import math
 import threading
 import time
 
+from . import event_trace
 from .contracts import ToolError
 
 MAX_DEPTH = 8
@@ -814,13 +815,14 @@ class Observer:
 
     __slots__ = (
         'proc', 'original', 'native_hash', 'wrapper', '_policy', '_active', '_state',
-        '_lock', '_contended',
+        '_lock', '_contended', 'trace',
     )
 
-    def __init__(self, proc, original, policy=None, native_hash=None):
+    def __init__(self, proc, original, policy=None, native_hash=None, trace=None):
         self.proc = proc
         self.original = original
         self.native_hash = native_hash
+        self.trace = trace
         self._policy = policy
         self._active = True
         self._lock = threading.Lock()
@@ -848,8 +850,25 @@ class Observer:
                     self._drop('observer_error')
                 except BaseException:
                     pass
+            test_id = None
+            try:
+                if self._active and self.trace is not None:
+                    event = args[0] if args else kwargs.get('sdk_event')
+                    test_id = self.trace.enter(event)
+            except BaseException:
+                pass
             # 宿主原方法必须恰好调用一次；其返回值与异常原样透出。
-            return original(*args, **kwargs)
+            raised = True
+            try:
+                result = original(*args, **kwargs)
+                raised = False
+                return result
+            finally:
+                try:
+                    if self.trace is not None:
+                        self.trace.finish(test_id, raised)
+                except BaseException:
+                    pass
 
         setattr(wrapped, _MARKER, self)
         self.wrapper = wrapped
@@ -1034,6 +1053,8 @@ class Observer:
         with _INSTALL_LOCK:
             self._active = False
             try:
+                if self.trace is not None:
+                    self.trace.close()
                 current = _value(self.proc, 'run_plugin')
                 if current is not self.wrapper:
                     return False
@@ -1095,8 +1116,14 @@ def install(context, policy=None):
                 existing.set_policy(policy)
                 return existing
             native = _native_hash(context)
-            observer = Observer(proc, current, policy, native)
+            try:
+                trace = event_trace.recorder(context)
+            except BaseException:
+                trace = None
+            observer = Observer(proc, current, policy, native, trace)
             setattr(proc, 'run_plugin', observer.wrapper)
+            if trace is not None:
+                trace.active = True
             return observer
     except BaseException:
         # 生命周期入口：安装失败（含取消）整体隔离，不向上抛出，也绝不替换原

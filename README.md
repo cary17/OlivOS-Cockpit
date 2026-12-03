@@ -19,8 +19,8 @@
 
 | 产物 | 工具数 | 适用场景 |
 | --- | --- | --- |
-| `OlivOSCockpit.opk` | 66 | Full：默认可受限读取真实账号，按需启用写入、插件安装/删除和底层调试 |
-| `OlivOSCockpitLite.opk` | 38 | Lite：默认关闭真实账号读，不含 Full 专用写模块；支持虚拟终端和自身优先级覆盖 |
+| `OlivOSCockpit.opk` | 71 | Full：默认可受限读取真实账号，按需启用写入、插件安装/删除和底层调试 |
+| `OlivOSCockpitLite.opk` | 43 | Lite：默认关闭真实账号读，不含 Full 专用写模块；支持虚拟终端和自身优先级覆盖 |
 
 两版均可显式自更新。OPK 不分 CPU 架构；Linux、Windows、macOS 的 CI 结果不等同于实际宿主发行包或容器的运行验收。
 
@@ -61,7 +61,7 @@ http_headers = { Authorization = "Bearer <api_key>" }
 
 - [虚拟终端调试](docs/reference.md#6-虚拟终端调试账号2026-11-08-契约变更)：先在宿主账号编辑器启用使用整数 ID 的“虚拟终端”，再重启宿主。虚拟终端不是沙箱，被触发的插件仍可能产生真实副作用。
 - [Cockpit 自更新、换档与回退](docs/reference.md#自更新与回退两版) · [其他 OPK 的安装与删除](docs/reference.md#4-受限写入与入站规则) · [优先级覆盖](docs/reference.md#插件优先级覆盖更新cockpit_plugin_priority_update两版同名范围不同)。重载影响整个插件加载器；写操作超时不意味着没有副作用，不要自动重试。
-- [日志与客户端活动](docs/reference.md#日志与客户端活动) · [协议与接入细节](docs/reference.md#客户端接入)。
+- [加载与路由诊断](docs/reference.md#插件开发诊断) · [日志检索与客户端活动](docs/reference.md#日志与客户端活动) · [协议与接入细节](docs/reference.md#客户端接入)。预检不执行待安装代码；终端测试结果只提供加载器进出证据，不捕获回复。
 
 ## 参考项目
 

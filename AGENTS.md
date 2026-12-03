@@ -112,6 +112,9 @@ cockpit_proc_get 嵌套深度 ≤ 8 层
                           privacy.denied_paths ≤ 256 条；脱敏规则各 ≤ 256 条、字段 ≤ 128 字符
 插件优先级文件           单文件 ≤ 64 KiB、条目 ≤ 500；损坏 / 未知版本拒绝，不整文档覆盖
 原始事件单次读取         ASCII JSON ≤ 256 KiB
+终端测试证据             ≤ 32 条、总量 ≤ 256 KiB、5 分钟、每次最多 8 条；不存消息或回复
+日志检索                 完整源文件 ≤ 1 MiB、单行 ≤ 64 KiB、正文 ≤ 128 KiB、清洗后检索分页
+插件目录发现             全树 ≤ 500 项、深度 ≤ 10、累计源读取仍 ≤ 64 MiB
 脱敏单串匹配/转义片段    各 ≤ 20000
 账号存档                 文件 ≤ 1 MiB、账号 ≤ 500、单页 ≤ 50
 入站拦截                 ≤ 16 条规则、单文本 ≤ 64 KiB、规则总量 ≤ 256 KiB
@@ -261,7 +264,7 @@ namespace 只允许单个目录名；拒绝绝对路径、"."、".."、路径分
 
 ```
 权限         permissions.full.real_account_write.enabled ∧ permissions.full.real_account_write.plugin_manage（独立开关，默认 false；安装与删除共用）
-上传         单工具必填 operation=begin/write/commit/cancel；单包 ≤ 8 MiB；原始分块 ≤ 512 KiB
+上传         单工具必填 operation=begin/write/validate/commit/cancel；单包 ≤ 8 MiB；原始分块 ≤ 512 KiB
              begin: filename/namespace/size；write: upload_id/offset/chunk
              commit: upload_id/新包完整 sha256(64 hex)；cancel: upload_id
              全局至多 1 个待上传；固定 5 分钟过期；绑定 owner 与配置代次
@@ -365,7 +368,7 @@ OlivOS 框架已有接口覆盖所需语义时直接复用，不另写同功能�
 3. 账号更新、配置变化或宿主自动重启策略也可能打断服务，调用方按断线处理
 ```
 
-传统会话只存内存，不持久化；会话有效性与协商版本在 `_Sessions.version` 单锁内一次查询（过期、淘汰、owner 不符都按未知会话 404）。服务重启后的断线与失效会话处理统一见 §3.4。
+传统会话只存内存，不持久化；会话有效性、协商版本与安全客户端标签在 `_Sessions.lookup` 单锁内一次查询（过期、淘汰、owner 不符都按未知会话 404）。服务重启后的断线与失效会话处理统一见 §3.4。
 
 `cockpit_bots` 从 `Proc.Proc_data['bot_info_dict']` 读取加载器账号，而不是执行在线探测；没有可靠适配器状态时 `connection` 取 `"unknown"`，不把字典成员报告为已连接。
 
@@ -460,6 +463,8 @@ TLS 终止              本项目不做；需要时由外部反向代理承担
 ---
 
 ## 4. 工具集契约
+
+开发诊断的新增边界：包目录可只读递归发现和用 `package_path` 精确取清单，安装／删除仍限定顶层；加载登记不等于 `init` 健康，路由、菜单与 WebUI 只解释声明。配置读取仅查有界原生缓存标量，不用无界数据库读取或 pickle；能力预检不发网络请求。终端测试证据仅为自身提交的加载器进出，逐插件异常与输出归属未安全绑定，不猜测；调度任务不提供占位接口。日志检索必须完整源先清洗再选片，游标绑定修订、配置与清洗上下文。service 状态只报自身有界计数；随机 operation_id 只关联结果／响应／after_send 阶段，不证明送达或运行生效。行为说明与调用路由分别以 reference 和 skill 为准。
 
 完整工具清单、参数与权限元数据以 `OlivOSCockpit/registry.py`（Full）/ `profiles/lite_registry.py`（Lite）导出和 `tools/list` 静态 schema 为准；逐工具行为细节见 docs/reference.md。要点：
 
@@ -635,7 +640,7 @@ bots           无可靠适配器状态时 connection 为 'unknown'，断线账�
                关闭脱敏仍做 JSON/限额校验；未知业务秘密可能漏识别
                原始事件仅覆盖 run_plugin 转换前白名单字段，不宣称流量全覆盖
                异常/超限无原文降级、不执行 after_send；静态协议响应不依赖宿主凭据快照
-工具集         Full 66 个、Lite 38 个（以注册表导出为准）；全部以 cockpit_ 开头
+工具集         Full 71 个、Lite 43 个（以注册表导出为准）；全部以 cockpit_ 开头
                Lite 与 Full 共享虚拟终端、自更新和自身优先级覆盖，但不含 Full 专用的安装、删除和其他写模块
                未安全绑定的 candidate 及 hidden/blocked 只内部登记，不列出且猜名调用失败
                tool_bindings 与 Full/Lite registry、handler、测试文件一致；动态声明不遗漏

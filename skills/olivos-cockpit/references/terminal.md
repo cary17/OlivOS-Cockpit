@@ -8,6 +8,7 @@
 
 | 工具 | 参数 | 行为与边界 |
 |---|---|---|
+| `cockpit_test_result` | 可选 test_id、limit（1..8） | 只读当前选中终端的 Cockpit 测试证据；无需真实读权限。最多32条、256KiB、5分钟，换账号／代次或卸载后失效。只记录加载器进出，逐插件轨迹与回复归属不可用，不重放输入来填补未知 |
 | `cockpit_terminal_input` | `message` 必填（UTF-8 ≤64 KiB）；可选 `user_id`（默认 -1）、`group_id`（省略为私聊，提供才是群聊） | 固定使用当前选中终端账号；不接受 bot_hash、平台、send_type 或原始 payload |
 
 1. `cockpit_status.debug_terminal` 确认选中（`selected: true`，账号 hash 在 `account.hash`；以现场返回为准）。未选中时报告固定错误并请维护者预置账号后重启宿主；不自建账号、不传已移除的 `terminal_bot_id`。
@@ -17,7 +18,7 @@
 {"name":"cockpit_terminal_input","arguments":{"message":"用户已确认的测试消息"}}
 ```
 
-3. `queued: true` 只证明已入队，`processing` 恒为 `"unknown"`，不保证插件执行或回复。可按任务授权看之后的日志/事件，但不把无关联新日志当作本次输入的确定回复；不自行拆分命令反复注入。
+3. `queued: true` 只证明已入队，`processing` 恒为 `"unknown"`。若有 `test_id`，原样传给证据查询；`entered_loader` 与 `loader_returned` 可确认有限处理边界，但不保证回调成功或回复。ID被脱敏改写、观察未就绪或证据失效时保留未知，不猜ID。可按任务授权看之后的日志/事件，但不把无关联新日志当作本次输入的确定回复；不自行拆分命令反复注入。
 4. 队列满、代次变化、账号切换/失效（开始与提交前都复核对象身份/hash/平台/enable/ID/当前选择）、API 缺失或 SDK 异常返回结构化 `isError`，按原因处理，不重放。
 
 ## 入站拦截与改写（仅 Full）

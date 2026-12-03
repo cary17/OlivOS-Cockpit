@@ -28,8 +28,8 @@
       }
     },
     "published_tools": {
-      "full": 66,
-      "lite": 38
+      "full": 71,
+      "lite": 43
     }
   },
   "parts": [
@@ -79506,7 +79506,7 @@
     "cockpit_account_type_catalog": {
       "handler": "OlivOSCockpit.read_tools._metadata_spec.<locals>.handle",
       "handler_file": "OlivOSCockpit/read_tools.py",
-      "handler_line": 294,
+      "handler_line": 298,
       "required_permission": null,
       "read_only": true,
       "profiles": [
@@ -79536,7 +79536,7 @@
     "cockpit_accounts_schema": {
       "handler": "OlivOSCockpit.read_tools._metadata_spec.<locals>.handle",
       "handler_file": "OlivOSCockpit/read_tools.py",
-      "handler_line": 294,
+      "handler_line": 298,
       "required_permission": null,
       "read_only": true,
       "profiles": [
@@ -79565,7 +79565,7 @@
     "cockpit_accounts_validate": {
       "handler": "OlivOSCockpit.read_tools._metadata_spec.<locals>.handle",
       "handler_file": "OlivOSCockpit/read_tools.py",
-      "handler_line": 294,
+      "handler_line": 298,
       "required_permission": null,
       "read_only": true,
       "profiles": [
@@ -79580,7 +79580,7 @@
     "cockpit_bots": {
       "handler": "OlivOSCockpit.host._bots",
       "handler_file": "OlivOSCockpit/host.py",
-      "handler_line": 321,
+      "handler_line": 323,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -79592,10 +79592,25 @@
       ],
       "verification": "repository_stub_tests; not_live_platform_verification"
     },
+    "cockpit_capabilities": {
+      "handler": "OlivOSCockpit.read_tools._capabilities",
+      "handler_file": "OlivOSCockpit/read_tools.py",
+      "handler_line": 365,
+      "required_permission": "real_account_read",
+      "read_only": true,
+      "profiles": [
+        "full",
+        "lite"
+      ],
+      "tests": [
+        "tests/test_read_tools.py"
+      ],
+      "verification": "repository_fixture_tests; not_live_host_verification"
+    },
     "cockpit_data": {
       "handler": "OlivOSCockpit.files.cockpit_data",
       "handler_file": "OlivOSCockpit/files.py",
-      "handler_line": 352,
+      "handler_line": 422,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80020,7 +80035,7 @@
     "cockpit_log": {
       "handler": "OlivOSCockpit.files.cockpit_log",
       "handler_file": "OlivOSCockpit/files.py",
-      "handler_line": 289,
+      "handler_line": 359,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80032,6 +80047,21 @@
         "tests/test_path_policy.py"
       ],
       "verification": "repository_stub_tests; not_live_platform_verification"
+    },
+    "cockpit_log_search": {
+      "handler": "OlivOSCockpit.log_tools.cockpit_log_search",
+      "handler_file": "OlivOSCockpit/log_tools.py",
+      "handler_line": 159,
+      "required_permission": "real_account_read",
+      "read_only": true,
+      "profiles": [
+        "full",
+        "lite"
+      ],
+      "tests": [
+        "tests/test_log_tools.py"
+      ],
+      "verification": "repository_fixture_tests; not_live_host_verification"
     },
     "cockpit_message_forward_get": {
       "handler": "OlivOSCockpit.read_tools._read_spec.<locals>.handle",
@@ -80066,7 +80096,7 @@
     "cockpit_meta": {
       "handler": "OlivOSCockpit.files.cockpit_meta",
       "handler_file": "OlivOSCockpit/files.py",
-      "handler_line": 458,
+      "handler_line": 529,
       "required_permission": null,
       "read_only": true,
       "profiles": [
@@ -80107,6 +80137,21 @@
       ],
       "verification": "repository_stub_tests; not_live_platform_verification"
     },
+    "cockpit_plugin_config_get": {
+      "handler": "OlivOSCockpit.config_read.cockpit_plugin_config_get",
+      "handler_file": "OlivOSCockpit/config_read.py",
+      "handler_line": 13,
+      "required_permission": "real_account_read",
+      "read_only": true,
+      "profiles": [
+        "full",
+        "lite"
+      ],
+      "tests": [
+        "tests/test_config_read.py"
+      ],
+      "verification": "repository_fixture_tests; not_live_host_verification"
+    },
     "cockpit_plugin_config_set": {
       "handler": "OlivOSCockpit.full_only._plugin_config_set",
       "handler_file": "OlivOSCockpit/full_only.py",
@@ -80138,6 +80183,21 @@
         "tests/test_build.py"
       ],
       "verification": "repository_stub_tests; not_live_platform_verification"
+    },
+    "cockpit_plugin_diagnose": {
+      "handler": "OlivOSCockpit.plugin_diagnostics.cockpit_plugin_diagnose",
+      "handler_file": "OlivOSCockpit/plugin_diagnostics.py",
+      "handler_line": 116,
+      "required_permission": "real_account_read",
+      "read_only": true,
+      "profiles": [
+        "full",
+        "lite"
+      ],
+      "tests": [
+        "tests/test_plugin_diagnostics.py"
+      ],
+      "verification": "repository_fixture_tests; not_live_host_verification"
     },
     "cockpit_plugin_file_update": {
       "handler": "OlivOSCockpit.file_write.cockpit_plugin_file_update",
@@ -80175,7 +80235,7 @@
     "cockpit_plugin_loaded_list": {
       "handler": "OlivOSCockpit.read_tools._metadata_spec.<locals>.handle",
       "handler_file": "OlivOSCockpit/read_tools.py",
-      "handler_line": 294,
+      "handler_line": 298,
       "required_permission": null,
       "read_only": true,
       "profiles": [
@@ -80211,7 +80271,7 @@
     "cockpit_plugins": {
       "handler": "OlivOSCockpit.files.cockpit_plugins",
       "handler_file": "OlivOSCockpit/files.py",
-      "handler_line": 243,
+      "handler_line": 323,
       "required_permission": null,
       "read_only": true,
       "profiles": [
@@ -80445,6 +80505,21 @@
         "tests/test_terminal.py"
       ],
       "verification": "repository_stub_tests; not_live_platform_verification"
+    },
+    "cockpit_test_result": {
+      "handler": "OlivOSCockpit.event_trace._result",
+      "handler_file": "OlivOSCockpit/event_trace.py",
+      "handler_line": 195,
+      "required_permission": null,
+      "read_only": true,
+      "profiles": [
+        "full",
+        "lite"
+      ],
+      "tests": [
+        "tests/test_event_trace.py"
+      ],
+      "verification": "repository_fixture_tests; not_live_host_verification"
     },
     "cockpit_user_info": {
       "handler": "OlivOSCockpit.read_tools._read_spec.<locals>.handle",

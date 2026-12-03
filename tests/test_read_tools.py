@@ -239,10 +239,10 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(len(read_tools.READ_TOOLS), 22)
         self.assertEqual(len(read_tools.METADATA_TOOLS), 4)
         names = [tool.name for tool in read_tools.TOOLS]
-        self.assertEqual(len(set(names)), 26)
+        self.assertEqual(len(set(names)), 27)
         self.assertEqual(set(names), {'cockpit_' + row[0] for row in CASES} | {
             'cockpit_send_capabilities', 'cockpit_plugin_loaded_list', 'cockpit_account_type_catalog',
-            'cockpit_accounts_schema', 'cockpit_accounts_validate'})
+            'cockpit_accounts_schema', 'cockpit_accounts_validate', 'cockpit_capabilities'})
         forbidden = {'method', 'module', 'attribute', 'action', 'kwargs', 'params', 'remote', 'flag_log',
                      'url', 'path', 'file', 'payload', 'platform', 'model', 'sdk'}
         for tool in read_tools.TOOLS:
@@ -751,6 +751,94 @@ class MetadataTests(unittest.TestCase):
                     out = spec(name).handler(ctx, args)
                     self.assertTrue(out.is_error)
                     self.assertNotIn('SECRET', json.dumps(out.data))
+
+
+class CapabilityPreflightTests(unittest.TestCase):
+    def setUp(self):
+        self.ctx, self.bot, self.sdk, self.manager = make()
+        self.args = {'bot_hash': self.bot.hash, 'tool': 'cockpit_account_connection_status'}
+        for name, models in (
+                ('onebotV12LinkServerAPI', ['v12']), ('flaskServerAPI', ['napcat']),
+                ('onebotV11HostServerAPI', []), ('onebotV11LinkServerAPI', []),
+                ('milkyAutoServerAPI', ['milky_default'])):
+            setattr(self.sdk, name, SimpleNamespace(gCheckList=models))
+
+    def preflight(self, **changes):
+        return spec('capabilities').handler(self.ctx, {**self.args, **changes})
+
+    def test_static_support_and_permission_without_event_or_query(self):
+        result = self.preflight()
+        self.assertFalse(result.is_error)
+        row = result.data['tools'][0]
+        self.assertEqual(row['tool'], 'cockpit_account_connection_status')
+        self.assertTrue(row['permitted'])
+        self.assertEqual(row['native_methods'], ['get_status'])
+        self.assertEqual(row['reviewed_support'], 'supported')
+        self.assertIsNone(row['api_available'])  # test Event is a factory; preflight never executes it
+        self.assertFalse(row['runtime_verified'])
+        self.assertFalse(result.data['network_probe'])
+        self.assertEqual(result.data['account']['connection'], 'unknown')
+        self.assertEqual(self.sdk.calls, [])
+
+    def test_reviewed_support_stays_unknown_when_evidence_missing(self):
+        for sdk, model, expected in (('onebot', 'v12', 'unsupported'),
+                                     ('onebot', 'new-model', 'unknown'),
+                                     ('telegram_poll', 'default', 'unsupported'),
+                                     ('milky', 'milky_default', 'supported'),
+                                     ('unknown', 'default', 'unknown')):
+            with self.subTest(sdk=sdk, model=model):
+                self.bot.platform.update(sdk=sdk, model=model)
+                self.assertEqual(self.preflight().data['tools'][0]['reviewed_support'], expected)
+        self.bot.platform.update(sdk='onebot', model='napcat')
+        self.sdk.onebotV12LinkServerAPI.gCheckList = object()
+        self.assertEqual(self.preflight().data['tools'][0]['reviewed_support'], 'unknown')
+        self.assertEqual(self.sdk.calls, [])
+
+    def test_api_availability_is_not_adapter_support(self):
+        self.sdk.API.Event = QueryEvent
+        self.bot.platform['model'] = 'new-model'
+        row = self.preflight().data['tools'][0]
+        self.assertTrue(row['api_available'])
+        self.assertEqual(row['reviewed_support'], 'unknown')
+        class ChildEvent(QueryEvent):
+            pass
+        self.sdk.API.Event = ChildEvent
+        self.assertTrue(self.preflight().data['tools'][0]['api_available'])
+        self.assertEqual(self.sdk.calls, [])
+
+    def test_unknown_target_and_account_and_revocation_fail_safely(self):
+        self.assertTrue(self.preflight(tool='not_a_tool').is_error)
+        self.assertTrue(self.preflight(bot_hash='missing').is_error)
+        self.bot.enable = False
+        self.assertTrue(self.preflight().is_error)
+        self.bot.enable = True
+        with patch.object(host, 'unchanged', return_value=False):
+            self.assertTrue(self.preflight().is_error)
+        self.assertEqual(self.sdk.calls, [])
+
+    def test_profile_registry_and_permissions_are_reported_not_guessed(self):
+        from OlivOSCockpit import registry
+        full_tool = next(tool for tool in registry.TOOLS if tool.name == 'cockpit_send')
+        with patch.object(registry, 'TOOLS', (full_tool,)):
+            row = spec('capabilities').handler(self.ctx, {}).data['tools'][0]
+        self.assertFalse(row['permitted'])
+        self.assertFalse(row['read_only'])
+        self.assertEqual(row['required_permission'], 'real_account_write')
+        self.assertEqual(self.sdk.calls, [])
+
+    def test_query_error_reason_preserves_original_error_message(self):
+        self.sdk.responses['get_status'] = None
+        result = spec('account_connection_status').handler(self.ctx, {'bot_hash': self.bot.hash})
+        self.assertTrue(result.is_error)
+        self.assertEqual(result.data['error'], 'Native query unsupported or failed safely')
+        self.assertEqual(result.data['reason'], 'no_native_result')
+        self.assertEqual(result.data['reviewed_support'], 'supported')
+        def fail(*args):
+            raise SystemExit('SECRET')
+        self.sdk.on_query = fail
+        result = spec('account_connection_status').handler(self.ctx, {'bot_hash': self.bot.hash})
+        self.assertEqual(result.data['reason'], 'native_call_failed')
+        self.assertNotIn('SECRET', json.dumps(result.data))
 
 
 if __name__ == '__main__':

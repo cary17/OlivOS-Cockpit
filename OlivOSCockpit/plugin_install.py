@@ -1,4 +1,4 @@
-"""Full 专属：把客户端分块上传的 OPK 写入宿主插件包根。
+"""Full 专属：有界 OPK 上传、只读预检与宿主插件包根受限安装。
 
 上传只保存在有界内存中，单包 ≤ 8 MiB；写入前完整校验归档、清单与同名
 namespace 冲突，再用 O_EXCL 临时文件、fsync 与原子发布落盘。不导入或
@@ -199,7 +199,7 @@ def cockpit_plugin_install(ctx, args):
         _fields(args, ('operation', 'upload_id', 'offset', 'chunk'),
                 ('operation', 'upload_id', 'offset', 'chunk'))
         return _write(ctx, args)
-    if operation == 'commit':
+    if operation in ('validate', 'commit'):
         _fields(args, ('operation', 'upload_id', 'sha256'),
                 ('operation', 'upload_id', 'sha256'))
         return _commit(ctx, args)
@@ -288,9 +288,30 @@ def _commit(ctx, args):
         actual = hashlib.sha256(data).hexdigest()
         if not hmac.compare_digest(actual, digest.lower()):
             raise ToolError('Package SHA-256 does not match the uploaded bytes')
+        if args['operation'] == 'validate':
+            manifest = _validate_package(data, state['namespace'])
+            root = fs.open_package_root(ctx)
+            try:
+                exists = _check_target(root, state)
+            finally:
+                fs.close(root)
+            compatibility = _host_compatibility(ctx, manifest)
+            _session(ctx, upload_id)
+            return Outcome({
+                'operation': 'validate', 'validated': True, 'persisted': False,
+                'upload_retained': True,
+                'filename': state['filename'], 'namespace': state['namespace'],
+                'size': len(data), 'sha256': actual, 'target_exists': exists,
+                'manifest': {key: manifest[key] for key in (
+                    'name', 'namespace', 'version', 'svn', 'compatible_svn',
+                    'priority', 'message_mode', 'support') if key in manifest},
+                'host_compatibility': compatibility,
+                'note': 'Static package and target checks only; plugin code was not executed. '
+                        'Commit rechecks the target before installation',
+            })
         return _install(ctx, state, data, actual)
     finally:
-        if _UPLOAD is state:
+        if args['operation'] == 'commit' and _UPLOAD is state:
             _UPLOAD = None
         _LOCK.release()
 
@@ -549,11 +570,29 @@ def _validate_package(data, requested):
             if namespace != requested:
                 raise ToolError('Manifest namespace does not match the declared namespace')
             _required_manifest(_data)
-            return namespace
+            return _data
     except ToolError:
         raise
     except Exception:
         raise ToolError(_INVALID_PACKAGE) from None
+
+
+def _host_compatibility(ctx, manifest):
+    compatible = host.safe(lambda: ctx.olivos.infoAPI.OlivOS_SVN_Compatible)
+    old = host.safe(lambda: ctx.olivos.infoAPI.OlivOS_SVN_OldCompatible)
+    declared = manifest.get('compatible_svn')
+    if declared is None:
+        declared = host.safe(lambda: ctx.olivos.infoAPI.OlivOS_compatible_svn_default)
+    values = (declared, compatible, old)
+    status = 'unknown'
+    if all(type(value) is int for value in values) and old <= compatible:
+        # 保持加载器的分支顺序；旧兼容阈值相等时仍属于警告分支。
+        status = ('compatible' if declared >= compatible else
+                  'legacy_warning' if declared >= old else 'blocked')
+    return {'status': status,
+            'manifest_compatible_svn': declared if type(declared) is int else None,
+            'host_compatible_svn': compatible if type(compatible) is int else None,
+            'host_old_compatible_svn': old if type(old) is int else None}
 
 
 def _read_app_manifest(dir_fd):
@@ -749,17 +788,22 @@ def _verify(root, filename, fd, digest, size):
         fs.close(target)
 
 
+def _check_target(root, state):
+    _scan_existing(root, state['filename'], state['namespace'])
+    exists = _target_exists(root, state['filename'])
+    if exists:
+        _target_namespace(root, state['filename'], state['namespace'])
+    fs.authorize_rel(root, state['filename'], write=True)
+    return exists
+
+
 def _install(ctx, state, data, digest):
     _validate_package(data, state['namespace'])
     root = fs.open_package_root(ctx)
     temp = None
     temp_fd = None
     try:
-        _scan_existing(root, state['filename'], state['namespace'])
-        initial_exists = _target_exists(root, state['filename'])
-        if initial_exists:
-            _target_namespace(root, state['filename'], state['namespace'])
-        fs.authorize_rel(root, state['filename'], write=True)
+        initial_exists = _check_target(root, state)
         temp, temp_fd = _temp_file(root)
         try:
             _write_temp(root, temp, temp_fd, data)
@@ -811,6 +855,9 @@ TOOLS = (
         'cockpit_plugin_install',
         'Upload and atomically install one OPK into the host plugin package root. '
         'Use begin, sequential write chunks, then commit with the complete-package SHA-256. '
+        'Optional validate checks the uploaded package and target without writing or consuming '
+        'the upload; validation failures also retain it until cancel, expiry or revocation. '
+        'Validation reports host compatibility when known, not runtime health. '
         'One bounded in-memory upload at a time (8 MiB, 512 KiB chunks, 5 minute fixed expiry). '
         'The archive, manifest namespace, entry names and paths, required root files and duplicate '
         'namespace/source are validated without extracting, importing or executing anything. '
@@ -819,7 +866,7 @@ TOOLS = (
         'Requires Full write plus the plugin install switch. The loader must restart before the '
         'package is used.',
         object_schema({
-            'operation': {'type': 'string', 'enum': ['begin', 'write', 'commit', 'cancel']},
+            'operation': {'type': 'string', 'enum': ['begin', 'write', 'validate', 'commit', 'cancel']},
             'filename': {'type': 'string', 'minLength': 1, 'maxLength': 255},
             'namespace': {'type': 'string', 'minLength': 1, 'maxLength': 64},
             'size': {'type': 'integer', 'minimum': 1, 'maximum': MAX_OPK},

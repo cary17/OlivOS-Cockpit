@@ -10,7 +10,7 @@
 
 | 工具 | 参数 | 行为与边界 |
 |---|---|---|
-| `cockpit_plugin_install` | 每个请求必填 `operation`（begin/write/commit/cancel）+ 该动作字段 | 单包 ≤8 MiB；原始分块 ≤512 KiB（base64 ≤699052 字符）；全局至多 1 个待上传，固定 5 分钟过期，绑定 owner 与配置代次 |
+| `cockpit_plugin_install` | 每个请求必填 `operation`（begin/write/validate/commit/cancel）+ 该动作字段 | 单包 ≤8 MiB；原始分块 ≤512 KiB（base64 ≤699052 字符）；全局至多 1 个待上传，固定 5 分钟过期，绑定 owner 与配置代次 |
 
 1. `begin` 传 `filename`、`namespace`、`size` 取得 `upload_id`；按已接收字节数设置 `offset` 依次 `write` 传 `upload_id`、`offset` 与严格 base64 `chunk`；`commit` 传 `upload_id` 与**新完整包** 64 位十六进制 `sha256`；放弃时 `cancel` 传 `upload_id`。
 2. 包来源二选一：
@@ -18,8 +18,9 @@
    - 本地源码：客户端自行打包 ZIP，根部直接放插件目录内容（`app.json`、`__init__.py`、`main.py` 及 `resources` 等），无外层文件夹；`app.json` UTF-8 无 BOM，核对必填 `name`、`priority`、`support` 与确认的 `namespace`。不导入或执行被安装源码/构建脚本；排除本地密钥、VCS、缓存、虚拟环境和构建产物。缺必填字段或 `support` 无效时拒绝，旧包不变。
 3. **同 namespace 覆盖是明确允许的正常操作**：不要求旧包 SHA-256、旧内容修订门槛或 force 开关。旧包可能丢失；有外部写入方先请用户协调，不承诺跨进程 CAS。
 4. 上传边界：到期、被撤销或被取消会关闭上传；同 owner 的 offset/base64/超限写入错误可能保留上传，按原 offset 续传或同 owner `cancel` 后重新 `begin`；其他 owner 的请求不清除持有者上传。
-5. `commit` 校验：`sha256` 必须是新完整包摘要，服务端据此校验上传字节与最终落盘内容，不匹配拒绝；成功返回同一 SHA 供核验。通过会话/归属校验的 commit 消费上传（含安装失败）；外层 schema/参数/会话校验阶段即被拒的 commit 可能保留。**结果不确定（超时/断线/核验失败）时不重放 commit 或重新上传**：先读安装元数据与日志判断状态，再取得新授权；返回的 SHA 不构成重放授权。
-6. 上传只持久化并校验，**不自动重载或启用插件**；持久化/返回 SHA 不等于已加载。结构校验不是沙箱：包内代码在后续加载（含自动或外部触发的重启）时以宿主进程权限执行，只安装用户确认可信的包。
+5. 安装前可 `validate` 传同一 `upload_id` 和新包完整 `sha256`：只预检结构、目标和兼容声明，不落盘、不加载、不执行源码。返回 `validated=true/persisted=false/upload_retained=true` 不等于可运行；兼容状态 blocked/unknown 要报告。普通预检失败也保留上传且不延长期限，成功后仍需已授权 `commit` 并重新校验，预检不能代替安装授权。
+6. `commit` 校验：`sha256` 必须是新完整包摘要，服务端据此校验上传字节与最终落盘内容，不匹配拒绝；成功返回同一 SHA 供核验。通过会话/归属校验的 commit 消费上传（含安装失败）；外层 schema/参数/会话校验阶段即被拒的 commit 可能保留。**结果不确定（超时/断线/核验失败）时不重放 commit 或重新上传**：先读安装元数据与日志判断状态，再取得新授权；返回的 SHA 不构成重放授权。
+7. 提交只持久化并校验，**不自动重载或启用插件**；持久化/返回 SHA 不等于已加载。结构校验不是沙箱：包内代码在后续加载（含自动或外部触发的重启）时以宿主进程权限执行，只安装用户确认可信的包。
 
 ## 删除
 

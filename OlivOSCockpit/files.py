@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 
 from . import fs, host, redaction
-from .contracts import (MAX_FILE, MAX_LOG_LINES, MAX_LOG_SCAN, MAX_MANIFEST,
+from .contracts import (MAX_ENTRIES, MAX_FILE, MAX_LOG_LINES, MAX_LOG_SCAN, MAX_MANIFEST,
                         MAX_OPK, MAX_RESPONSE, Outcome, ToolError, ToolSpec, check_json_budget,
                         failure, object_schema)
 
@@ -131,7 +131,15 @@ def _cursor_state(token, namespace, path, generation):
         raise ToolError('Invalid or expired read cursor')
     return state
 MANIFEST_FIELDS = ('name', 'namespace', 'version', 'svn', 'info', 'author',
-                   'compatible_svn', 'priority')
+                   'compatible_svn', 'priority', 'message_mode')
+DECLARATION_FIELDS = {
+    'support': ('sdk', 'platform', 'model'),
+    'menu_config': ('title', 'event'),
+    'webui_config': ('title', 'type', 'path', 'url'),
+}
+MAX_PACKAGE_DEPTH = 10
+MAX_DECLARATIONS = 64
+MAX_DECLARATION_TEXT = 1024
 REAL_ACCOUNT_READ = 'real_account_read'
 
 
@@ -218,7 +226,79 @@ def _manifest(raw):
         elif type(value) is list and len(value) <= 64 and all(
                 type(item) in (str, int, bool) for item in value):
             result[key] = list(value)
+    result.update(_declarations(data))
     return result
+
+
+def _declarations(data):
+    result = {}
+    for key, fields in DECLARATION_FIELDS.items():
+        value = data.get(key)
+        if value is None and key in data:
+            result[key] = None
+        elif (type(value) is list and len(value) <= MAX_DECLARATIONS
+              and all(type(item) is dict for item in value)):
+            projected = []
+            valid = True
+            for item in value:
+                row = {}
+                for field in fields:
+                    part = item.get(field)
+                    if type(part) is str and len(part) <= MAX_DECLARATION_TEXT:
+                        row[field] = part
+                    elif field in item:
+                        valid = False
+                projected.append(row)
+            if valid:
+                result[key] = projected
+    return result
+
+
+def _package_entries(app_fd):
+    """按宿主布局发现包；全树共享目录条目预算，不遍历已识别插件的资源目录。"""
+    found = []
+    remaining = MAX_ENTRIES
+    incomplete = False
+
+    def walk(fd, path, depth):
+        nonlocal remaining, incomplete
+        if remaining <= 0:
+            incomplete = True
+            return
+        entries, more, blocked = fs.scan_dir(fd, remaining)
+        remaining -= len(entries) + blocked
+        incomplete = incomplete or bool(blocked)
+        if any(entry['name'] == 'app.json' and entry['type'] == 'file' for entry in entries):
+            info = fs.fstat(fd)
+            found.append({'name': path or '.', 'type': 'dir', 'mtime': info.st_mtime})
+            return
+        incomplete = incomplete or more
+        for entry in entries:
+            if entry['name'].startswith('.'):
+                continue
+            rel = path + '/' + entry['name'] if path else entry['name']
+            if entry['type'] == 'file' and entry['name'].endswith('.opk'):
+                found.append(dict(entry, name=rel))
+            elif entry['type'] == 'dir':
+                if depth >= MAX_PACKAGE_DEPTH:
+                    incomplete = True
+                    continue
+                try:
+                    child, kind = fs.open_rel(fd, entry['name'])
+                except ToolError:
+                    incomplete = True
+                    continue
+                try:
+                    if kind == 'dir':
+                        walk(child, rel, depth + 1)
+                    else:
+                        incomplete = True
+                finally:
+                    fs.close(child)
+            elif entry['type'] in ('link', 'other'):
+                incomplete = True
+    walk(app_fd, '', 0)
+    return found, incomplete
 
 
 def _scan_manifest(app_fd, entry, remaining):
@@ -243,24 +323,14 @@ def _scan_manifest(app_fd, entry, remaining):
 def cockpit_plugins(ctx, args):
     app_fd = fs.open_package_root(ctx)
     try:
-        entries, more = fs.list_dir(app_fd)
+        entries, more = _package_entries(app_fd)
         items = []
         used = 0
         remaining = [MAX_META_SCAN_BYTES]
         for entry in entries:
-            if entry['type'] not in ('file', 'dir'):
-                continue
-            if entry['type'] == 'file' and not entry['name'].endswith('.opk'):
-                continue
-            if entry['type'] == 'dir':
-                try:
-                    check_fd, kind = fs.open_rel(app_fd, entry['name'] + '/app.json')
-                except ToolError:
-                    continue
-                fs.close(check_fd)
-                if kind != 'file':
-                    continue
-            record = {'filename': entry['name']}
+            record = {'filename': entry['name'].rsplit('/', 1)[-1]}
+            if '/' in entry['name'] or entry['name'] == '.':
+                record['package_path'] = entry['name']
             if entry['type'] == 'file' and entry['size'] > MAX_OPK:
                 record['error'] = 'Package too large'
             else:
@@ -429,7 +499,7 @@ def cockpit_data(ctx, args):
 
 
 def _find_manifest(app_fd, namespace):
-    entries, truncated = fs.list_dir(app_fd)
+    entries, truncated = _package_entries(app_fd)
     found = []
     remaining = [MAX_META_SCAN_BYTES]
     for entry in entries:
@@ -444,7 +514,8 @@ def _find_manifest(app_fd, namespace):
         except ToolError:
             continue
         if manifest.get('namespace') == namespace:
-            record = {'filename': entry['name'], 'manifest': manifest}
+            record = {'filename': entry['name'].rsplit('/', 1)[-1],
+                      'package_path': entry['name'], 'manifest': manifest}
             if package is not None:
                 record.update(size=len(package), sha256=hashlib.sha256(package).hexdigest())
             found.append(record)
@@ -458,14 +529,20 @@ def _find_manifest(app_fd, namespace):
 def cockpit_meta(ctx, args):
     namespace = args.get('namespace')
     filename = args.get('filename')
-    if (namespace is None) == (filename is None):
-        raise ToolError('Specify exactly one of namespace or filename')
+    package_path = args.get('package_path')
+    if sum(value is not None for value in (namespace, filename, package_path)) != 1:
+        raise ToolError('Specify exactly one of namespace, filename or package_path')
     if namespace is not None:
         namespace = _check_namespace(namespace)
-    if filename is not None and (type(filename) is not str or not filename
-                                 or '/' in filename or '\\' in filename
-                                 or '\x00' in filename or filename in ('.', '..')):
-        raise ToolError('Invalid package filename')
+    if filename is not None:
+        fs._component(filename)
+    if package_path is not None:
+        if type(package_path) is not str or not package_path:
+            raise ToolError('Invalid package path')
+        _check_rel(package_path)
+        filename = package_path.rsplit('/', 1)[-1]
+    else:
+        package_path = filename
     app_fd = fs.open_package_root(ctx)
     try:
         if namespace is not None:
@@ -475,14 +552,14 @@ def cockpit_meta(ctx, args):
             if len(found) > 1:
                 raise ToolError('Multiple packages match the namespace; specify filename')
             return Outcome(found[0])
-        record = {'filename': filename}
-        if filename.endswith('.opk'):
-            package = fs.read_package(app_fd, filename)
+        record = {'filename': filename, 'package_path': package_path}
+        if package_path.endswith('.opk'):
+            package = fs.read_package(app_fd, package_path)
             raw = fs.package_manifest(package)
             # 与本次读取同源的整包摘要，供安装结果核验；不是覆盖前内容闸门。
             record.update(size=len(package), sha256=hashlib.sha256(package).hexdigest())
         else:
-            raw = _read_manifest(app_fd, filename + '/app.json')
+            raw = _read_manifest(app_fd, package_path + '/app.json')
         record['manifest'] = _manifest(raw)
         return Outcome(record)
     finally:
@@ -492,7 +569,7 @@ def cockpit_meta(ctx, args):
 TOOLS = (
     ToolSpec(
         'cockpit_plugins',
-        'List installed plugin packages with app.json metadata (read-only, no imports)',
+        'List installed packages recursively within entry/depth budgets, with app.json metadata and safe package_path (no imports)',
         object_schema(),
         cockpit_plugins,
     ),
@@ -522,10 +599,11 @@ TOOLS = (
     ),
     ToolSpec(
         'cockpit_meta',
-        'Read app.json metadata from an OPK or unpacked plugin directory',
+        'Read app.json metadata by exactly one of namespace, top-level filename, or safe relative package_path',
         object_schema({
             'namespace': {'type': 'string', 'maxLength': 128},
             'filename': {'type': 'string', 'maxLength': 255},
+            'package_path': {'type': 'string', 'minLength': 1, 'maxLength': 1024},
         }),
         cockpit_meta,
     ),

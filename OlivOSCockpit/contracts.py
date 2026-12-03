@@ -95,6 +95,7 @@ class Context:
     request_generation: int | None = field(default=None, compare=False, repr=False)
     request_deadline: float | None = field(default=None, compare=False, repr=False)
     request_abandoned: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
+    runtime_diagnostics: Callable[[], dict] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass

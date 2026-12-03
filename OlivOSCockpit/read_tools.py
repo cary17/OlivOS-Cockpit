@@ -215,7 +215,11 @@ def _read_spec(name, methods, parameters, required):
                 return failure('Configuration changed before native query')
             raw = host.safe(lambda: method(*values, flag_log=False, remote=False))
             if raw is None or raw is host.MISSING:
-                return failure('Native query unsupported or failed safely')
+                support = (_status_support(ctx.olivos, identity[2])
+                           if method_name in ('get_status', 'get_version_info') else 'unknown')
+                return Outcome({'error': 'Native query unsupported or failed safely',
+                                'reason': 'native_call_failed' if raw is host.MISSING else 'no_native_result',
+                                'reviewed_support': support}, is_error=True)
             if host.safe(lambda: _bound(ctx, event, bot, identity)) is not True:
                 return failure('Account binding changed during query')
             clean = host.safe(lambda: copier.value(raw, depth=1 if len(methods) > 1 else 0))
@@ -324,4 +328,100 @@ METADATA_TOOLS = (
                                    'description': 'One account object; unknown fields are validated too.'},
                    }, ('account',))),
 )
-TOOLS = READ_TOOLS + METADATA_TOOLS
+# 预检只投影静态注册表与宿主声明；不构造 Event 或触发原生查询。
+_QUERY_METHODS = {'cockpit_' + name: methods for name, methods, _, _ in _QUERIES}
+_STATUS_REGISTRIES = ('onebotV12LinkServerAPI', 'flaskServerAPI',
+                      'onebotV11HostServerAPI', 'onebotV11LinkServerAPI')
+
+
+def _registry_contains(olivos, module_name, model):
+    module = (host._fields(olivos) or {}).get(module_name)
+    values = (host._fields(module) or {}).get('gCheckList')
+    if type(values) not in (list, tuple) or len(values) > MAX_ENTRIES:
+        return None
+    if any(type(item) is not str or len(item) > MAX_ID for item in values):
+        return None
+    return model in values
+
+
+def _status_support(olivos, triple):
+    sdk, _platform, model = triple
+    if sdk == 'onebot':
+        for index, module_name in enumerate(_STATUS_REGISTRIES):
+            found = _registry_contains(olivos, module_name, model)
+            if found is None:
+                return 'unknown'
+            if found:
+                return 'unsupported' if index == 0 else 'supported'
+        return 'unknown'
+    if sdk == 'milky':
+        found = _registry_contains(olivos, 'milkyAutoServerAPI', model)
+        return 'supported' if found else ('unknown' if found is None else 'unsupported')
+    if sdk == 'telegram_poll':
+        return 'unsupported'
+    return 'unknown'
+
+
+def _capabilities(ctx, args):
+    if not host.allowed(ctx, PERMISSION) or not _policy_ready(ctx):
+        return failure('Reading real configured accounts is not permitted')
+    validate_arguments(CAPABILITIES_TOOL, args)
+    # 打包后的 registry 是当前档位的固定注册表，不导入其他 OPK。
+    from . import registry
+    selected = args.get('tool')
+    specs = tuple(spec for spec in registry.TOOLS if selected is None or spec.name == selected)
+    if selected is not None and not specs:
+        return failure('Unknown tool')
+    if len(specs) > MAX_ENTRIES:
+        return failure('Tool capability inventory exceeds a limit')
+    account = None
+    triple = None
+    if 'bot_hash' in args:
+        bots = host.bot_info_dict(ctx.proc)
+        if bots is None or len(bots) > MAX_ENTRIES:
+            return failure('Configured account mapping unavailable or exceeds a limit')
+        identity = _identity(bots.get(args['bot_hash']))
+        if identity is None or identity[0] != args['bot_hash']:
+            return failure('Configured account unavailable')
+        triple = identity[2]
+        account = {'hash': identity[0], 'platform': dict(zip(('sdk', 'platform', 'model'), triple)),
+                   'connection': 'unknown'}
+    api = (host._fields(ctx.olivos) or {}).get('API')
+    event_class = (host._fields(api) or {}).get('Event')
+    event_bases = type.__getattribute__(event_class, '__mro__') if type(event_class) is type else ()
+    method_tables = ([type.__getattribute__(base, '__dict__') for base in event_bases]
+                     if 0 < len(event_bases) <= MAX_DEPTH else None)
+    rows = []
+    for spec in specs:
+        methods = _QUERY_METHODS.get(spec.name, ())
+        permission = spec.required_permission or spec.capability
+        supported = 'unknown'
+        if triple is not None and spec.name in ('cockpit_account_connection_status', 'cockpit_protocol_version'):
+            supported = _status_support(ctx.olivos, triple)
+        rows.append({
+            'tool': spec.name, 'read_only': spec.read_only, 'required_permission': permission,
+            'permitted': permission is None or host.allowed(ctx, permission),
+            'native_methods': list(methods),
+            'api_available': (all(callable(next((table[name] for table in method_tables if name in table), None))
+                                  for name in methods) if methods and method_tables is not None else None),
+            'reviewed_support': supported,
+            'runtime_verified': False,
+        })
+    if not host.allowed(ctx, PERMISSION) or not host.unchanged(ctx):
+        return failure('Configuration changed before capability preflight')
+    return Outcome({'profile': ctx.permission_mode, 'account': account, 'tools': rows,
+                    'network_probe': False, 'source': 'static_registry_and_host_declarations',
+                    'reviewed_source': 'c6a99fc2a3b4cc7dd1ea8e7b6fe762b7bee7c7d4'})
+
+
+CAPABILITIES_TOOL = ToolSpec(
+    'cockpit_capabilities',
+    'Preflight published tool permissions and native account capability declarations without '
+    'constructing events, contacting adapters or sending messages. Reviewed support is static '
+    'evidence, not runtime verification or an online check; unknown stays unknown. Requires real_account_read.',
+    object_schema({'bot_hash': _ID,
+                   'tool': {'type': 'string', 'minLength': 1, 'maxLength': 128}}),
+    _capabilities, required_permission=PERMISSION,
+)
+PREFLIGHT_TOOLS = (CAPABILITIES_TOOL,)
+TOOLS = READ_TOOLS + METADATA_TOOLS + PREFLIGHT_TOOLS

@@ -31,13 +31,13 @@ metadata:
 
 | 任务 | 参考与入口顺序 |
 |---|---|
-| 总览、安装/加载状态、日志、原始事件、底层 proc_get、平台/端口错误解读 | [diagnostics.md](references/diagnostics.md)：status → 加载清单 → 少量日志 → 必要时少量 raw |
+| 总览、加载/路由/菜单声明诊断、日志检索、原始事件、平台/端口错误 | [diagnostics.md](references/diagnostics.md)：status → 目标插件诊断 → 少量日志或检索 → 必要时 raw |
 | 账号字典、存档读取、存档受限更新、账号类型/校验 | [accounts.md](references/accounts.md) |
-| 原生查询：好友/群/成员/消息/主机/协议版本/发送能力 | [native-queries.md](references/native-queries.md)：单个目标按需查询，不扇出 |
+| 工具/适配器能力预检、原生好友/群/成员/消息/主机查询 | [native-queries.md](references/native-queries.md)：单个目标按需查询，不扇出 |
 | 读插件数据与续读、改其他插件配置文件/配置数据库 | [plugin-data.md](references/plugin-data.md)：list → read → 游标续读 |
 | 发送真实消息（通用与各适配器专用） | [send.md](references/send.md) |
-| 虚拟终端测试输入、入站拦截规则 | [terminal.md](references/terminal.md) |
-| 安装/覆盖/删除第三方 OPK、插件优先级覆盖、整加载器重载 | [opk-admin.md](references/opk-admin.md) |
+| 虚拟终端测试输入与处理证据、入站拦截规则 | [terminal.md](references/terminal.md) |
+| 预检/安装/覆盖/删除第三方 OPK、插件优先级覆盖、整加载器重载 | [opk-admin.md](references/opk-admin.md) |
 | 查 Cockpit 版本、更新、显式切换 Full / Lite 或回退 | [self-update.md](references/self-update.md) |
 
 排障时区分证据层：磁盘安装元数据、当前加载状态、账号存档、加载器账号字典、SDK 查询与事件快照不是同一个原子状态；两次独立调用的差异不能直接归因于宿主重建或插件故障。

@@ -24,6 +24,16 @@
 
 ## 2. 工具行为细节
 
+### 插件开发诊断
+
+`cockpit_plugin_diagnose(namespace, bot_hash?)` 在 Full/Lite 中沿用 `real_account_read`，关联磁盘包、运行清单、版本差异、重复 namespace 和宿主兼容阈值。`loaded` 仅表示加载器登记；宿主可能在 `init` 失败后保留记录，因此 `init_health` 固定为 `unknown`。它不执行目标插件代码，也不把版本一致等同于包字节一致。
+
+`cockpit_plugins` 按宿主分组目录布局递归发现，最多 10 层、全树 500 条目录项，仍受累计 64 MiB 源读取预算约束；超限或无法安全扫描会标记截断。清单元数据增加有界 `support`、`message_mode`、`menu_config`、`webui_config` 声明。嵌套记录提供包根内相对 `package_path`；`cockpit_meta` 的 `namespace`、顶层 `filename`、`package_path` 三选一。扫描不完整时拒绝 namespace 唯一性结论。安装和删除仍只操作顶层包，不得把嵌套路径剥成 basename 后当作同一目标。
+
+指定 `bot_hash` 时诊断按已核实的宿主分支解释 `support` 三维匹配及实际调用顺序，提醒前序插件可能阻断；匹配不证明回调成功。只读检查现存类字典的回调声明，不执行 descriptor。菜单与 WebUI 只显示声明，不证明资源齐全、认证可用或页面可运行，不提供任意菜单调用。该固定 Release 没有可复用的插件通用 scheduler，工具不伪造任务列表或启停能力。
+
+`cockpit_capabilities(bot_hash?, tool?)` 只读预检当前档位工具的权限、读写属性与有限原生方法是否存在；对状态／版本查询按固定宿主适配器分支给出 `supported`、`unsupported` 或 `unknown`，`runtime_verified` 恒为 false。不构造事件、不探测网络或发送消息，也不据账号字典成员判断在线。真实查询无结果与调用异常保持原错误文案，分别补充 `no_native_result` 与 `native_call_failed` 原因；静态支持不替代运行调用。
+
 ### 已加载插件详情（cockpit_plugin_loaded_list）
 
 保留原有 `namespaces`、`count`、`truncated`，追加 `plugins`、`details_available` 与 `details_truncated`。原 `truncated` 仍只描述名称清单；详情达到独立预算时，`plugins` 可能只覆盖清单前部，以 `details_truncated: true` 标记，不改变名称清单和计数。
@@ -113,7 +123,8 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 
 动作与边界：
 
-- 每个请求用必填 `operation` 选择 `begin` / `write` / `commit` / `cancel`，分步接收一个完整包。`begin` 必填 `filename`（纯 `.opk` 文件名，1..255 字符；拒绝 Cockpit/OlivOS 包）、`namespace`（1..64 安全 ASCII Python 标识符，须与根 `app.json` 一致；拒绝 Cockpit/OlivOS namespace）与 `size`（1..8388608），返回 `upload_id`、`offset: 0`、`max_chunk_bytes: 524288` 与 `expires_in_seconds: 300`；`write` 必填 `upload_id`、`offset`（须等于已接收字节数）与严格 base64 的 `chunk`（解码后 1..524288 字节，编码 ≤699052 字符）；`commit` 必填 `upload_id` 与 `sha256`；`cancel` 必填 `upload_id`。单包 ≤8 MiB。全局同时最多一个待上传包，固定 5 分钟过期，并绑定请求 owner 与配置代次。过期、撤销或 `cancel` 会关闭候选；同 owner 的 offset/base64/超限等写入参数错误可能保留原上传，应从原 offset 续传或同 owner `cancel` 后重新 `begin`；其他 owner 的请求只被拒绝，不清除持有者的上传；撤权或归属/代次变化由监督 tick 清除。通过会话与归属校验的 `commit` 会消费该上传（含安装失败）；在外层 schema、参数格式或会话校验阶段即被拒绝的 `commit` 可能保留。结果不确定（超时/断线/核验失败）时不重放。
+- 每个请求用必填 `operation` 选择 `begin` / `write` / `validate` / `commit` / `cancel`，分步接收一个完整包。`begin` 必填 `filename`（纯 `.opk` 文件名，1..255 字符；拒绝 Cockpit/OlivOS 包）、`namespace`（1..64 安全 ASCII Python 标识符，须与根 `app.json` 一致；拒绝 Cockpit/OlivOS namespace）与 `size`（1..8388608），返回 `upload_id`、`offset: 0`、`max_chunk_bytes: 524288` 与 `expires_in_seconds: 300`；`write` 必填 `upload_id`、`offset`（须等于已接收字节数）与严格 base64 的 `chunk`（解码后 1..524288 字节，编码 ≤699052 字符）；`commit` 必填 `upload_id` 与 `sha256`；`cancel` 必填 `upload_id`。单包 ≤8 MiB。全局同时最多一个待上传包，固定 5 分钟过期，并绑定请求 owner 与配置代次。过期、撤销或 `cancel` 会关闭候选；同 owner 的 offset/base64/超限等写入参数错误可能保留原上传，应从原 offset 续传或同 owner `cancel` 后重新 `begin`；其他 owner 的请求只被拒绝，不清除持有者的上传；撤权或归属/代次变化由监督 tick 清除。通过会话与归属校验的 `commit` 会消费该上传（含安装失败）；在外层 schema、参数格式或会话校验阶段即被拒绝的 `commit` 可能保留。结果不确定（超时/断线/核验失败）时不重放。
+- 可先对完整上传调用 `validate(upload_id, sha256)`：复用包结构、目标与 namespace 检查，不写包、不建目录、不执行源码、不重载。返回 `validated: true`、`persisted: false`、`upload_retained: true`、清单与 `host_compatibility`（`compatible` / `legacy_warning` / `blocked` / `unknown`）；`validated` 不代表兼容或运行验收。预检与普通校验失败都保留上传，期限不延长，仍受过期、归属和撤权约束；成功后可用同一上传 `commit`，提交会重新检查。它沿用安装的双授权，工具整体仍为写工具。
 - 服务端目标根是宿主 `OlivOS.pluginAPI.plugin_path`，相对初始化上下文根解析；MCP 请求不能传任意绝对路径、扩根或访问控制目录。支持新 `namespace` 安装和**同 namespace 覆盖**；拒绝路径外目标、宿主源码、本插件控制数据与 Cockpit 自身包。
 - 同 namespace 覆盖**明确允许，不需要 `expected_sha256`、旧包 SHA-256、替代的旧内容修订门槛或 force 开关**（这里的 `expected_sha256` 指旧内容前提；`commit.sha256` 是本次新包摘要，见下）。旧包可能因此被替换丢失；多个外部写入方应由使用者协调，服务端不保证跨进程 compare-and-swap。普通文件与账号存档更新的 `expected_sha256` 规则不受影响。
 - `commit` 必须携带客户端计算的本次**新包**完整 SHA-256（64 位十六进制），服务端用它核对上传字节并在落盘后核验最终内容，不匹配即拒绝；成功结果返回同一新包 SHA-256、`persisted`、`durability`、`replaced` 与 `loaded: false` 供结果核验。该要求只针对新包，不是旧包前提。提交前还校验 ZIP 结构、目标身份与边界，通过后才持久化。新包清单必须提供与请求精确匹配的 `namespace`、非空 `name`、整数 `priority` 和 `support` 数组；每个支持项必须提供 `sdk`、`platform`、`model` 字符串。
@@ -144,6 +155,8 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 ### 插件配置数据库（cockpit_plugin_config_set）
 
 经宿主现有 `set_config(..., pkl=False)` 写入配置数据库。仅支持无损 SQLite/JSON 标量（null、布尔、63-bit 范围整数、有限浮点和 ≤64 KiB 字符串），不接收列表/字典、SQL、pickle 或文件路径。写前通过宿主 API 读取原生值，拒绝覆盖存储为二进制的现有值，也不尝试解码；读取失败时不写。自身 namespace 永久拒绝，已知数据库路径也必须通过路径策略；预检不能给宿主内部数据库连接增加目录 fd 级竞态保护，也不能与其他写入者原子协调。
+
+`cockpit_plugin_config_get(namespace, key, scope="basic")` 是两版共享的受限读取入口，沿用真实读权限。只查宿主已缓存的精确 basic 键，返回 `source: "host_cache"`、`cache_hit`、`value_available` 与 `persistence: "unknown"`；合法标量放在保留原键名的 `entry` 中参与统一字段脱敏。缓存未命中不表示磁盘键不存在，二进制或超限值不返回。读取前检查数据库路径策略，不打开 SQLite、不调用无界 `get_config`，不解码 pickle；不提供用户／群作用域或任意 SQL。缓存可见值不证明已持久化或业务已应用。
 
 ### 账号存档（cockpit_accounts_config / cockpit_accounts_update）
 
@@ -192,7 +205,7 @@ Cockpit 的发现与维护全部只读：
 - 没有任何合格账号时明确停用：`debug_terminal` 返回可操作的固定错误（提示创建账号并重启宿主），`cockpit_terminal_input` 安全失败，其余只读工具不受影响；tick 持续重试，账号出现后自动发现，无需改配置。
 - 候选发布前重新核验完整账号资格。账号字典在两次观察之间被替换或清空时，`status` 会把失效写回状态并触发下一周期重选；状态校验、错误写回与选择发布共用同一私有锁，旧查询不能把错误写到已经发布的新选择上。不缓存旧 hash 冒充当前数据。
 
-`cockpit_terminal_input` 固定使用当前选中账号：必填 `message`（UTF-8 ≤64 KiB），可选 `user_id`（默认 `-1`）、`group_id`（省略为私聊）。开始与提交前都复核对象身份/hash/平台/enable/ID/当前选择；消息包与 SDK 事件在私有提交临界区外构造，构造后核对 `base_info.self_id` 绑定捕获目标（覆盖构造期间 ID 被替换又还原的 ABA），最终用短小的 Cockpit 私有临界区协调"选择未切换、活映射/对象/ID、配置代次复核、非阻塞 put"。该锁只协调本插件自己的窗口，不代表宿主或第三方参与同步；竞争可安全失败并等下一周期。消息按宿主原生路径投入当前加载器的 `rx_queue`；`queued: true` 只表示已入队，`processing` 恒为 `unknown`。队列满、代次变化、API 缺失或 SDK 异常返回 `isError`。本插件不捕获或返回插件回复，`cockpit_log` 也不是与单次输入关联的回复。
+`cockpit_terminal_input` 固定使用当前选中账号：必填 `message`（UTF-8 ≤64 KiB），可选 `user_id`（默认 `-1`）、`group_id`（省略为私聊）。开始与提交前都复核对象身份/hash/平台/enable/ID/当前选择；消息包与 SDK 事件在私有提交临界区外构造，构造后核对 `base_info.self_id` 绑定捕获目标（覆盖构造期间 ID 被替换又还原的 ABA），最终用短小的 Cockpit 私有临界区协调"选择未切换、活映射/对象/ID、配置代次复核、非阻塞 put"。该锁只协调本插件自己的窗口，不代表宿主或第三方参与同步；竞争可安全失败并等下一周期。消息按宿主原生路径投入当前加载器的 `rx_queue`；`queued: true` 只表示已入队，`processing` 恒为 `unknown`。队列满、代次变化、API 缺失或 SDK 异常返回 `isError`。回执可附带 `test_id`，随后用 `cockpit_test_result(test_id)` 查询这次 Cockpit 终端输入的排队、进入加载器与返回／抛出状态及耗时；省略 ID 时最多返回最近 8 条。只保留当前选中终端账号、对象身份与配置代次仍有效的证据，缓存最多 32 条、256 KiB、5 分钟，卸载观察器清空。观察失败不影响原宿主调用，钩子未就绪时明确显示不可观察。`loader_returned` 不表示回调成功；宿主内部可能已吞异常或阻断。逐插件轨迹、真实回复捕获与输出归属没有安全绑定，结果明确为 unavailable/unsupported。两版查询自身调试终端证据均无需真实读权限，不能用来观察任意真实账号。本插件不捕获或返回插件回复，`cockpit_log` 也不是与单次输入关联的回复。
 
 **虚拟终端不是沙箱**：被触发的插件仍可能写真实文件/数据库、访问网络或通过其他已配置账号产生副作用。
 
@@ -227,6 +240,10 @@ Cockpit 的发现与维护全部只读：
 
 ### 日志与客户端活动
 
+`cockpit_log_search` 是共享的真实读工具：`operation: "list"` 列出允许日志的 basename、大小与修改时间；`operation: "search"` 指定精确 `.log` 的 `filename`，接受字面 `query`、`namespace`、`level`，先过滤再按 `limit`（默认 100，最多 2000）返回，`context_lines` 为 0..5（默认 2）。首版检索要求完整文件 ≤1 MiB，先按同一配置清洗完整源，再从干净视图选取结果，避免跨行凭据或 PEM 因截片漏洗；过大文件明确拒绝，可用旧 `cockpit_log` 有界尾读或维护者离线检索。行号指干净视图，不保证与原始磁盘行号一致。结果正文预算为 128 KiB，签名 `next_cursor` 可顺序续读，固定 5 分钟，文件修订、查询条件、配置代次或清洗上下文变化即拒绝；不缓存正文。游标仍受普通输出字段规则，若被改写不能绕过脱敏续读。
+
+`cockpit_status.service` 提供本服务 uptime、HTTP/worker 在途和上限、等待超时或取消后仍在运行的数量，以及容量拒绝／放弃等待累计数。计数包含查询自身，最多 64-bit 正整数，服务重建后重置；它不是宿主全部进程的健康检查，也没有强停调用能力。
+
 - 日志沿用 OlivOS 宿主渠道。`config.*` 区分正常确认与需要处理的配置故障；正常确认时仍先撤权，但不报 WARN。同一配置故障持续存在时不重复记录。`service.*` 说明监听或启动在哪一步失败；例如 `service.bind_permission` 应检查宿主权限，`service.dependency_unavailable` 应核实宿主是否能导入 `aiohttp`。端口回退成功与正常绑定一样记录实际端点（INFO）。
 - 传统 MCP：`client.legacy_established` 表示服务器写出了 `initialize` 响应，不表示客户端已收到。`client.legacy_invalidated` 汇总过期、容量淘汰、配置未就绪或服务停止导致的失效。`client.legacy_closed` 单独记录客户端通过 `DELETE /mcp` 主动终止会话；这不等于客户端进程退出，也不表示任务完成或取消。
 - 现代 MCP：`client.modern_activity` 表示服务器为一个受支持的请求写出了正常协议响应，不代表工具操作成功。活动按产品标签合并，同一标签距上次有效活动不足 5 分钟不重报。现代没有协议会话，服务端不推断断开。会话建立、失效汇总和现代活动共用每服务实例每滚动分钟 12 条的预算，显式会话终止不占此预算。
@@ -234,8 +251,9 @@ Cockpit 的发现与维护全部只读：
 
 ### 工具调用审计（audit.tool_call）
 
-- Full 和 Lite 默认记录通过认证、协议校验及适用会话校验并进入工具分派的 `tools/call`。两代都逐调用记一条 INFO，不受客户端活动预算限制。字段为 `tool`（注册工具名）、`access`（`read` / `write`）、`client`、`client_version`、`protocol_version`、`outcome` 和 `duration_ms`（服务端工具处理耗时，整数毫秒）。未知工具的 `tool` 和 `access` 记 `unknown`，不回显原名；不记工具参数、响应内容、请求标识、会话 ID、原始头、地址、密钥或异常原文。
+- Full 和 Lite 默认记录通过认证、协议校验及适用会话校验并进入工具分派的 `tools/call`。两代都逐调用记一条 INFO，不受客户端活动预算限制。字段为 `tool`（注册工具名）、`access`（`read` / `write`）、`client`、`client_version`、`protocol_version`、`outcome`、随机非凭据 `operation_id` 和 `duration_ms`（服务端工具处理耗时，整数毫秒）。未知工具的 `tool` 和 `access` 记 `unknown`，不回显原名；不记工具参数、响应内容、请求标识、会话 ID、原始头、地址、密钥或异常原文。
 - `outcome` 为 `success`（工具返回非错误并构造出响应，不保证送达或回执后动作完成）、`invalid`（未知工具或参数错误）、`denied`（权限或执行容量拒绝）、`timeout_unknown`（等待超时或被取消，工具可能仍在运行）、`error`（工具报错或结果构造失败）。等待结束后不因迟到结果补记，不根据超时或失败推断无写入副作用。
+- 正常构造的工具结果在 `_meta["io.olivoscockpit/operationId"]` 返回同一关联值。`audit.operation` 单独记录 `response` 的 `written/not_written/revoked`（代次变化导致安全替换） 和存在回执后回调时 `after_send` 的 `attempted/returned/failed/skipped`。`returned` 只表示回调返回，不证明回调内部吞掉的 SDK 错误没有发生；这些记录不是用户身份，也不改变授权。降级响应可能没有关联值，输出字段规则仍可清洗它。
 - 审计尽力投递给宿主；宿主队列满可能丢日志，是否写盘及保留多久由宿主决定。`cockpit_log` 只能读取已落盘的有限窗口，查不到记录不等于操作未发生。
 
 ### 客户端接入

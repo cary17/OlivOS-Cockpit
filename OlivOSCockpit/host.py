@@ -305,6 +305,7 @@ def _status(ctx, args):
     configured = 'unknown'
     if bots is not None and allowed(ctx, REAL_ACCOUNT_READ):
         configured = len(bots)
+    diagnostics = safe(ctx.runtime_diagnostics) if callable(ctx.runtime_diagnostics) else None
     return Outcome({
         'cockpit_version': VERSION,
         'profile': ctx.permission_mode,
@@ -314,6 +315,7 @@ def _status(ctx, args):
         'plugins': plugins,
         'configured_bot_count': configured,
         'debug_terminal': terminal.status(ctx),
+        'service': diagnostics if type(diagnostics) is dict else {'available': False},
         'root': ctx.root,
     })
 

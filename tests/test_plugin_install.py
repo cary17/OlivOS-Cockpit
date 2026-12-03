@@ -133,6 +133,12 @@ class Base(unittest.TestCase):
             'operation': 'commit', 'upload_id': upload_id,
             'sha256': hashlib.sha256(data).hexdigest() if digest is None else digest})
 
+    def validate(self, upload_id, data=None, ctx=None, digest=None):
+        data = package() if data is None else data
+        return self.tool.handler(ctx or self.ctx, {
+            'operation': 'validate', 'upload_id': upload_id,
+            'sha256': hashlib.sha256(data).hexdigest() if digest is None else digest})
+
     def install(self, data=None, ctx=None, **kwargs):
         data = package() if data is None else data
         upload_id = self.upload(data, ctx=ctx, **kwargs)
@@ -305,6 +311,139 @@ class InstallTests(Base):
         self.assert_no_temp()
 
 
+class ValidateTests(Base):
+    def test_read_only_preflight_retains_upload_for_commit(self):
+        old = package(manifest_data=manifest(info='old'))
+        data = package(manifest_data=manifest(info='new'))
+        self.write_existing('Demo.opk', old)
+        upload_id = self.upload(data)
+        with patch.object(plugin_install, '_temp_file', side_effect=AssertionError('write')), \
+                patch.object(plugin_install.fs, 'replace', side_effect=AssertionError('replace')), \
+                patch.object(plugin_install.fs, 'link', side_effect=AssertionError('link')), \
+                patch.object(plugin_install.os, 'mkdir', side_effect=AssertionError('mkdir')):
+            result = self.validate(upload_id, data).data
+        self.assertTrue(result['validated'])
+        self.assertFalse(result['persisted'])
+        self.assertTrue(result['upload_retained'])
+        self.assertTrue(result['target_exists'])
+        self.assertEqual(result['manifest']['namespace'], 'Demo')
+        self.assertEqual(result['sha256'], hashlib.sha256(data).hexdigest())
+        self.assertEqual(result['host_compatibility']['status'], 'unknown')
+        with open(os.path.join(self.app, 'Demo.opk'), 'rb') as stream:
+            self.assertEqual(stream.read(), old)
+        self.assert_no_temp()
+        self.assertTrue(self.commit(upload_id, data).data['persisted'])
+
+    def test_new_package_preflight_does_not_create_target_or_execute_source(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr('app.json', json.dumps(manifest()))
+            archive.writestr('__init__.py', "raise RuntimeError('must not import')")
+            archive.writestr('main.py', "raise RuntimeError('must not execute')")
+        data = buffer.getvalue()
+        upload_id = self.upload(data)
+        result = self.validate(upload_id, data).data
+        self.assertTrue(result['validated'])
+        self.assertFalse(result['target_exists'])
+        self.assertEqual(os.listdir(self.app), [])
+        self.assertEqual(plugin_install._UPLOAD['id'], upload_id)
+
+    def test_sha_and_package_validation_failures_retain_upload(self):
+        data = package()
+        upload_id = self.upload(data)
+        with self.assertRaises(ToolError):
+            self.validate(upload_id, data, digest='0' * 64)
+        self.assertTrue(self.validate(upload_id, data).data['validated'])
+        self.tool.handler(self.ctx, {'operation': 'cancel', 'upload_id': upload_id})
+        bad = build_entries([('../evil', b'x')])
+        upload_id = self.upload(bad)
+        with self.assertRaises(ToolError):
+            self.validate(upload_id, bad)
+        self.assertEqual(plugin_install._UPLOAD['id'], upload_id)
+        self.assertEqual(os.listdir(self.app), [])
+
+    def test_incomplete_validation_retains_upload_without_renewing_expiry(self):
+        data = package()
+        upload_id = self.begin(data).data['upload_id']
+        expiry = plugin_install._UPLOAD['expires']
+        with self.assertRaises(ToolError):
+            self.validate(upload_id, data)
+        self.assertEqual(plugin_install._UPLOAD['id'], upload_id)
+        self.assertEqual(plugin_install._UPLOAD['expires'], expiry)
+        self.assertEqual(os.listdir(self.app), [])
+
+    def test_target_checks_match_commit_and_keep_upload(self):
+        data = package()
+        self.write_existing('Other.opk', data)
+        upload_id = self.upload(data)
+        with self.assertRaises(ToolError):
+            self.validate(upload_id, data)
+        self.assertEqual(plugin_install._UPLOAD['id'], upload_id)
+        os.unlink(os.path.join(self.app, 'Other.opk'))
+        self.write_existing('Demo.opk', package(namespace='Other'))
+        with self.assertRaises(ToolError):
+            self.validate(upload_id, data)
+        self.assert_no_temp()
+
+    def test_host_compatibility_follows_loader_thresholds_and_default(self):
+        self.ctx.olivos.infoAPI = types.SimpleNamespace(
+            OlivOS_SVN_Compatible=190, OlivOS_SVN_OldCompatible=100,
+            OlivOS_compatible_svn_default=0)
+        for declared, expected in ((200, 'compatible'), (190, 'compatible'),
+                                   (189, 'legacy_warning'), (100, 'legacy_warning'),
+                                   (99, 'blocked'), (None, 'blocked')):
+            with self.subTest(declared=declared):
+                values = manifest(compatible_svn=declared)
+                if declared is None:
+                    del values['compatible_svn']
+                data = package(manifest_data=values)
+                upload_id = self.upload(data)
+                result = self.validate(upload_id, data).data
+                self.assertTrue(result['validated'])
+                self.assertEqual(result['host_compatibility']['status'], expected)
+                self.assertEqual(result['host_compatibility']['manifest_compatible_svn'],
+                                 0 if declared is None else declared)
+                self.tool.handler(self.ctx, {'operation': 'cancel', 'upload_id': upload_id})
+        self.assertEqual(os.listdir(self.app), [])
+
+    def test_owner_expiry_and_revocation_apply_to_validation(self):
+        data = package()
+        upload_id = self.upload(data)
+        other = make_ctx(self.root, Manager())
+        with self.assertRaises(ToolError):
+            self.validate(upload_id, data, ctx=other)
+        self.assertEqual(plugin_install._UPLOAD['id'], upload_id)
+        self.manager.current = config.Snapshot(
+            valid=True, generation=1, api_key='test-key', full_real_account_write=True,
+            full_plugin_manage=False)
+        with self.assertRaises(ToolError):
+            self.validate(upload_id, data)
+        self.assertTrue(plugin_install.sweep(self.ctx))
+        self.manager.current = Manager().current
+        with patch.object(plugin_install, '_now', return_value=100):
+            upload_id = self.upload(data)
+        with patch.object(plugin_install, '_now', return_value=400):
+            with self.assertRaises(ToolError):
+                self.validate(upload_id, data)
+        self.assertIsNone(plugin_install._UPLOAD)
+        self.assertEqual(os.listdir(self.app), [])
+
+    def test_revoke_during_checks_does_not_return_validation_success(self):
+        data = package()
+        upload_id = self.upload(data)
+        original = plugin_install._check_target
+
+        def revoke(root, state):
+            result = original(root, state)
+            plugin_install.detach(self.ctx)
+            return result
+
+        with patch.object(plugin_install, '_check_target', side_effect=revoke):
+            with self.assertRaises(ToolError):
+                self.validate(upload_id, data)
+        self.assertEqual(os.listdir(self.app), [])
+
+
 class UploadTests(Base):
     def test_single_active_upload_and_sequential_offsets(self):
         first = self.begin()
@@ -401,7 +540,7 @@ class UploadTests(Base):
         self.assertEqual(spec.required_permission, 'plugin_manage')
         self.assertFalse(spec.read_only)
         self.assertEqual(spec.schema['properties']['operation']['enum'],
-                         ['begin', 'write', 'commit', 'cancel'])
+                         ['begin', 'write', 'validate', 'commit', 'cancel'])
         self.assertNotIn('expected_sha256', spec.schema['properties'])
         for args in ({}, {'operation': 'nope'}):
             with self.assertRaises(ToolError):

@@ -6,8 +6,11 @@
 
 ## 账号自身
 
+遇到能力不明或查询失败时先用预检，不能靠“方法存在”判断适配器支持。原生查询的 `no_native_result` 与 `native_call_failed` 分别表示未得结果与调用异常；都不是离线证明。
+
 | 工具 | 参数 | 行为与边界 |
 |---|---|---|
+| `cockpit_capabilities` | 可选 bot_hash、tool | 真实读权限；按当前档位列工具权限／原生方法存在性及有限适配器声明。无网络探测，runtime_verified=false；supported 不是运行成功，unknown 保留，不把预检当在线查询 |
 | `cockpit_account_connection_status` | `bot_hash` | 适配器在线状态查询；不确定时保留未知 |
 | `cockpit_account_login_info` | `bot_hash` | 原生登录信息 |
 | `cockpit_protocol_version` | `bot_hash` | 账号适配器的原生版本信息，不是 MCP 协议协商 |

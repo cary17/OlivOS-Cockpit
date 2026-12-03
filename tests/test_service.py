@@ -151,7 +151,7 @@ def make_service(tools, timeout=CALL_TIMEOUT):
 
 AUDIT_EVENT = '[OlivOSCockpit] audit.tool_call:'
 AUDIT_FIELDS = ('tool', 'access', 'client', 'client_version', 'protocol_version',
-                'outcome', 'duration_ms')
+                'outcome', 'operation_id', 'duration_ms')
 
 
 def logging_context():
@@ -740,6 +740,23 @@ class AuditLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 403)
         self.assertEqual(self.records(), [])
 
+    async def test_audit_marks_response_revoked_after_generation_change(self):
+        snapshot = config.Snapshot(api_key=TOKEN, valid=True, generation=1)
+        self.service.manager = SimpleNamespace(snapshot=lambda: snapshot)
+        dispatch = self.service._dispatch
+
+        async def rotate(*args):
+            nonlocal snapshot
+            reply, task = await dispatch(*args)
+            snapshot = replace(snapshot, generation=2)
+            return reply, task
+
+        with patch.object(self.service, '_dispatch', rotate):
+            status, payload = await self.call()
+        self.assertEqual(status, 200)
+        self.assertTrue(payload['result']['isError'])
+        self.assertTrue(any('phase=response; outcome=revoked' in message for _, message in self.logs))
+
     async def test_self_reported_client_and_version_sanitized(self):
         # 客户端自报有限校验：产品名走白名单标签；伪版本不符合数字点分模式记 unknown。
         claimed = {'name': 'Claude Code', 'version': VALID_KEY}
@@ -826,7 +843,8 @@ class AuditLogTests(unittest.IsolatedAsyncioTestCase):
             self.expect_fields(record, client_version='unknown', outcome='success')
         for _, message in self.logs:
             self.assertNotIn(secret, message)
-            self.assertIn('client_version=unknown', message)
+            if 'audit.tool_call:' in message or 'client.' in message:
+                self.assertIn('client_version=unknown', message)
 
     async def test_delete_with_mismatched_protocol_version_does_not_remove(self):
         # DELETE 带与协商值不一致的版本头：400 版本不匹配，会话保留可用。

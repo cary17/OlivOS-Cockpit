@@ -8,7 +8,7 @@ Cockpit 不再向宿主账号字典插入或移除任何键（BUG-16 止血）�
 import threading
 from itertools import islice
 
-from . import host
+from . import event_trace, host
 from .contracts import MAX_ENTRIES, Outcome, ToolError, ToolSpec, failure, object_schema
 
 SDK = 'terminal_link'
@@ -241,20 +241,28 @@ def _input(ctx, args):
     rx_packet = host.safe(lambda: olivos.pluginAPI.shallow.rx_packet(sdk_event))
     if rx_packet is host.MISSING:
         return failure('Message submission failed safely')
-    # 短私有提交临界区：代次、活映射、对象身份、ID 与选择复核后非阻塞投递。
-    with _COMMIT_LOCK:
-        if not host.unchanged(ctx):
-            return failure('Configuration changed before message submission')
-        final_fields = _fields(bot)
-        current_id = final_fields.get('id') if final_fields is not None else None
-        if (host.bot_info_dict(proc) is not data
-                or state.get('bot') is not bot or not _qualified(data, digest, bot)
-                or type(current_id) is not int or current_id != target_id):
-            return failure('Debug terminal account is no longer available')
-        if host.safe(lambda: rx_queue.put(rx_packet, block=False)) is host.MISSING:
-            return failure('Host event queue is unavailable')
+    trace, test_id = event_trace.begin(ctx, sdk_event, bot, digest)
+    submitted = False
+    try:
+        # 短私有提交临界区：代次、活映射、对象身份、ID 与选择复核后非阻塞投递。
+        with _COMMIT_LOCK:
+            if not host.unchanged(ctx):
+                return failure('Configuration changed before message submission')
+            final_fields = _fields(bot)
+            current_id = final_fields.get('id') if final_fields is not None else None
+            if (host.bot_info_dict(proc) is not data
+                    or state.get('bot') is not bot or not _qualified(data, digest, bot)
+                    or type(current_id) is not int or current_id != target_id):
+                return failure('Debug terminal account is no longer available')
+            if host.safe(lambda: rx_queue.put(rx_packet, block=False)) is host.MISSING:
+                return failure('Host event queue is unavailable')
+            submitted = True
+    finally:
+        if trace is not None:
+            host.safe(lambda: trace.queued(test_id) if submitted else trace.cancel(test_id))
     return Outcome({
         'queued': True,
+        'test_id': test_id,
         'chat': 'group' if group_id is not None else 'private',
         'account': {'hash': digest, 'platform': {'sdk': SDK, 'platform': PLATFORM, 'model': MODEL}},
         'processing': 'unknown',
@@ -268,7 +276,8 @@ TOOLS = (
             'Inject a simulated user message through a user-provisioned virtual '
             'terminal account (terminal_link/terminal/default in the host account '
             'configuration) so normal plugin message callbacks run. Reports queue '
-            'acceptance only, never processing or replies.'
+            'acceptance and an optional test_id for cockpit_test_result. Does not '
+            'confirm processing or capture replies.'
         ),
         schema=object_schema({
             'message': {'type': 'string', 'minLength': 1, 'maxLength': MAX_MESSAGE},

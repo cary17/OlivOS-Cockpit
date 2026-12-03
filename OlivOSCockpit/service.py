@@ -97,9 +97,10 @@ def _audit_access(spec):
 class _Audit:
     """tools/call 审计：字段只来自固定集合，任何失败不影响请求本身。"""
 
-    __slots__ = ('start', 'spec', 'tool', 'client', 'client_version', 'protocol_version')
+    __slots__ = ('start', 'spec', 'tool', 'client', 'client_version', 'protocol_version', 'operation_id')
 
     def __init__(self, req, spec, client, claimed):
+        self.operation_id = secrets.token_hex(12)
         self.start = monotonic()
         self.spec = spec
         self.tool = spec.name if spec is not None else _AUDIT_UNKNOWN
@@ -113,12 +114,17 @@ class _Audit:
             elapsed = max(0, int((monotonic() - self.start) * 1000))
             _host_log(context, 'audit.tool_call: tool=%s; access=%s; client=%s; '
                       'client_version=%s; protocol_version=%s; outcome=%s; '
-                      'duration_ms=%d.' % (self.tool, _audit_access(self.spec),
-                                           self.client, self.client_version,
-                                           self.protocol_version, outcome, elapsed),
+                      'operation_id=%s; duration_ms=%d.' % (
+                          self.tool, _audit_access(self.spec), self.client,
+                          self.client_version, self.protocol_version, outcome,
+                          self.operation_id, elapsed),
                       2)
         except BaseException:
             pass
+
+    def phase(self, context, phase, outcome):
+        _host_log(context, 'audit.operation: operation_id=%s; phase=%s; outcome=%s.'
+                  % (self.operation_id, phase, outcome), 2)
 
 
 def _host_log(context, message, level):
@@ -221,6 +227,8 @@ class _Task:
     generation: object = 0
     guard: object = None
     deadline: float | None = None
+    audit: object = None
+    diagnostics: object = None
 
 
 def _token_id(token):
@@ -379,11 +387,12 @@ def _reply_policy_key():
 def _safe_after_send(callback):
     try:
         callback()
+        return True
     except asyncio.CancelledError:
         raise
     except BaseException:
         # 响应已发送，回调失败不得逃逸工作线程。
-        pass
+        return False
 
 
 class _Pool:
@@ -397,6 +406,9 @@ class _Pool:
         # 全部 worker 真正退出后 drained 才置位，不能把清 _ACTIVE 当资源已回收。
         self._live = 0
         self._live_lock = threading.Lock()
+        self._active = {}
+        self._rejected = 0
+        self._timeouts = 0
         self._closing = False
         self.drained = threading.Event()
         try:
@@ -415,9 +427,24 @@ class _Pool:
     def submit(self, task):
         with self._live_lock:
             if self._closing or not self.slots.acquire(blocking=False):
+                self._rejected = min(self._rejected + 1, 2**63 - 1)
                 return False
+            self._active[id(task)] = False
             self.tasks.put(task)
             return True
+
+    def abandon(self, task):
+        with self._live_lock:
+            self._timeouts = min(self._timeouts + 1, 2**63 - 1)
+            if id(task) in self._active:
+                self._active[id(task)] = True
+
+    def diagnostics(self):
+        with self._live_lock:
+            return {'worker_inflight': len(self._active),
+                    'abandoned_inflight': sum(self._active.values()),
+                    'worker_rejected_total': self._rejected,
+                    'wait_abandoned_total': self._timeouts}
 
     def close(self):
         with self._live_lock:
@@ -451,7 +478,14 @@ class _Pool:
                     task.release.wait()
                     # 授权版本或 key 在发送后变化时，不再执行敏感提交。
                     if task.delivered and (task.guard is None or task.guard()):
-                        _safe_after_send(outcome.after_send)
+                        if task.audit is not None:
+                            task.audit.phase(self.context, 'after_send', 'attempted')
+                        finished = _safe_after_send(outcome.after_send)
+                        if task.audit is not None:
+                            task.audit.phase(self.context, 'after_send',
+                                             'returned' if finished else 'failed')
+                    elif task.audit is not None:
+                        task.audit.phase(self.context, 'after_send', 'skipped')
             except asyncio.CancelledError:
                 _cancel(task)
             except BaseException:
@@ -461,7 +495,9 @@ class _Pool:
                 except BaseException:
                     pass
             finally:
-                self.slots.release()
+                with self._live_lock:
+                    self._active.pop(id(task), None)
+                    self.slots.release()
 
     def _run(self, task):
         try:
@@ -471,7 +507,8 @@ class _Pool:
             if isinstance(context, Context):
                 context = replace(context, request_generation=task.generation,
                                   request_deadline=task.deadline,
-                                  request_abandoned=task.release.is_set)
+                                  request_abandoned=task.release.is_set,
+                                  runtime_diagnostics=task.diagnostics)
             outcome = task.spec.handler(context, task.args)
         except ToolError as exc:
             return Outcome({'error': str(exc)}, is_error=True)
@@ -527,6 +564,10 @@ class _Service:
         self.manager = manager
         self.pool = _Pool(context)
         self.http_slots = threading.BoundedSemaphore(MAX_CALLS)
+        self._metrics_lock = threading.Lock()
+        self._http_active = 0
+        self._http_rejected = 0
+        self._started = monotonic()
         self.app = None
         self.loop = None
         self.runner = None
@@ -833,6 +874,15 @@ class _Service:
 
     # ---- 请求处理 -------------------------------------------------------
 
+    def diagnostics(self):
+        with self._metrics_lock:
+            result = {'available': True, 'uptime_seconds': max(0, int(monotonic() - self._started)),
+                      'http_inflight': self._http_active,
+                      'http_rejected_total': self._http_rejected,
+                      'http_limit': MAX_CALLS, 'worker_limit': MAX_CALLS}
+        result.update(self.pool.diagnostics())
+        return result
+
     async def handle(self, request):
         if not self._serving:
             # 回退候选尚未写回并发布：不认证、不占 worker、不执行 after_send。
@@ -840,11 +890,17 @@ class _Service:
                 None, False, 503, headers=(('Connection', 'close'),)))
         # 请求体与响应构造也占名额，不能在工具池前无界累积 1 MiB 请求。
         if not self.http_slots.acquire(blocking=False):
+            with self._metrics_lock:
+                self._http_rejected = min(self._http_rejected + 1, 2**63 - 1)
             return await self._write(request, protocol.safe_reply(
                 None, False, 503, headers=(('Connection', 'close'),)))
+        with self._metrics_lock:
+            self._http_active += 1
         try:
             return await self._handle(request)
         finally:
+            with self._metrics_lock:
+                self._http_active -= 1
             self.http_slots.release()
 
     async def _handle(self, request):
@@ -898,8 +954,10 @@ class _Service:
         except BaseException:
             reply = protocol.safe_reply(None, modern, 500)
         response = None
+        revoked = False
         try:
             if policy.generation != self._policy().generation:
+                revoked = True
                 if task is not None:
                     task.ok = False
                 if rejected is not None:
@@ -926,6 +984,10 @@ class _Service:
             response = None
         finally:
             if task is not None:
+                if task.audit is not None:
+                    task.audit.phase(self.context, 'response',
+                                     ('revoked' if revoked else 'written')
+                                     if response is not None else 'not_written')
                 task.release.set()
         if (response is not None and req is not None and reply.status == 200
                 and not reply.failed and (req.modern or req.method == 'initialize')):
@@ -1177,18 +1239,19 @@ class _Service:
         except ToolError as exc:
             audit.emit(self.context, 'invalid')
             return self._result_reply(req, spec, Outcome({'error': str(exc)}, is_error=True),
-                                      policy=policy), None
+                                      policy=policy, operation_id=audit.operation_id), None
 
         # 验证后、提交前显式授权；readOnlyHint 不参与判定。
         if not self._authorize(spec, args, policy):
             audit.emit(self.context, 'denied')
             return self._result_reply(
                 req, spec, failure('Tool not permitted by configuration'),
-                policy=policy), None
+                policy=policy, operation_id=audit.operation_id), None
 
         task = _Task(spec, args, asyncio.get_running_loop(),
                      asyncio.get_running_loop().create_future(),
-                     generation=policy.generation, deadline=monotonic() + self.timeout)
+                     generation=policy.generation, deadline=monotonic() + self.timeout,
+                     audit=audit, diagnostics=self.diagnostics)
         # worker 执行前与 after_send 前复核同一授权版本。
         task.guard = lambda: self._authorized_now(spec, args, policy.generation)
         if not self.pool.submit(task):
@@ -1204,12 +1267,14 @@ class _Service:
             # 放弃响应：放行 worker，迟到的 reload 不执行。
             task.release.set()
             # 运行状态不明：不暗示无副作用，也不与迟到结果重复记录。
+            self.pool.abandon(task)
             audit.emit(self.context, 'timeout_unknown')
             outcome = failure('Tool call timed out; it may still be running')
             return self._result_reply(req, spec, outcome, task, policy=policy), task
         except asyncio.CancelledError:
             # 等待被取消（客户端断开/超时）：工具可能仍在运行，不暗示无副作用。
             task.release.set()
+            self.pool.abandon(task)
             audit.emit(self.context, 'timeout_unknown')
             raise
         except BaseException:
@@ -1228,13 +1293,17 @@ class _Service:
             task.release.set()
             raise
 
-    def _result_reply(self, req, spec, outcome, task=None, policy=None):
+    def _result_reply(self, req, spec, outcome, task=None, policy=None, operation_id=None):
         policy = policy or self._policy()
         server = self._server_info() if req.modern else None
         try:
             known = self._known(policy)
             # 最终信封边界统一校验/清理，并从同一份数据生成 text 与 structuredContent。
             result = protocol.tool_result(outcome, '')
+            if task is not None and task.audit is not None:
+                operation_id = task.audit.operation_id
+            if operation_id is not None:
+                result.setdefault('_meta', {})['io.olivoscockpit/operationId'] = operation_id
             if server is not None:
                 result.setdefault('_meta', {})[protocol.META_SERVER] = server
             reply = self._encode(

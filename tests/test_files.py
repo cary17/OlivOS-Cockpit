@@ -1235,7 +1235,7 @@ class PluginBudgetTests(SafeError):
 
     def test_namespace_scan_does_not_claim_absence_after_directory_truncation(self):
         ctx = make_ctx(self.root)
-        with patch.object(fs, 'list_dir', return_value=([], True)):
+        with patch.object(fs, 'scan_dir', return_value=([], True, 0)):
             with self.assertRaisesRegex(ToolError, 'uniqueness is unknown'):
                 files.cockpit_meta(ctx, {'namespace': 'Missing'})
 

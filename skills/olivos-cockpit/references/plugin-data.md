@@ -29,6 +29,12 @@
 4. `persisted: true` 只说明持久化，目标插件是否热加载需额外证据；目录 fsync 失败可能返回 `durability: unknown`。
 5. “替换可能完成、最终状态无法确认”时：不报“原文件未变”，不自动回滚，不扫描删除同前缀 `.cockpit-*.tmp`；重新读取完整目标与原 patch 上下文再判定，新 SHA 不构成重放授权。预先存在的同前缀临时文件不会被清理。
 
+## 读取插件配置缓存（Full/Lite）
+
+### `cockpit_plugin_config_get`
+
+必填 namespace、key，可选 scope（仅 basic）。需真实读权限；仅返回宿主缓存内精确键的有界原生标量，值放在 `entry` 的原键名下参与脱敏。不打开 SQLite 或反序列化二进制。`source=host_cache`，`cache_hit=false` 只表示未缓存，不能推断磁盘不存在；`value_available=false` 不当作空值，`persistence=unknown` 不证明持久化或生效。不通过其他工具读数据库或尝试 pickle。
+
 ## 更新插件配置数据库（仅 Full）
 
 ### `cockpit_plugin_config_set`
@@ -37,7 +43,7 @@
 
 - value 只支持 null、布尔、63-bit 范围整数、有限浮点与 ≤64 KiB 字符串；不接受对象/数组、SQL、pickle 或路径操作。
 - 只写原生标量键；旧值是二进制序列化存储值或无法核实时停止，不改走其他入口。
-- 没有公开的读取工具，不能编造；提交成功不等于已读回或运行生效。
+- 可用上述缓存读取核对缓存可见值；提交成功或缓存命中不等于磁盘已核验或运行生效。
 
 ## 插件优先级覆盖（Lite 仅自身）
 

@@ -4,6 +4,10 @@ from . import intercept, plugin_install
 from .account_tools import TOOLS as ACCOUNT_TOOLS
 from .account_write import TOOLS as ACCOUNT_WRITE_TOOLS
 from .adapter_tools import TOOLS as ADAPTER_TOOLS
+from .config_read import TOOLS as CONFIG_READ_TOOLS
+from .event_trace import TOOLS as TEST_RESULT_TOOLS
+from .log_tools import TOOLS as LOG_TOOLS
+from .plugin_diagnostics import TOOLS as DIAGNOSTIC_TOOLS
 from .file_write import TOOLS as FILE_WRITE_TOOLS
 from .files import TOOLS as FILE_TOOLS
 from .full_only import TOOLS as FULL_TOOLS
@@ -20,7 +24,8 @@ MODE = 'full'
 TOOLS = tuple(sorted(
     FILE_TOOLS + HOST_TOOLS + FULL_TOOLS + ADAPTER_TOOLS + RAW_TOOLS + TERMINAL_TOOLS
     + READ_TOOLS + FILE_WRITE_TOOLS + ACCOUNT_TOOLS + ACCOUNT_WRITE_TOOLS + intercept.TOOLS
-    + INSTALL_TOOLS + DELETE_TOOLS + RELEASE_TOOLS + (PRIORITY_TOOL,),
+    + INSTALL_TOOLS + DELETE_TOOLS + RELEASE_TOOLS + (PRIORITY_TOOL,)
+    + CONFIG_READ_TOOLS + TEST_RESULT_TOOLS + LOG_TOOLS + DIAGNOSTIC_TOOLS,
     key=lambda tool: tool.name,
 ))
 
