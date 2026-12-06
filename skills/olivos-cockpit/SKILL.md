@@ -7,7 +7,7 @@ description: >-
   删除/优先级覆盖/重载，以及 Cockpit 自身版本查询与自更新。当用户要调试 OlivOS 机器人或通过
   MCP 操作宿主时使用；不用于开发、构建或修改本插件或 OlivOS 源码。
 metadata:
-  version: v0.6.0
+  version: v0.7.0
 ---
 
 # 使用 OlivOS Cockpit
