@@ -14,7 +14,7 @@ COMMON = (
     'fs.py', '_winfs.py', 'files.py', 'host.py', 'terminal.py', 'redaction.py', 'raw.py',
     'raw_tools.py', 'read_tools.py', 'account_tools.py', 'self_update.py',
     'atomic_write.py', 'plugin_priority.py', 'config_read.py', 'event_trace.py',
-    'log_tools.py', 'plugin_diagnostics.py', 'schedule_tools.py',
+    'log_tools.py', 'plugin_diagnostics.py', 'schedule_tools.py', 'qqguild_read.py', 'qqguild_media.py',
 )
 
 
@@ -122,7 +122,8 @@ def build(output, root=None):
             files['full_only.py'] = (source / 'full_only.py').read_bytes()
             files['adapter_tools.py'] = (source / 'adapter_tools.py').read_bytes()
             for module in ('intercept.py', 'file_write.py', 'account_write.py',
-                           'plugin_install.py', 'plugin_delete.py'):
+                           'plugin_install.py', 'plugin_delete.py', 'qqguild_write.py',
+                           'qqguild_richtext.py', 'qqguild_media_write.py'):
                 files[module] = (source / module).read_bytes()
         destination = output / f'{name}.opk'
         _write_archive(destination, files)

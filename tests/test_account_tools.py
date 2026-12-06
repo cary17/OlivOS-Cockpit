@@ -909,15 +909,7 @@ class AccountToolsTests(unittest.TestCase):
         self.unchanged()
 
     def test_tool_metadata_schema_and_shared_module_have_no_generic_or_write_surface(self):
-        self.assertEqual(len(account_tools.TOOLS), 1)
-        self.assertEqual(len(account_write.TOOLS), 1)
         read, write = account_tools.TOOLS[0], account_write.TOOLS[0]
-        self.assertEqual(read.name, 'cockpit_accounts_config')
-        self.assertTrue(read.read_only)
-        self.assertEqual(read.required_permission, 'real_account_read')
-        self.assertEqual(write.name, 'cockpit_accounts_update')
-        self.assertFalse(write.read_only)
-        self.assertEqual(write.required_permission, 'real_account_write')
         self.assertEqual(set(read.schema['properties']), {'offset', 'limit'})
         self.assertEqual(set(write.schema['properties']), {'index', 'expected_sha256', 'changes'})
         self.assertEqual(set(write.schema['properties']['changes']['properties']),

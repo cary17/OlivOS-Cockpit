@@ -51,6 +51,9 @@ class ScheduleServiceTests(unittest.IsolatedAsyncioTestCase):
                         published = next(tool for tool in result['tools']
                                          if tool['name'] == 'cockpit_plugin_schedule')
                         self.assertTrue(published['annotations']['readOnlyHint'])
+                        self.assertEqual(published['inputSchema']['required'], [])
+                        self.assertEqual(published['inputSchema']['properties']['namespace'],
+                                         {'type': 'string', 'minLength': 1, 'maxLength': 128})
                     requests = (
                         http.modern('tools/call', {'arguments': {'namespace': 'Demo'}},
                                     tool='cockpit_plugin_schedule'),

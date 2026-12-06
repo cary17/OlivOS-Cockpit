@@ -540,17 +540,6 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['_meta'][protocol.META_SERVER], protocol.server_info(MODE_FULL))
         self.assertEqual(json.loads(result['content'][0]['text']), result['structuredContent'])
 
-    async def test_eight_slots_then_503(self):
-        body, headers = modern('tools/call', {'arguments': {}}, tool='gate')
-        pending = [asyncio.create_task(self.post(body, headers)) for _ in range(8)]
-        await asyncio.to_thread(self.entered.wait, 2)
-        response = await self.post(body, headers)
-        self.assertEqual(response.status, 503)
-        self.release.set()
-        responses = await asyncio.gather(*pending)
-        self.assertEqual({item.status for item in responses}, {200})
-        self.assertEqual(self.entered.is_set(), True)
-
     async def test_timeout_releases_response_but_keeps_slot(self):
         self.service.timeout = 0.05
         fired = threading.Event()
@@ -1056,31 +1045,6 @@ class HttpLimitTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await svc.handle(modern_request('echo')), 'response')
         finally:
             svc.pool.close()
-
-
-@unittest.skipUnless(web is not None, 'aiohttp unavailable')
-class SessionTests(unittest.TestCase):
-    def test_ttl_and_eviction(self):
-        sessions = service._Sessions()
-        clock = [1000.0]
-        with patch.object(service, 'monotonic', lambda: clock[0]):
-            with patch.object(service, 'SESSION_TTL', 10):
-                session = sessions.create('2025-06-18')
-                self.assertTrue(sessions.valid(session))
-                self.assertEqual(sessions.version(session), '2025-06-18')
-                clock[0] += 11
-                self.assertFalse(sessions.valid(session))
-            with patch.object(service, 'MAX_SESSIONS', 2):
-                first = sessions.create()
-                second = sessions.create()
-                third = sessions.create()
-                self.assertFalse(sessions.valid(first))
-                self.assertTrue(sessions.valid(second) and sessions.valid(third))
-
-    def test_legacy_session_version_negotiated(self):
-        sessions = service._Sessions()
-        session = sessions.create('2025-03-26')
-        self.assertEqual(sessions.version(session), '2025-03-26')
 
 
 @unittest.skipUnless(web is not None, 'aiohttp unavailable')

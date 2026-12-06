@@ -28,8 +28,8 @@
       }
     },
     "published_tools": {
-      "full": 72,
-      "lite": 44
+      "full": 82,
+      "lite": 48
     }
   },
   "parts": [
@@ -80330,6 +80330,180 @@
         "tests/test_read_tools.py"
       ],
       "verification": "repository_stub_tests; not_live_platform_verification"
+    },
+    "cockpit_qqguild_group_manage": {
+      "handler": "OlivOSCockpit.qqguild_write.cockpit_qqguild_group_manage",
+      "handler_file": "OlivOSCockpit/qqguild_write.py",
+      "handler_line": 48,
+      "required_permission": "real_account_write",
+      "read_only": false,
+      "profiles": [
+        "full"
+      ],
+      "tests": [
+        "tests/test_qqguild_write.py",
+        "tests/test_service_qqguild.py",
+        "tests/test_qqguild_contracts.py",
+        "tests/test_build.py"
+      ],
+      "verification": "repository_fixture_tests; upstream_ast_contract_check; not_live_platform_verification"
+    },
+    "cockpit_qqguild_group_query": {
+      "handler": "OlivOSCockpit.qqguild_read.cockpit_qqguild_group_query",
+      "handler_file": "OlivOSCockpit/qqguild_read.py",
+      "handler_line": 96,
+      "required_permission": "real_account_read",
+      "read_only": true,
+      "profiles": [
+        "full",
+        "lite"
+      ],
+      "tests": [
+        "tests/test_qqguild_read.py",
+        "tests/test_service_qqguild.py",
+        "tests/test_qqguild_contracts.py",
+        "tests/test_build.py"
+      ],
+      "verification": "repository_fixture_tests; upstream_ast_contract_check; not_live_platform_verification"
+    },
+    "cockpit_qqguild_join_request_handle": {
+      "handler": "OlivOSCockpit.qqguild_write.cockpit_qqguild_join_request_handle",
+      "handler_file": "OlivOSCockpit/qqguild_write.py",
+      "handler_line": 83,
+      "required_permission": "real_account_write",
+      "read_only": false,
+      "profiles": [
+        "full"
+      ],
+      "tests": [
+        "tests/test_qqguild_write.py",
+        "tests/test_service_qqguild.py",
+        "tests/test_qqguild_contracts.py",
+        "tests/test_build.py"
+      ],
+      "verification": "repository_fixture_tests; upstream_ast_contract_check; not_live_platform_verification"
+    },
+    "cockpit_qqguild_join_requests": {
+      "handler": "OlivOSCockpit.qqguild_read.cockpit_qqguild_join_requests",
+      "handler_file": "OlivOSCockpit/qqguild_read.py",
+      "handler_line": 113,
+      "required_permission": "real_account_read",
+      "read_only": true,
+      "profiles": [
+        "full",
+        "lite"
+      ],
+      "tests": [
+        "tests/test_qqguild_read.py",
+        "tests/test_service_qqguild.py",
+        "tests/test_qqguild_contracts.py",
+        "tests/test_build.py"
+      ],
+      "verification": "repository_fixture_tests; upstream_ast_contract_check; not_live_platform_verification"
+    },
+    "cockpit_qqguild_markdown_image_delete": {
+      "handler": "OlivOSCockpit.qqguild_media_write.cockpit_qqguild_markdown_image_delete",
+      "handler_file": "OlivOSCockpit/qqguild_media_write.py",
+      "handler_line": 76,
+      "required_permission": "real_account_write",
+      "read_only": false,
+      "profiles": [
+        "full"
+      ],
+      "tests": [
+        "tests/test_qqguild_media_write.py",
+        "tests/test_service_media.py",
+        "tests/test_qqguild_contracts.py",
+        "tests/test_build.py"
+      ],
+      "verification": "repository_fixture_tests; upstream_ast_contract_check; not_live_platform_verification"
+    },
+    "cockpit_qqguild_markdown_image_download": {
+      "handler": "OlivOSCockpit.qqguild_media.cockpit_qqguild_markdown_image_download",
+      "handler_file": "OlivOSCockpit/qqguild_media.py",
+      "handler_line": 245,
+      "required_permission": "real_account_read",
+      "read_only": true,
+      "profiles": [
+        "full",
+        "lite"
+      ],
+      "tests": [
+        "tests/test_qqguild_media.py",
+        "tests/test_binary_result.py",
+        "tests/test_service_media.py",
+        "tests/test_build.py"
+      ],
+      "verification": "repository_fixture_tests; pinned_https_transport_fixtures; not_live_platform_verification"
+    },
+    "cockpit_qqguild_markdown_image_upload": {
+      "handler": "OlivOSCockpit.qqguild_media_write.cockpit_qqguild_markdown_image_upload",
+      "handler_file": "OlivOSCockpit/qqguild_media_write.py",
+      "handler_line": 65,
+      "required_permission": "real_account_write",
+      "read_only": false,
+      "profiles": [
+        "full"
+      ],
+      "tests": [
+        "tests/test_qqguild_media_write.py",
+        "tests/test_service_media.py",
+        "tests/test_qqguild_contracts.py",
+        "tests/test_build.py"
+      ],
+      "verification": "repository_fixture_tests; upstream_ast_contract_check; not_live_platform_verification"
+    },
+    "cockpit_qqguild_markdown_images": {
+      "handler": "OlivOSCockpit.qqguild_read.cockpit_qqguild_markdown_images",
+      "handler_file": "OlivOSCockpit/qqguild_read.py",
+      "handler_line": 121,
+      "required_permission": "real_account_read",
+      "read_only": true,
+      "profiles": [
+        "full",
+        "lite"
+      ],
+      "tests": [
+        "tests/test_qqguild_read.py",
+        "tests/test_service_qqguild.py",
+        "tests/test_qqguild_contracts.py",
+        "tests/test_build.py"
+      ],
+      "verification": "repository_fixture_tests; upstream_ast_contract_check; not_live_platform_verification"
+    },
+    "cockpit_qqguild_send_card": {
+      "handler": "OlivOSCockpit.qqguild_richtext.cockpit_qqguild_send_card",
+      "handler_file": "OlivOSCockpit/qqguild_richtext.py",
+      "handler_line": 104,
+      "required_permission": "real_account_write",
+      "read_only": false,
+      "profiles": [
+        "full"
+      ],
+      "tests": [
+        "tests/test_qqguild_richtext.py",
+        "tests/test_service_qqguild.py",
+        "tests/test_qqguild_contracts.py",
+        "tests/test_build.py"
+      ],
+      "verification": "repository_fixture_tests; upstream_ast_contract_check; not_live_platform_verification"
+    },
+    "cockpit_qqguild_send_markdown": {
+      "handler": "OlivOSCockpit.qqguild_richtext.cockpit_qqguild_send_markdown",
+      "handler_file": "OlivOSCockpit/qqguild_richtext.py",
+      "handler_line": 79,
+      "required_permission": "real_account_write",
+      "read_only": false,
+      "profiles": [
+        "full"
+      ],
+      "tests": [
+        "tests/test_qqguild_richtext.py",
+        "tests/test_service_qqguild.py",
+        "tests/test_qqguild_contracts.py",
+        "tests/test_build.py"
+      ],
+      "verification": "repository_fixture_tests; upstream_ast_contract_check; not_live_platform_verification"
     },
     "cockpit_raw_events": {
       "handler": "OlivOSCockpit.raw_tools._read",

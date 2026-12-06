@@ -57,6 +57,8 @@ class InventoryTests(unittest.TestCase):
                 self.assertEqual(binding['handler'],
                                  tool.handler.__module__ + '.' + tool.handler.__qualname__)
                 self.assertEqual(binding['handler_line'], tool.handler.__code__.co_firstlineno)
+                self.assertEqual(binding['read_only'], tool.read_only)
+                self.assertEqual(tool.definition()['annotations']['readOnlyHint'], tool.read_only)
                 self.assertEqual(binding['required_permission'],
                                  tool.required_permission or tool.capability)
                 self.assertEqual('lite' in binding['profiles'], name in lite)

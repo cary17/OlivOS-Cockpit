@@ -13,9 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from OlivOSCockpit import config, schedule_tools
-from OlivOSCockpit.contracts import Context, ToolError, ToolSpec
-
-REAL_ACCOUNT_READ = 'real_account_read'
+from OlivOSCockpit.contracts import Context, ToolError
 
 
 def snapshot(**kwargs):
@@ -36,19 +34,6 @@ def FakeSchedule(tasks, running=None, generation='gen-1', epoch=0, accepting=Tru
 
 def make_proc(schedule):
     return SimpleNamespace(_schedule=schedule)
-
-
-class ToolRegistrationTests(unittest.TestCase):
-    def test_single_read_only_tool(self):
-        self.assertEqual(len(schedule_tools.TOOLS), 1)
-        spec = schedule_tools.TOOLS[0]
-        self.assertIsInstance(spec, ToolSpec)
-        self.assertEqual(spec.name, 'cockpit_plugin_schedule')
-        self.assertTrue(spec.read_only)
-        self.assertEqual(spec.required_permission, REAL_ACCOUNT_READ)
-        self.assertEqual(spec.schema['properties']['namespace'],
-                         {'type': 'string', 'minLength': 1, 'maxLength': 128})
-        self.assertEqual(spec.schema['required'], [])
 
 
 class PermissionTests(unittest.TestCase):

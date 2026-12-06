@@ -1,6 +1,8 @@
 """MCP 双时代协议纯值层：严格 JSON、分类、校验与响应构造，不做 I/O。"""
 
 import asyncio
+import base64
+import hashlib
 from bisect import bisect_right
 import json
 import math
@@ -9,7 +11,10 @@ from dataclasses import dataclass, field
 from urllib.parse import unquote
 
 from . import redaction
-from .contracts import MAX_RESPONSE, MODE_FULL, MODE_LITE, SERVER_INFO, Outcome, check_json_budget
+from .contracts import (
+    MAX_MEDIA_BASE64, MAX_MEDIA_BYTES, MAX_RESPONSE, MODE_FULL, MODE_LITE, SERVER_INFO,
+    BinaryPayload, Outcome, check_json_budget,
+)
 
 LEGACY_VERSIONS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 MODERN_VERSION = '2026-07-28'
@@ -394,7 +399,40 @@ def _fixed_supported(error):
     return None
 
 
-def _clean_body(body, known, policy=None):
+def _binary_result(result, expected):
+    """只将已清洗且完整的图片字节装入协议内容块；文本与结构化结果共用元数据。"""
+    def invalid():
+        raise redaction.RedactionError('Binary image integrity was not preserved')
+
+    if (type(expected) is not BinaryPayload or type(expected.size) is not int
+            or not 0 < expected.size <= MAX_MEDIA_BYTES
+            or type(expected.sha256) is not str or len(expected.sha256) != 64
+            or any(char not in '0123456789abcdef' for char in expected.sha256)
+            or type(expected.mime_type) is not str
+            or expected.mime_type not in ('image/png', 'image/jpeg', 'image/gif', 'image/webp')
+            or result.get('isError') is not False):
+        invalid()
+    data = result.get('structuredContent')
+    if type(data) is not dict:
+        invalid()
+    encoded = data.get('data')
+    if (type(encoded) is not str or len(encoded) > MAX_MEDIA_BASE64
+            or type(data.get('size')) is not int or data['size'] != expected.size
+            or data.get('sha256') != expected.sha256 or data.get('mime_type') != expected.mime_type):
+        invalid()
+    raw = base64.b64decode(encoded, validate=True)
+    if (len(raw) != expected.size or hashlib.sha256(raw).hexdigest() != expected.sha256
+            or base64.b64encode(raw).decode('ascii') != encoded):
+        invalid()
+    metadata = {key: value for key, value in data.items() if key != 'data'}
+    result['structuredContent'] = metadata
+    result['content'] = [
+        {'type': 'text', 'text': dumps(metadata)},
+        {'type': 'image', 'data': encoded, 'mimeType': expected.mime_type},
+    ]
+
+
+def _clean_body(body, known, policy=None, binary=None):
     """应用值只在这里清理一次；service 的预清理结果再次进入时规则幂等。"""
     cleaner = redaction.Cleaner(known, policy)
     clean = {'jsonrpc': '2.0', 'id': body.get('id')}
@@ -433,7 +471,7 @@ def _clean_body(body, known, policy=None):
                     raise redaction.RedactionError('redacted key collision')
                 clean_result.update(item)
         clean_result['structuredContent'] = data
-        clean_result['content'] = [{'type': 'text', 'text': dumps(data)}]
+        clean_result['content'] = [{'type': 'text', 'text': dumps(data)}] if binary is None else []
     else:
         clean_result = {}
         for key, value in result.items():
@@ -452,6 +490,8 @@ def _clean_body(body, known, policy=None):
                 if clean_result.keys() & item.keys():
                     raise redaction.RedactionError('redacted key collision')
                 clean_result.update(item)
+    if binary is not None:
+        _binary_result(clean_result, binary)
     if 'resultType' in result:
         clean_result['resultType'] = result['resultType']
     if cleaner.changed:
@@ -711,10 +751,12 @@ def _encode_data_page(body, modern, status, headers, known, policy, page, server
     return Reply(status, encoded.encode('ascii'), tuple(headers), modern)
 
 
-def encode_reply(body, modern, status=200, headers=(), known=(), policy=None, page=None):
+def encode_reply(body, modern, status=200, headers=(), known=(), policy=None, page=None, binary=None):
     """净化副本后有界编码；paged data is cleaned before its view is sliced."""
     server = _result_server(body) if modern else None
     if page is not None:
+        if binary is not None:
+            return safe_reply(body.get('id'), modern, status, headers, tool=True, server=server)
         try:
             return _encode_data_page(body, modern, status, headers, known, policy, page, server)
         except asyncio.CancelledError:
@@ -728,7 +770,7 @@ def encode_reply(body, modern, status=200, headers=(), known=(), policy=None, pa
             return safe_reply(body.get('id') if type(body) is dict else None,
                               modern, status, headers, tool=True, server=server)
     try:
-        text = dumps(_clean_body(body, known, policy))
+        text = dumps(_clean_body(body, known, policy, binary))
     except asyncio.CancelledError:
         raise
     except OverflowError:

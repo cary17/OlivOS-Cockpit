@@ -114,6 +114,7 @@ cockpit_proc_get 嵌套深度 ≤ 8 层
                           privacy.denied_paths ≤ 256 条；脱敏规则各 ≤ 256 条、字段 ≤ 128 字符
 插件优先级文件           单文件 ≤ 64 KiB、条目 ≤ 500；损坏 / 未知版本拒绝，不整文档覆盖
 原生调度诊断             注册 / 运行任务各 ≤ 128 条；保存时区文件 ≤ 64 KiB，只读不触发
+QQ 图片传输              上传 / 下载各 ≤ 512 KiB（Base64 ≤699052 字符），轴长≤4096、像素≤4194304
 原始事件单次读取         ASCII JSON ≤ 256 KiB
 终端测试证据             ≤ 32 条、总量 ≤ 256 KiB、5 分钟、每次最多 8 条；不存消息或回复
 日志检索                 完整源文件 ≤ 1 MiB、单行 ≤ 64 KiB、正文 ≤ 128 KiB、清洗后检索分页
@@ -183,7 +184,7 @@ Lite / Full     互斥安装，若共用同一数据根则共享同一组文件
 
 ```
 Full 真实账号读      默认允许；仍受路径、字段白名单与资源上限约束
-Full 真实账号写      默认关闭；发送、重载、插件配置/文件更新、账号存档更新与插件优先级覆盖需要 permissions.full.real_account_write.enabled
+Full 真实账号写      默认关闭；发送、QQ 单成员管理/逐条审批、重载、插件配置/文件更新、账号存档更新与插件优先级覆盖需要 permissions.full.real_account_write.enabled
 Full OPK 管理        安装、覆盖与删除共用一个开关，默认关闭；需要 permissions.full.real_account_write.enabled + permissions.full.real_account_write.plugin_manage 同时开启
 Full 底层能力        需要 permissions.full.real_account_write.enabled + permissions.full.real_account_write.low_level_access 同时开启
 Lite 真实账号读      默认关闭；开启 permissions.lite.real_account_read 后才允许文件与账号读取
@@ -192,13 +193,15 @@ Lite 另一写入口      cockpit_terminal_input（虚拟终端输入）、cockp
                      与 cockpit_plugin_priority_update（严格限定自身 namespace），不受上述开关约束
 ```
 
-发送、重载、插件配置/配置文件更新、账号存档更新与插件优先级覆盖更新绑定 `real_account_write`；插件安装与插件删除共用同一独立开关 `permissions.full.real_account_write.plugin_manage`（缺省 `false`；v2 的 `plugin_install` / `plugin_delete` 与平铺 `full_plugin_install` / `full_plugin_delete` 按迁移说明合并，单侧开启迁移为关闭并记安全警告），不与底层开关合并。插件优先级覆盖不新增独立开关：Full 直接使用既有 `permissions.full.real_account_write.enabled` 且接受任一已加载 namespace；Lite 是第三个窄写入口，无额外开关与真实读要求，严格限定自身 `OlivOSCockpit`。`cockpit_proc_get` 与 `cockpit_intercept_rules` 绑定 `low_level_access`，同时要求 Full 写与底层开关。敏感 handler 内与提交前均复核权限/请求代次，不将 `readOnlyHint` 当授权。`cockpit_terminal_input` 不使用真实写开关。虚拟终端不是沙箱：被触发插件仍可能写真实文件/数据库、访问网络或产生其他副作用。两版共用 `cockpit_release_info`（只读发行查询）和 `cockpit_self_update`（显式 `confirm: true`，只有明确指定不同的 `target_profile` 才允许跨档）；连接、查询和生命周期回调不触发更新。
+发送（含受限 QQ 富文本）、QQ 单成员管理/逐条审批、重载、插件配置/配置文件更新、账号存档更新与插件优先级覆盖更新绑定 `real_account_write`；插件安装与插件删除共用同一独立开关 `permissions.full.real_account_write.plugin_manage`（缺省 `false`；v2 的 `plugin_install` / `plugin_delete` 与平铺 `full_plugin_install` / `full_plugin_delete` 按迁移说明合并，单侧开启迁移为关闭并记安全警告），不与底层开关合并。插件优先级覆盖不新增独立开关：Full 直接使用既有 `permissions.full.real_account_write.enabled` 且接受任一已加载 namespace；Lite 是第三个窄写入口，无额外开关与真实读要求，严格限定自身 `OlivOSCockpit`。`cockpit_proc_get` 与 `cockpit_intercept_rules` 绑定 `low_level_access`，同时要求 Full 写与底层开关。敏感 handler 内与提交前均复核权限/请求代次，不将 `readOnlyHint` 当授权。`cockpit_terminal_input` 不使用真实写开关。虚拟终端不是沙箱：被触发插件仍可能写真实文件/数据库、访问网络或产生其他副作用。两版共用 `cockpit_release_info`（只读发行查询）和 `cockpit_self_update`（显式 `confirm: true`，只有明确指定不同的 `target_profile` 才允许跨档）；连接、查询和生命周期回调不触发更新。
 
 控制目录、`privacy.denied_paths`、OlivOS 运行数据范围之外的路径及宿主源码写入属于最高禁令。普通文件读取限于日志、插件包元数据与其他插件数据 namespace；Full 文件更新另限已有非执行文本配置，账号存档另从磁盘启动配置解析。宿主源码与本插件控制数据始终不可写；普通文件工具也不写插件包。Full 专用的两个窄例外是 `cockpit_plugin_install`（安装新包或替换**同 namespace** 的现有包）和 `cockpit_plugin_delete`（删除顶层 OPK，可选清理 `数据根/<清单 namespace>`）。均拒绝路径外目标、控制数据与 Cockpit 自身包。Full 的第三个窄例外是 `cockpit_plugin_priority_update` 与删除的 opt-in 覆盖清理（`reset_priority: true`）：只写宿主运行目录下 `conf/plugin_priority.json` 的单目标覆盖（原生 `version: 1, plugins: {...}` 文档），无客户端路径，读兼容旧式裸整数；损坏或未知版本拒绝，不整文档覆盖，仅在真正缺失时首次创建。两版的 `cockpit_self_update` 是仅写自身现有 OPK 的独立窄例外，固定 GitHub 仓库、目标档位附件和宿主包根，保留唯一现有 OPK 文件名，不接受上传字节或客户端路径；只在已验证落盘、完整回执且授权仍有效后尝试重载。数据根与插件包根只来自受信任宿主上下文，MCP 请求不能扩根。写入格式、提交后核验与运行生效边界见 [受限写入与入站规则](docs/reference.md#4-受限写入与入站规则)。
 
 ### 2.7 出站脱敏
 
 两版默认开启（`privacy.redaction_enabled: true`），但这是用户可关闭的配置项，不是不可绕过的强制层。关闭后仍校验 JSON 形状、有限浮点、深度/节点/扫描预算。字段规则按完整字段名 case-insensitive 精确匹配，优先级为**用户 allow_fields > 用户 redact_fields > 内置凭据字段**；内置规则只覆盖已核实的凭据字段及分隔符变体，不含泛化的手机号、邮箱、IP、路径、证件号或账号 ID 猜测。
+
+图片下载的有界 Base64 也先做应用值清洗，再按服务端预期的大小、SHA-256 与 MIME 校验；改写或超限只能失败，不回退原字节。校验后以 MCP 图片内容块仅输出一份，文本与结构化结果共用清洗后的元数据，不缓存媒体、不做像素/OCR脱敏。
 
 数据续读的 `next_cursor` 在应用值清洗后生成，作为签名操作句柄保留；文件正文中的同名字段没有豁免，仍执行用户字段规则。游标绑定文件修订、namespace/path、配置代次及清洗上下文，变更后拒绝续读。
 
@@ -471,10 +474,11 @@ TLS 终止              本项目不做；需要时由外部反向代理承担
 
 完整工具清单、参数与权限元数据以 `OlivOSCockpit/registry.py`（Full）/ `profiles/lite_registry.py`（Lite）导出和 `tools/list` 静态 schema 为准；逐工具行为细节见 docs/reference.md。要点：
 
+- QQ 专用查询与单成员管理/逐条审批、受限富文本按已核实原生接缝绑定；共享读取沿用真实读，Full 写入沿用真实写，管理/审批均 confirm。不开放自动审批策略、批量或本地媒体路径；图片上传/删除仅 Full 写，预览下载共享真实读，源字节各限512KiB，按当前账号单页素材记录取得HTTPS预览，不接受任意URL；单页超预算拒绝，不裁片后继续游标；SDK 回执不替代运行效果验证。写模块必须在 Lite 物理剔除，参数与流程见 reference 和配套 skill。
 - 静态工具表：现代规范要求 `tools/list` 不随连接变化且顺序确定。运行时拿不到某个能力也不从列表删工具，调用返回 `isError: true`；未完成安全绑定的接口只在内部台账登记，二者不可混淆。全部工具名以 `cockpit_` 开头，定义按名称确定性排序。
 - `interfaces.json` 的 candidate 是固定源码审阅分类，不等于公开执行表。只有实际安全绑定进入 `tool_bindings` / registry 的名称对客户端可见；未绑定项不展示、不接受猜名调用，不发布永久失败的候选占位工具。hidden/blocked/internal（进程终止、线程强停、账号保存、消息反射等）只内部分类。
 - `catalog_tools.py` 是历史/审计候选快照，**永不并入运行注册表**，两个构建都不导入。
-- Lite 物理剔除：Lite 归档不含 `full_only.py`、`adapter_tools.py`、`file_write.py`、`account_write.py`、`intercept.py`、`plugin_install.py`、`plugin_delete.py` 及插件安装/删除实现，不通过运行时开关隐藏 Full 实现；共享的 `cockpit_terminal_input`、`cockpit_self_update` 与 `cockpit_plugin_priority_update` 是 Lite 仅有的非只读工具。`cockpit_plugin_install` 仅 Full，且需 `permissions.full.real_account_write.enabled` 与独立默认关闭的 `permissions.full.real_account_write.plugin_manage` 双授权；`cockpit_plugin_delete` 仅 Full，且需同一组双授权，优先级清理另由 opt-in `reset_priority` 指定；`cockpit_plugin_priority_update` 两版同名：Full 需 `permissions.full.real_account_write.enabled` 且接受任一已加载 namespace，Lite 无额外开关与真实读要求，严格限定自身 `OlivOSCockpit`。
+- Lite 物理剔除：Lite 归档不含 `full_only.py`、`adapter_tools.py`、`file_write.py`、`account_write.py`、`intercept.py`、`plugin_install.py`、`plugin_delete.py`、`qqguild_write.py`、`qqguild_richtext.py`、`qqguild_media_write.py` 及插件安装/删除实现，不通过运行时开关隐藏 Full 实现；共享的 `cockpit_terminal_input`、`cockpit_self_update` 与 `cockpit_plugin_priority_update` 是 Lite 仅有的非只读工具。`cockpit_plugin_install` 仅 Full，且需 `permissions.full.real_account_write.enabled` 与独立默认关闭的 `permissions.full.real_account_write.plugin_manage` 双授权；`cockpit_plugin_delete` 仅 Full，且需同一组双授权，优先级清理另由 opt-in `reset_priority` 指定；`cockpit_plugin_priority_update` 两版同名：Full 需 `permissions.full.real_account_write.enabled` 且接受任一已加载 namespace，Lite 无额外开关与真实读要求，严格限定自身 `OlivOSCockpit`。
 - 日志与插件数据只在 §3.2 的允许路径和 §2.3 的资源上限内读取，截断必须标记。所有发往客户端的应用值在统一响应构造边界按 §2.7 脱敏，两版同策略、无绕过参数；覆盖工具结果、正文、错误和降级路径。
 - 脱敏仅生成副本，不能改变宿主数据、文件或 SDK 原始参数；工具的文本与结构化结果必须来自同一份干净数据。必须区分应用值与协议信封/schema，保留必要的请求 ID、错误码、会话头及操作句柄。已知凭据只从 `server.api_key` 和宿主字段白名单有界采集，不反射补搜或记录原值。脱敏失败、超限或编码失败只能返回固定安全错误/截断并禁止 after_send，不得回退原文；CancelledError 继续按 §2.1 传播。
 - 用户选择保留规则脱敏后的正文，而非隐藏全部未知内容。不能把未命中规则等同于无敏感信息：无标签或未知格式的个人信息、业务秘密仍可能漏识别，原始磁盘内容也未被修改。
@@ -643,7 +647,7 @@ bots           无可靠适配器状态时 connection 为 'unknown'，断线账�
                关闭脱敏仍做 JSON/限额校验；未知业务秘密可能漏识别
                原始事件仅覆盖 run_plugin 转换前白名单字段，不宣称流量全覆盖
                异常/超限无原文降级、不执行 after_send；静态协议响应不依赖宿主凭据快照
-工具集         Full 72 个、Lite 44 个（以注册表导出为准）；全部以 cockpit_ 开头
+工具集         Full 82 个、Lite 48 个（以注册表导出为准）；全部以 cockpit_ 开头
                Lite 与 Full 共享虚拟终端、自更新和自身优先级覆盖，但不含 Full 专用的安装、删除和其他写模块
                未安全绑定的 candidate 及 hidden/blocked 只内部登记，不列出且猜名调用失败
                tool_bindings 与 Full/Lite registry、handler、测试文件一致；动态声明不遗漏

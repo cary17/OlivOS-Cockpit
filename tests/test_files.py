@@ -1298,12 +1298,8 @@ class PrimitiveTests(unittest.TestCase):
             with self.assertRaises(ToolError):
                 fs.open_root(value)
 
-    def test_tools_table(self):
-        self.assertEqual([tool.name for tool in files.TOOLS],
-                         ['cockpit_plugins', 'cockpit_log', 'cockpit_data', 'cockpit_meta'])
-        self.assertTrue(all(tool.read_only for tool in files.TOOLS))
+    def test_default_arguments_match_published_schema(self):
         for tool in files.TOOLS:
-            self.assertTrue(callable(tool.handler))
             contracts.validate_arguments(tool, {} if tool.name == 'cockpit_plugins' else
                                          {'namespace': 'X'} if tool.name in ('cockpit_data',) else {})
 

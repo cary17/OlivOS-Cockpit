@@ -19,7 +19,7 @@
 | `privacy.redaction_enabled` | `true` | 两版共用。关闭后不替换输出中的敏感值；结构和限额校验、路径屏蔽仍生效。 | `redaction_enabled` |
 | `privacy.denied_paths` | `[]` | 两版共用。字符串数组，最多 256 条；每条非空、最多 1024 字符且不含 NUL。详见[路径屏蔽](#路径屏蔽)。 | `denied_paths` |
 | `permissions.lite.real_account_read` | `false` | 只影响 Lite；打开才允许受限的真实账号和文件读取。Full 默认允许真实账号读取，仍受路径、脱敏与资源限制。 | `lite_real_account_read` |
-| `permissions.full.real_account_write.enabled` | `false` | Full 写总开关：消息发送、整加载器重载、受限插件配置/文件更新、账号存档更新、已加载插件的优先级覆盖。 | `full_real_account_write` |
+| `permissions.full.real_account_write.enabled` | `false` | Full 写总开关：消息发送（含 QQ 富文本）、QQ 图片素材上传/删除、QQ 单成员群管理与逐条入群审批、整加载器重载、受限插件配置/文件更新、账号存档更新、已加载插件的优先级覆盖。群管理与审批另需逐次 `confirm: true`；该开关不授予 QQ 平台自身权限。 | `full_real_account_write` |
 | `permissions.full.real_account_write.low_level_access` | `false` | Full 底层状态与入站规则，要求 `enabled: true`。 | `full_low_level_access` |
 | `permissions.full.real_account_write.plugin_manage` | `false` | Full 安装/替换与删除其他 OPK（两个动作合用一个开关），要求 `enabled: true`。删除时可选的 `reset_priority: true` 沿用本开关。 | v2 嵌套 `plugin_install` / `plugin_delete`；平铺 `full_plugin_install` / `full_plugin_delete`（合并，见迁移说明） |
 

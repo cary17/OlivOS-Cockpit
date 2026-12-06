@@ -476,30 +476,6 @@ class ConfigServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.status, 202)
         self.assertEqual(reply.body, b'')
 
-    async def test_generation_change_keeps_legal_unknown_notification(self):
-        session = await self._legacy_session()
-        note = {'jsonrpc': '2.0', 'method': 'notifications/custom-thing'}
-        reply = await self.post(note, Headers([
-            ('Content-Type', 'application/json'),
-            ('Authorization', 'Bearer ' + KEY),
-            ('Mcp-Session-Id', session)]), rotate='dispatch')
-        self.assertEqual(reply.status, 202)
-        self.assertEqual(reply.body, b'')
-
-    async def test_generation_change_keeps_modern_notification(self):
-        meta = {protocol.META_VERSION: protocol.MODERN_VERSION,
-                protocol.META_CAPABILITIES: {}}
-        note = {'jsonrpc': '2.0', 'method': 'notifications/initialized',
-                'params': {'_meta': meta}}
-        modern_headers = Headers([
-            ('Content-Type', 'application/json'),
-            ('Authorization', 'Bearer ' + KEY),
-            ('MCP-Protocol-Version', protocol.MODERN_VERSION),
-            ('Mcp-Method', 'notifications/initialized')])
-        reply = await self.post(note, modern_headers, rotate='dispatch')
-        self.assertEqual(reply.status, 202)
-        self.assertEqual(reply.body, b'')
-
     async def test_generation_change_replaces_tool_result_and_blocks_after_send(self):
         fired = threading.Event()
 

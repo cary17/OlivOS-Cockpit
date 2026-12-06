@@ -98,6 +98,19 @@ class Context:
     runtime_diagnostics: Callable[[], dict] | None = field(default=None, compare=False, repr=False)
 
 
+MAX_MEDIA_BYTES = 512 * 1024
+MAX_MEDIA_BASE64 = 4 * ((MAX_MEDIA_BYTES + 2) // 3)
+
+
+@dataclass(frozen=True)
+class BinaryPayload:
+    """服务端生成的完整性期望；不包含正文，也不接受客户端字段。"""
+
+    size: int
+    sha256: str
+    mime_type: str
+
+
 @dataclass
 class Outcome:
     data: Any
@@ -105,6 +118,7 @@ class Outcome:
     truncated: bool = False
     after_send: Callable[[], None] | None = None
     page: Any = field(default=None, repr=False)
+    binary: BinaryPayload | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)

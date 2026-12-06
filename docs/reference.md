@@ -78,6 +78,28 @@ dingtalk/discord 的 `API.sendGroupMessage` / `API.sendPrivateMessage` / `API.se
 
 `cockpit_proc_get` 只接受枚举路径 `plugin_names`、`bot_hashes`、`olivos_version`、`olivos_svn`，按资源上限限制返回大小与深度，只返回原生 JSON 标量（数值须有限）、列表及字符串键字典，不做任意属性反射或自定义对象的 `str()`/`repr()` 转换。
 
+### QQ 官方 Bot 管理、审批与富文本
+
+十个 QQ 专用工具按已核实接缝绑定 `qqGuildv2_link / qqGuild` 的固定原生接口。`cockpit_qqguild_group_query`（bot_state/mute_state/blacklist）、`cockpit_qqguild_join_requests`、`cockpit_qqguild_markdown_images` 与图片预览下载在 Full/Lite 共用真实读权限；Lite 默认关闭。`cockpit_qqguild_group_manage`、`cockpit_qqguild_join_request_handle`、`cockpit_qqguild_send_markdown` 与 `cockpit_qqguild_send_card` 仅 Full，沿用真实写总开关；它们属于同一账号授权域内的单次外部修改，不增加子开关，也不授予 QQ 平台自身权限。管理/审批另需 `confirm: true`，不开放持续自动策略或批量数组。
+
+群管理只允许 mute/unmute/blacklist_add/blacklist_remove/remove 和单个成员；mute 必填 1..2592000 秒，其他动作禁止携带时长。黑名单与移除调用原生批处理函数时也只传单元素列表；移除及拒绝入群固定不追加黑名单。审批必须带精确 group_openid、member_openid 和 join_request_id，reject_reason 仅用于 decline。目标 ID 不接受路径/URL分隔符，正文中的申请 ID 保留为不透明字符串。SDK 调用前后复核账号对象、平台、启用状态和配置代次，异常或提交后的结果核验失败不承诺无副作用、不自动重放。
+
+原生 `active: true` 表示 API 接受；管理/审批的 `data.target_status` 为 accepted/failed/unconfirmed。accepted 只说明原生回执清单包含该目标，SDK 的 removed_openids 可能从成功回执及请求成员生成，并非独立群成员查询；unconfirmed 表示缺单目标效果证据，不能宣称已入群、移除或禁言生效。已知失败清单非空即返回 `isError`，包括对象形式的失败条目。
+
+群黑名单和申请列表每次只取一页，cursor 显式续读、limit 请求范围 1..50（默认20）；bot_state/mute_state 不接受分页参数。黑名单使用已核实的原生单页接缝，不调用自动扫到末页的便捷接口。媒体查询只提供 cursor，保留 images/next_cursor/total 及可得状态字段，移除重复原始正文。结果复用有界 JSON 复制（深度8、节点20000、单串64KiB、累计文本256KiB、单容器500项），不截断单页后交出下一页游标；若最终响应仍被统一预算标为 truncated，客户端必须停止续读。
+
+Markdown 以 content 或 template_id+params 二选一，正文 UTF-8 最多64KiB；模板最多32个唯一键，每项最多8个非空值，键最多64字符、值1024字符，键值总量最多64KiB。明确区分 qq_group/qq_private/guild_channel/guild_private，频道私聊目标须为既有 DM 会话 ID。卡片仅群/C2C 的固定 tuwen 格式，title 1..50、description 1..200字符、url 与 pic_url 均必填且为无凭据的 HTTPS 链接（最多1024字节）。成功发送另标 `data.delivery: unknown`。两者只提交正文或链接，不在发送中开放 local_images、上传/下载、交互键盘、引用上下文或原始 payload；素材传输另用下述专用工具，原有纯文本工具契约不变。
+
+`cockpit_qqguild_markdown_image_upload`（Full 写）只收客户端标准 Base64，解码前编码长度≤699052字符、解码后≤512KiB，PNG/JPEG/GIF/WebP 先做有界头/尺寸检查（轴长≤4096、像素≤4194304）再交SDK的base64资源分支，不传路径、URL或文件名。回执仅投影素材标识/引用/尺寸及状态，另给上传源字节size/SHA-256，不暴露预签名上传参数；失败或不完整回执不自动清理、回滚、重传。
+
+`cockpit_qqguild_markdown_image_download`（共享真实读）按bot_hash/image_id和可选cursor重新查询该账号的指定素材单页，唯一匹配后取 `preview_url`，不是请求 `qqbot-media://` 引用。平台字段与时效见[官方素材管理](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/material-management.html)。不自动扫页、不接收调用方URL、不落盘或缓存；HTTPS仅443，每跳重新验证全部DNS地址为公网并固定sockaddr连接，原主机名用于TLS/SNI/Host，不携带认证头、Cookie或环境代理，不修改全局DNS。重定向最多2跳，拒绝HTTP降级/内容压缩，源读取≤512KiB并校验已声明长度，授权/账号/预算在读取中复核。等待预算不保证能停止已阻塞的DNS或系统调用，未结束worker仍占并发名额。
+
+图片Base64先按普通应用字段统一清洗，再与服务端原始大小、SHA-256、MIME及规范Base64校验；改写或超限只能固定失败，不绕过清洗回退原字节。完整图片以单个标准MCP image内容块传送，文本和structuredContent均为同一份清洗后元数据，保留1MiB最终响应上限。无像素/OCR脱敏；头检查不解压像素，不承诺图像完整解码或预览字节等于上传原图。
+
+`cockpit_qqguild_markdown_image_delete`（Full 写）只删精确单image_id，要求confirm:true，保留原生404/40035008失败语义；成功回执目标不匹配也报未确认错误。删除使素材引用失效，不撤回历史消息中已转存副本；不提供批量、自动清理、重试或回滚。
+
+参数、目标来源与逐次授权流程见[QQ 使用指引](../skills/olivos-cockpit/references/qqguild.md)。旧宿主缺相应方法时保持工具注册并安全失败，平台权限、内邀白名单、配额或限频拒绝不通过裸 API 绕过。
+
 ## 3. 插件数据自动续读（cockpit_data）
 
 `cockpit_data` 不需要启用新开关：`read` 的完整结果能放入响应预算时按原形态返回，否则自动返回第一页。先清洗完整的有界源内容，再分页其脱敏视图，不独立清洗裸字节切片。

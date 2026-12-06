@@ -3,7 +3,7 @@ name: olivos-cockpit
 description: >-
   通过已连接的 OlivOS Cockpit MCP 工具诊断机器人宿主：服务与加载器状态、账号、
   插件、日志、原始事件、插件数据与原生账号查询。执行已授权的受控操作：虚拟终端
-  测试输入、真实消息发送、受限配置与账号存档写入、入站拦截、Full 插件安装/覆盖/
+  测试输入、真实消息及 QQ 富文本发送、QQ 群单成员管理与逐条入群审批、受限配置与账号存档写入、入站拦截、Full 插件安装/覆盖/
   删除/优先级覆盖/重载，以及 Cockpit 自身版本查询与自更新。当用户要调试 OlivOS 机器人或通过
   MCP 操作宿主时使用；不用于开发、构建或修改本插件或 OlivOS 源码。
 metadata:
@@ -36,6 +36,7 @@ metadata:
 | 工具/适配器能力预检、原生好友/群/成员/消息/主机查询 | [native-queries.md](references/native-queries.md)：单个目标按需查询，不扇出 |
 | 读插件数据与续读、改其他插件配置文件/配置数据库 | [plugin-data.md](references/plugin-data.md)：list → read → 游标续读 |
 | 发送真实消息（通用与各适配器专用） | [send.md](references/send.md) |
+| QQ 官方群管理、逐条入群审批、Markdown/卡片发送与图片素材查询/传输/删除 | [qqguild.md](references/qqguild.md)：先查单页并核对精确目标；管理/审批确认后才写，富文本明确聊天类型 |
 | 虚拟终端测试输入与处理证据、入站拦截规则 | [terminal.md](references/terminal.md) |
 | 预检/安装/覆盖/删除第三方 OPK、插件优先级覆盖、整加载器重载 | [opk-admin.md](references/opk-admin.md) |
 | 查 Cockpit 版本、更新、显式切换 Full / Lite 或回退 | [self-update.md](references/self-update.md) |

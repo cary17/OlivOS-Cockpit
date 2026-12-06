@@ -1117,7 +1117,7 @@ class _Service:
         return policy.snapshot if policy is not None else None
 
     def _encode(self, body, modern, status=200, headers=(), policy=None, known=None, page=None,
-                host_credentials=True):
+                host_credentials=True, binary=None):
         policy = policy or self._policy()
         try:
             key = _encode_policy_key()
@@ -1128,12 +1128,17 @@ class _Service:
                 return protocol.safe_reply(
                     body.get('id') if type(body) is dict else None,
                     modern, status, headers, tool=True)
+            binary_key = _supports(protocol.encode_reply, ('binary',)) if binary is not None else None
+            if binary is not None and binary_key is None:
+                return protocol.safe_reply(body.get('id'), modern, status, headers, tool=True)
             options = {}
+            if binary_key is not None:
+                options[binary_key] = binary
             if key is not None:
                 options[key] = self._policy_arg(policy)
             if page_key is not None:
                 options[page_key] = page
-            if key is not None or page_key is not None:
+            if key is not None or page_key is not None or binary_key is not None:
                 return protocol.encode_reply(body, modern, status, headers, known, **options)
             # 协议层尚无策略参数：脱敏关闭时原值构造信封，否则按旧签名脱敏。
             if not self._redaction_enabled(policy):
@@ -1307,9 +1312,12 @@ class _Service:
                 result.setdefault('_meta', {})['io.olivoscockpit/operationId'] = operation_id
             if server is not None:
                 result.setdefault('_meta', {})[protocol.META_SERVER] = server
+            options = {'page': outcome.page}
+            if getattr(outcome, 'binary', None) is not None:
+                options['binary'] = outcome.binary
             reply = self._encode(
                 protocol.result_body(req.ident, result, req.modern), req.modern,
-                policy=policy, known=known, page=outcome.page)
+                policy=policy, known=known, **options)
             if task is not None and reply.failed:
                 task.ok = False
             return reply

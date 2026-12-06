@@ -32,7 +32,7 @@ class BuildTests(unittest.TestCase):
                     if lite:
                         expected -= {'full_only.py', 'adapter_tools.py', 'file_write.py',
                                      'account_write.py', 'intercept.py', 'plugin_install.py',
-                                     'plugin_delete.py'}
+                                     'plugin_delete.py', 'qqguild_write.py', 'qqguild_richtext.py', 'qqguild_media_write.py'}
                     self.assertTrue(expected <= names, expected - names)
                     self.assertIn('app.json', names)
                     self.assertIn('__init__.py', names)
@@ -51,7 +51,8 @@ class BuildTests(unittest.TestCase):
                     self.assertEqual('full_only.py' in names, not lite)
                     self.assertEqual('adapter_tools.py' in names, not lite)
                     for module in ('file_write.py', 'account_write.py', 'intercept.py',
-                                   'plugin_install.py', 'plugin_delete.py'):
+                                   'plugin_install.py', 'plugin_delete.py', 'qqguild_write.py',
+                                   'qqguild_richtext.py', 'qqguild_media_write.py'):
                         self.assertEqual(module in names, not lite)
                     self.assertNotIn('catalog_tools.py', names)
                     for module in ('config.py', 'raw.py', 'read_tools.py', 'account_tools.py'):
@@ -185,7 +186,7 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as clean
     assert ('OlivOSCockpit.full_only' in sys.modules) == (not lite)
     assert ('OlivOSCockpit.adapter_tools' in sys.modules) == (not lite)
     for full_module in ('file_write', 'account_write', 'intercept', 'plugin_install',
-                        'plugin_delete'):
+                        'plugin_delete', 'qqguild_write', 'qqguild_richtext', 'qqguild_media_write'):
         assert ('OlivOSCockpit.' + full_module in sys.modules) == (not lite)
     assert 'OlivOSCockpit.catalog_tools' not in sys.modules
     assert {tool.name for tool in read_tools.TOOLS + account_tools.TOOLS} <= names
