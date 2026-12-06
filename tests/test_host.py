@@ -425,6 +425,85 @@ class SendTests(unittest.TestCase):
             self.assertTrue(self.spec.handler(ctx, dict(SEND_ARGS, target_type='qq_group')).is_error)
         self.assertEqual(routes, [True, False, False])
 
+    def test_qq_private_route_explicit_gated_and_never_silent(self):
+        """qq_private 仅在 send_type=private 且显式请求时走 flag_from_qq 路径。
+
+        默认 private 绝不能静默设置 QQ 标记；旧宿主（无 ignore_event_passive）
+        必须在 event.send 之前失败，不能成功 no-op。
+        """
+        class NativeEventAction:
+            def send_qq_msg(self, *args, ignore_event_passive=False, **kwargs):
+                raise AssertionError('host adapter must not be driven in isolation tests')
+
+        class Upstream:
+            class qqGuildv2SDK:
+                event_action = NativeEventAction()
+
+        ctx, _, proc = authorized()
+        bot = Bot('hash-a')
+        bot.platform = Platform('qqGuildv2_link', 'qqGuild', 'public')
+        proc.Proc_data['bot_info_dict'] = {bot.hash: bot}
+        routes = []
+        base_olivos = ctx.olivos
+
+        class Olivos:
+            def __getattr__(self, name):
+                return getattr(base_olivos, name)
+            qqGuildv2SDK = Upstream.qqGuildv2SDK
+
+        ctx = Context(proc=proc, root=ctx.root, data_root=ctx.data_root, olivos=Olivos(),
+                      config=ctx.config, permission_mode='full')
+        with patch.object(Event, 'send', lambda event, *a, **kw: routes.append(
+                getattr(event.data, 'extend', {}).get('flag_from_qq', False))):
+            # 正常路径：显式 qq_private 打标记。
+            out = self.spec.handler(ctx, dict(SEND_ARGS, target_type='qq_private'))
+            self.assertFalse(out.is_error, out.data)
+            # 默认 private 不打标记，沿用普通路由。
+            out = self.spec.handler(ctx, dict(SEND_ARGS))
+            self.assertFalse(out.is_error, out.data)
+            # 显式 qq_private 但 send_type=group 拒绝。
+            out = self.spec.handler(ctx, dict(SEND_ARGS, send_type='group', target_type='qq_private'))
+            self.assertTrue(out.is_error, out.data)
+            # 非目标 SDK 拒绝。
+            other = Bot('hash-b')
+            other.platform = Platform('onebot', 'qq', 'default')
+            proc.Proc_data['bot_info_dict'] = {'hash-b': other}
+            out = self.spec.handler(
+                ctx, dict(SEND_ARGS, bot_hash='hash-b', target_type='qq_private'))
+            self.assertTrue(out.is_error, out.data)
+        self.assertEqual(routes, [True, False])
+
+    def test_qq_private_old_host_without_capability_fails_closed(self):
+        """旧宿主 send_qq_msg 没有 ignore_event_passive：拒绝提交，不发消息。"""
+        class OldEventAction:
+            def send_qq_msg(self, target_event, chat_id, message, reply_msg_id=None,
+                            flag_direct=False, quote_msg_id=None, event_id=None,
+                            force_active=False, allow_markdown=True):
+                return None
+
+        class Upstream:
+            class qqGuildv2SDK:
+                event_action = OldEventAction()
+
+        ctx, _, proc = authorized()
+        bot = Bot('hash-a')
+        bot.platform = Platform('qqGuildv2_link', 'qqGuild', 'public')
+        proc.Proc_data['bot_info_dict'] = {bot.hash: bot}
+        base_olivos = ctx.olivos
+
+        class Olivos:
+            def __getattr__(self, name):
+                return getattr(base_olivos, name)
+            qqGuildv2SDK = Upstream.qqGuildv2SDK
+
+        ctx = Context(proc=proc, root=ctx.root, data_root=ctx.data_root, olivos=Olivos(),
+                      config=ctx.config, permission_mode='full')
+        with patch.object(Event, 'send', return_value=None) as send:
+            out = self.spec.handler(ctx, dict(SEND_ARGS, target_type='qq_private'))
+        self.assertTrue(out.is_error, out.data)
+        self.assertEqual([call for call in ctx.olivos.API.sdk.calls if call[0] == 'send'], [])
+        send.assert_not_called()
+
     def test_account_id_budget_is_256_bits(self):
         for value, rejected in (((1 << 256) - 1, False), (1 << 256, True)):
             with self.subTest(rejected=rejected):
@@ -535,6 +614,7 @@ class SendTests(unittest.TestCase):
         with self.assertRaises(ToolError):
             validate_arguments(self.spec, dict(SEND_ARGS, message=''))
         validate_arguments(self.spec, dict(SEND_ARGS, send_type='group', target_type='qq_group'))
+        validate_arguments(self.spec, dict(SEND_ARGS, target_type='qq_private'))
         for invalid in (None, True, 'auto'):
             with self.subTest(invalid=invalid), self.assertRaises(ToolError):
                 validate_arguments(self.spec, dict(SEND_ARGS, target_type=invalid))

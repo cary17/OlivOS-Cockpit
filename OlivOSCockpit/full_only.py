@@ -1,6 +1,7 @@
 """Full 专属写工具；Lite 打包时整个模块被删除。"""
 
 import asyncio
+import inspect
 import logging
 import math
 import os
@@ -23,7 +24,7 @@ from .host import MISSING, safe, scalar
 LOGGER = logging.getLogger(__name__)
 
 SEND_TYPES = ('private', 'group')
-QQ_TARGET_TYPES = ('qq_group', 'guild_channel')
+QQ_TARGET_TYPES = ('qq_group', 'guild_channel', 'qq_private')
 MAX_MESSAGE = 64 * 1024
 MAX_ID = 256
 MAX_CONFIG_VALUE = 64 * 1024
@@ -150,6 +151,21 @@ def _deliver(ctx, olivos, bot, identity, send_type, target, message, host_id=Non
             return failure('Adapter does not support active private message submission')
         if sdk == 'dodo_poll' and host_id is None:
             return failure('DoDo poll private submission requires host_id in its dedicated tool')
+    if target_type == 'qq_private':
+        # 显式 C2C 只允许 qqGuildv2_link 的 send_qq_msg 路径；默认 private 不打 QQ 标记。
+        if sdk != 'qqGuildv2_link':
+            return failure('Explicit qq_private target_type is only supported for QQ Guild v2')
+        # 新版宿主的主动 C2C 依赖 send_qq_msg 的 ignore_event_passive 关键字；
+        # 旧版没有它，safe 探测后 fail-closed，不静默 no-op。
+        probe = safe(lambda: 'ignore_event_passive' in inspect.signature(
+            olivos.qqGuildv2SDK.event_action.send_qq_msg).parameters)
+        if probe is not True:
+            return failure('Host adapter does not support active QQ private submission')
+        # 宿主读取 Event.data.extend，而不是构造前的 fake SDK 事件。
+        flags = {'flag_from_qq': True}
+        if (safe(lambda: setattr(event.data, 'extend', flags)) is MISSING
+                or safe(lambda: event.data.extend) is not flags):
+            return failure('Native QQ private submission is unavailable')
     if sdk == 'dodobot_ea':
         queues = safe(lambda: event.plugin_info.get('tx_queue'))
         if type(queues) not in (list, tuple) or not queues:
@@ -210,7 +226,7 @@ def _send(ctx, args):
     if 'target_type' in args:
         target_type = _string(args, 'target_type')
         if target_type not in QQ_TARGET_TYPES:
-            raise ToolError('target_type must be qq_group or guild_channel')
+            raise ToolError('target_type must be qq_group, guild_channel or qq_private')
     target = _string(args, 'target_id')
     message = _string(args, 'message', limit=MAX_MESSAGE, max_bytes=MAX_MESSAGE)
     data = host.bot_info_dict(ctx.proc)
@@ -220,8 +236,12 @@ def _send(ctx, args):
     identity = _identity(bot)
     if identity is None or identity[0] != hash_:
         return failure('Unknown bot_hash')
-    if target_type is not None and (send_type != 'group' or identity[2][0] != 'qqGuildv2_link'):
-        return failure('target_type is only supported for QQ Guild v2 group submission')
+    if target_type is not None:
+        if target_type == 'qq_private':
+            if send_type != 'private' or identity[2][0] != 'qqGuildv2_link':
+                return failure('target_type=qq_private is only supported for QQ Guild v2 private submission')
+        elif send_type != 'group' or identity[2][0] != 'qqGuildv2_link':
+            return failure('target_type is only supported for QQ Guild v2 group submission')
     olivos = ctx.olivos
     if olivos is None:
         return failure('Host message API unavailable')
@@ -372,15 +392,17 @@ TOOLS = (
     ToolSpec(
         name='cockpit_send',
         description=(
-            'Send text as the given configured account. For QQ Guild v2 group sends, '
-            'set target_type=qq_group for a QQ group; omission keeps guild_channel routing. '
+            'Send text as the given configured account. For QQ Guild v2 sends, '
+            'set target_type=qq_group for a QQ group or target_type=qq_private (private sends '
+            'only) for an active C2C message; omission keeps the existing guild route. '
             'Submission is not proof of delivery.'
         ),
         schema=object_schema({
             'bot_hash': {'type': 'string', 'minLength': 1},
             'send_type': {'type': 'string', 'enum': list(SEND_TYPES)},
             'target_type': {'type': 'string', 'enum': list(QQ_TARGET_TYPES),
-                            'description': 'Optional QQ Guild v2 group route; default is guild_channel.'},
+                            'description': 'Optional QQ Guild v2 route: qq_group/guild_channel for group, '
+                                           'qq_private for private; omission keeps the existing guild route.'},
             'target_id': {'type': 'string', 'minLength': 1},
             'message': {'type': 'string', 'minLength': 1, 'maxLength': MAX_MESSAGE},
         }, ('bot_hash', 'send_type', 'target_id', 'message')),

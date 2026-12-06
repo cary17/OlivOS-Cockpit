@@ -10,6 +10,7 @@ from .host import TOOLS as HOST_TOOLS
 from .plugin_priority import LITE_TOOL as PRIORITY_TOOL
 from .raw_tools import TOOLS as RAW_TOOLS
 from .read_tools import TOOLS as READ_TOOLS
+from .schedule_tools import TOOLS as SCHEDULE_TOOLS
 from .self_update import TOOLS as RELEASE_TOOLS
 from .terminal import TOOLS as TERMINAL_TOOLS
 
@@ -17,6 +18,6 @@ MODE = 'lite'
 TOOLS = tuple(sorted(
     FILE_TOOLS + HOST_TOOLS + RAW_TOOLS + READ_TOOLS + ACCOUNT_TOOLS + TERMINAL_TOOLS
     + RELEASE_TOOLS + (PRIORITY_TOOL,)
-    + CONFIG_READ_TOOLS + TEST_RESULT_TOOLS + LOG_TOOLS + DIAGNOSTIC_TOOLS,
+    + CONFIG_READ_TOOLS + TEST_RESULT_TOOLS + LOG_TOOLS + DIAGNOSTIC_TOOLS + SCHEDULE_TOOLS,
     key=lambda tool: tool.name,
 ))

@@ -2,7 +2,7 @@
 
 本文件承接协议接入、工具行为、安全机制与失败边界的完整说明；README 面向真人使用者的安装、接入、风险提示与许可，[配置指南](configuration.md) 承接本地字段、模板、屏蔽策略和迁移，[配套 skill](../skills/olivos-cockpit/SKILL.md) 指导 agent 使用全部已发布功能，[AGENTS.md](../AGENTS.md) 面向开发 agent。文档与实现不一致时，以源码为准并顺手更正文档。
 
-当前静态审阅基线：OlivOS Release 1.0.2-beta.3，commit [`c6a99fc2a3b4`](https://github.com/OlivOS-Team/OlivOS/tree/c6a99fc2a3b4cc7dd1ea8e7b6fe762b7bee7c7d4)；Full/Lite 两个 OPK 与配套 skill 使用同一发布版本。`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。每次源码开发的最新上游选择流程见 [AGENTS.md §8.0](../AGENTS.md#80-开发前识别最新上游源码)，不将此历史台账自动重标为新版本。
+完整静态审阅基线：OlivOS Release 1.0.2-beta.3，commit [`c6a99fc2a3b4`](https://github.com/OlivOS-Team/OlivOS/tree/c6a99fc2a3b4cc7dd1ea8e7b6fe762b7bee7c7d4)；Full/Lite 两个 OPK 与配套 skill 使用同一发布版本。`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。每次源码开发的最新上游选择流程见 [AGENTS.md §8.0](../AGENTS.md#80-开发前识别最新上游源码)，不将此历史台账自动重标为新版本。
 
 ## 1. 接口台账（interfaces.json）
 
@@ -22,15 +22,23 @@
 - `tool_bindings` 记录实际公开工具、handler（含首行号）、权限、Full/Lite 归属及对应测试文件。插件代码移动 handler 首行后必须同步该映射（`tests/test_inventory.py` 有独立回归），但上游静态审阅区不随本插件代码重写。
 - 台账用于确定候选能力与危险接口；未绑定 candidate 与 hidden/blocked/internal 只内部登记，不出现在 `tools/list`，猜名调用同样失败。台账不能替代目标部署的实机运行验证。
 
+2026-12-06 的增量开发源码为 OlivOS **1.0.7-beta.1**，固定 commit [`fcea31802e3d`](https://github.com/OlivOS-Team/OlivOS/tree/fcea31802e3d12444769561b5f0b9c9ee1456ba5)：核对 QQ C2C 路由、加载来源、原生调度及重载排空接缝。新增绑定不计入上表历史定义数，也不将历史 `source` 改标为新版；这不代表新版全部接口审阅或真实宿主运行验收。宿主性能/流量统计运行在总控进程，当前未绑定可向插件返回完整快照的查询接缝，不发布统计占位工具。
+
 ## 2. 工具行为细节
 
 ### 插件开发诊断
 
 `cockpit_plugin_diagnose(namespace, bot_hash?)` 在 Full/Lite 中沿用 `real_account_read`，关联磁盘包、运行清单、版本差异、重复 namespace 和宿主兼容阈值。`loaded` 仅表示加载器登记；宿主可能在 `init` 失败后保留记录，因此 `init_health` 固定为 `unknown`。它不执行目标插件代码，也不把版本一致等同于包字节一致。
 
+`duplicate_namespace` 保持磁盘扫描语义；`loader_selection` 独立读取加载器记录的 `elected_source` 与该 namespace 的 `shadowed` 来源，返回 `{is_opk, path}`，路径仅为包根内安全相对路径，仍受 `privacy.denied_paths` 约束。最多扫描 128 条、保留 64 条遮蔽记录，畸形或不允许投影的来源标记 `truncated` 并合并到响应截断标记；不能据部分空列表判断没有遮蔽。旧宿主缺来源能力时 `supported: false`，原因固定说明不可用。来源描述的是加载器选择记录，不证明当前磁盘包字节仍与已加载代码一致。
+
+`cockpit_plugin_schedule(namespace?)` 在 Full/Lite 中同样沿用真实读权限，Lite 默认拒绝。只读投影加载器原生调度器的已注册任务 `tasks`、所选范围的 `task_count`、运行中任务 `running` 和 `generation` / `epoch` / `accepting`；注册与运行任务各最多 128 条，超限或键形状不符安全失败。`running: null` 表示该状态未知，空数组仅表示本次采样未见运行任务；注册、运行中均不证明任务成功，也不推断下次执行时间。缺原生调度能力时工具仍在静态列表中，调用结构化失败。
+
+调度的 `settings` 仅从固定的 `conf/plugin_schedule.json` 经安全文件层读取最多 64 KiB，返回保存的 `saved_timezone`、原始字节 SHA-256 `revision` 与 `status`（`saved` / `unavailable` / `invalid_format` / `too_large`）。`saved` 只说明文件字段可投影，不校验 IANA 名称目录，也不证明运行时采用了该时区；文件缺失或被拒绝不会推断默认时区。任务状态与保存配置是尽力读取的独立视图，不保证跨字段原子快照。该工具不触发、启停或修改任务，不写时区，不返回回调/trigger 对象。
+
 `cockpit_plugins` 按宿主分组目录布局递归发现，最多 10 层、全树 500 条目录项，仍受累计 64 MiB 源读取预算约束；超限或无法安全扫描会标记截断。清单元数据增加有界 `support`、`message_mode`、`menu_config`、`webui_config` 声明。嵌套记录提供包根内相对 `package_path`；`cockpit_meta` 的 `namespace`、顶层 `filename`、`package_path` 三选一。扫描不完整时拒绝 namespace 唯一性结论。安装和删除仍只操作顶层包，不得把嵌套路径剥成 basename 后当作同一目标。
 
-指定 `bot_hash` 时诊断按已核实的宿主分支解释 `support` 三维匹配及实际调用顺序，提醒前序插件可能阻断；匹配不证明回调成功。只读检查现存类字典的回调声明，不执行 descriptor。菜单与 WebUI 只显示声明，不证明资源齐全、认证可用或页面可运行，不提供任意菜单调用。该固定 Release 没有可复用的插件通用 scheduler，工具不伪造任务列表或启停能力。
+指定 `bot_hash` 时诊断按已核实的宿主分支解释 `support` 三维匹配及实际调用顺序，提醒前序插件可能阻断；匹配不证明回调成功。只读检查现存类字典的回调声明，不执行 descriptor。菜单与 WebUI 只显示声明，不证明资源齐全、认证可用或页面可运行，不提供任意菜单调用。历史台账基线没有原生调度接口；新版能力由下述独立只读工具探测，缺失时不伪造任务列表。
 
 `cockpit_capabilities(bot_hash?, tool?)` 只读预检当前档位工具的权限、读写属性与有限原生方法是否存在；对状态／版本查询按固定宿主适配器分支给出 `supported`、`unsupported` 或 `unknown`，`runtime_verified` 恒为 false。不构造事件、不探测网络或发送消息，也不据账号字典成员判断在线。真实查询无结果与调用异常保持原错误文案，分别补充 `no_native_result` 与 `native_call_failed` 原因；静态支持不替代运行调用。
 
@@ -59,7 +67,7 @@
 
 19 个适配器单 text 段发送工具显式绑定于 `adapter_tools.py`。固定基线下仅支持字符串重解析的 OPQ、BiliLive、HackChat、MhyVila、Xiaoheihe 专用项只内部登记，不公开。`cockpit_send` 与它们都只构造**单个 text 段**，不接受媒体段、文件路径参数、原始 payload 或动态 action。仅在原生消息模式能安全传递段列表时提交；会把文本重新编码后解析为 CQ/OP 的适配器模式返回 `isError`，不做不安全回退。因而静态注册不等于所有适配器当前可执行。
 
-- **QQ Guild v2**：仅 `cockpit_send` 的 `send_type: "group"` 接受可选 `target_type`。发 QQ 群时传 `"qq_group"` 和该账号可用的 QQ 群 openid；发频道子频道时传 `"guild_channel"` 和子频道 ID。省略时保持频道路由，不按 ID 外观或入站事件猜测。识别到宿主明确的本地拒绝时返回工具错误，不回显原生错误详情。
+- **QQ Guild v2**：`cockpit_send` 的 `send_type: "group"` 可传 `target_type: "qq_group"` 和群 openid，或 `"guild_channel"` 和子频道 ID；`send_type: "private"` 可显式传 `"qq_private"` 和用户 openid，走 QQ C2C 原生路由。三种显式目标仅适用于 `qqGuildv2_link`，不能混用群与私聊目标类型。省略时保持原频道路由，不按 ID 外观或入站事件猜测。C2C 提交前探测原生 `send_qq_msg` 的 `ignore_event_passive` 能力，旧宿主缺失时安全拒绝，不把旧分支的空操作当成功；识别到宿主明确的本地拒绝时返回工具错误，不回显原生错误详情。
 - **Milky**：标准 `onebot / qq` Milky 模型须使用宿主自动适配器。通用和专用工具走同一原生控制队列；`target_id` 为正十进制字符串（至多 256 bits），不经浮点数转换。队列不可用、已满或入队失败返回 `isError: true`，不走其他发送路径；成功只说明宿主控制队列已接收，不等待适配器回包。
 - **Telegram**：群文本新调用推荐 `cockpit_telegram_send_group`；`cockpit_telegram_send` 是它的兼容别名，发送参数与群路由相同（同 `bot_hash/message/target_id`），结果仅 `action` 回显值不同。一次发送只调用其中一个工具，失败不通过别名重放或补发。
 - QQ Guild v1 主动私聊、通用工具缺 `host_id` 的 DoDo poll 私聊，以及没有可用发送分支或队列的 DoDo EA 仍返回 `isError: true`。DoDo poll 专用私聊工具可显式传入 `host_id`。
@@ -222,7 +230,7 @@ Cockpit 的发现与维护全部只读：
 - `cockpit_plugins` 与按 namespace 调用的 `cockpit_meta` 每次扫描累计最多读取 64 MiB 包及清单源数据。`cockpit_plugins` 另受聚合响应预算（响应上限的 1/4）约束；到达预算时停止扫描并标记截断。`cockpit_meta` 若受读取或目录预算限制而不能确认唯一匹配，返回扫描不完整错误；可用已核实的精确 `filename` 单独读取，不受累计扫描预算影响。
 - **两套独立 8 名额**：所有 HTTP 请求（含 ping/tools/list）占入口名额，满额立即 503；`tools/call` 另占 worker 名额，超时释放 HTTP 等待不代表尚未结束的 worker 名额已归还。等待预算 10 秒；超时或取消只结束等待，未结束的调用继续占用名额，不补开线程；不会撤销已提交的发送或重启。**写操作超时后不要自动重试**。
 - `cockpit_raw_events` 缓存 ≤256 条、单条 ≤64 KiB、总量 ≤4 MiB、保留 5 分钟；单次返回最多 8 条且 ASCII JSON 合计 ≤256 KiB；裁剪、预算丢弃及采集锁竞争都会标记不完整。意外读取故障返回固定安全工具错误，不伪装正常空快照；服务侧取消继续传播。
-- `cockpit_reload` 的回执只表示 Cockpit 已安排在 HTTP 响应写完后尝试调用 `set_restart()`；不确认入队或重启。实际重启范围是整个插件加载器（含 Cockpit 自身），所有传统会话随之结束。
+- `cockpit_reload` 的回执只表示 Cockpit 已安排在 HTTP 响应写完后尝试调用 `set_restart()`；不确认入队或重启。实际重启范围是整个插件加载器（含 Cockpit 自身），所有传统会话随之结束。OlivOS 1.0.7-beta.1 会先关闭调度入口并等待运行中任务排空，忙碌或排空超时可能拒绝重载；这也影响自更新回执后的重载尝试。未见重启时核对宿主日志和调度状态，不自动重放写操作。
 - 插件与其他插件共用加载器进程。Python 异常兜底不能隔离段错误、C 扩展死循环占满 GIL 或宿主内存耗尽；`BaseException` 捕获也不能终止已阻塞的线程。
 
 ## 8. 服务生命周期与协议边界

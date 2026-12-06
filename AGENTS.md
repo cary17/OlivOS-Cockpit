@@ -10,7 +10,9 @@ OlivOS 的 MCP 调试工具。以 OPK 插件形态运行在 OlivOS 插件加载�
 
 **开发源码基线**：每次开始开发前，按 §8.0 自动查询上游最新公开 Release；正式版和测试版一起按发布时间选择，以对应 commit 的源码为本次开发基线，不能把下面的历史审阅版本当作永久开发目标。
 
-**当前已审阅基线**：OlivOS Release **1.0.2-beta.3**，commit [`c6a99fc2a3b4`](https://github.com/OlivOS-Team/OlivOS/tree/c6a99fc2a3b4cc7dd1ea8e7b6fe762b7bee7c7d4)（2026-12-01 重新核实仍为最新发布版）。对该版本的完整静态阅读台账为仓库根目录的 `interfaces.json`（分区与计数见 docs/reference.md §1）。
+**完整静态审阅基线**：OlivOS Release **1.0.2-beta.3**，commit [`c6a99fc2a3b4`](https://github.com/OlivOS-Team/OlivOS/tree/c6a99fc2a3b4cc7dd1ea8e7b6fe762b7bee7c7d4)。对该版本的完整静态阅读台账为仓库根目录的 `interfaces.json`（分区与计数见 docs/reference.md §1）。
+
+**增量源码核查**：2026-12-06 按 §8.0 核实最新公开版为 **1.0.7-beta.1**，固定 commit [`fcea31802e3d`](https://github.com/OlivOS-Team/OlivOS/tree/fcea31802e3d12444769561b5f0b9c9ee1456ba5)。本次按该源码核对发送路由、加载来源、调度与重载接缝；这不代表新版全部接口审阅或真实宿主验收，历史台账的 `source` 不重标。
 
 **发布版本约定**：Full / Lite 两个 OPK 与配套 skill 使用同一发布版本；`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。任何插件能力、工具 schema、权限或失败语义变更，必须在同一变更中同步 skill 的功能路由与使用指引（`skills/olivos-cockpit/`），并保持现有构建/测试中的版本一致性与 Lite 物理剔除校验。
 
@@ -111,6 +113,7 @@ cockpit_proc_get 嵌套深度 ≤ 8 层
 配置 / 脱敏文件          v2 / v3 配置 ≤ 64 KiB + 256 字节；旧平铺配置 / 脱敏文件 ≤ 64 KiB
                           privacy.denied_paths ≤ 256 条；脱敏规则各 ≤ 256 条、字段 ≤ 128 字符
 插件优先级文件           单文件 ≤ 64 KiB、条目 ≤ 500；损坏 / 未知版本拒绝，不整文档覆盖
+原生调度诊断             注册 / 运行任务各 ≤ 128 条；保存时区文件 ≤ 64 KiB，只读不触发
 原始事件单次读取         ASCII JSON ≤ 256 KiB
 终端测试证据             ≤ 32 条、总量 ≤ 256 KiB、5 分钟、每次最多 8 条；不存消息或回复
 日志检索                 完整源文件 ≤ 1 MiB、单行 ≤ 64 KiB、正文 ≤ 128 KiB、清洗后检索分页
@@ -364,7 +367,7 @@ OlivOS 框架已有接口覆盖所需语义时直接复用，不另写同功能�
 
 ```
 1. HTTP 响应完整发送、授权仍有效时，才尝试调用 set_restart()，避免连接被提前切断
-2. 回执只表示 Cockpit 已安排尝试，不确认宿主入队或重载完成
+2. 回执只表示 Cockpit 已安排尝试，不确认宿主入队或重载完成；支持原生调度的宿主可能因忙碌或任务排空超时拒绝重载
 3. 账号更新、配置变化或宿主自动重启策略也可能打断服务，调用方按断线处理
 ```
 
@@ -464,7 +467,7 @@ TLS 终止              本项目不做；需要时由外部反向代理承担
 
 ## 4. 工具集契约
 
-开发诊断的新增边界：包目录可只读递归发现和用 `package_path` 精确取清单，安装／删除仍限定顶层；加载登记不等于 `init` 健康，路由、菜单与 WebUI 只解释声明。配置读取仅查有界原生缓存标量，不用无界数据库读取或 pickle；能力预检不发网络请求。终端测试证据仅为自身提交的加载器进出，逐插件异常与输出归属未安全绑定，不猜测；调度任务不提供占位接口。日志检索必须完整源先清洗再选片，游标绑定修订、配置与清洗上下文。service 状态只报自身有界计数；随机 operation_id 只关联结果／响应／after_send 阶段，不证明送达或运行生效。行为说明与调用路由分别以 reference 和 skill 为准。
+开发诊断的新增边界：包目录可只读递归发现和用 `package_path` 精确取清单，安装／删除仍限定顶层；加载登记不等于 `init` 健康，路由、菜单与 WebUI 只解释声明。配置读取仅查有界原生缓存标量，不用无界数据库读取或 pickle；能力预检不发网络请求。终端测试证据仅为自身提交的加载器进出，逐插件异常与输出归属未安全绑定，不猜测；原生调度只读投影已注册任务与运行状态，沿用真实读权限，不触发任务或写时区，缺能力安全失败。日志检索必须完整源先清洗再选片，游标绑定修订、配置与清洗上下文。service 状态只报自身有界计数；随机 operation_id 只关联结果／响应／after_send 阶段，不证明送达或运行生效。行为说明与调用路由分别以 reference 和 skill 为准。
 
 完整工具清单、参数与权限元数据以 `OlivOSCockpit/registry.py`（Full）/ `profiles/lite_registry.py`（Lite）导出和 `tools/list` 静态 schema 为准；逐工具行为细节见 docs/reference.md。要点：
 
@@ -640,7 +643,7 @@ bots           无可靠适配器状态时 connection 为 'unknown'，断线账�
                关闭脱敏仍做 JSON/限额校验；未知业务秘密可能漏识别
                原始事件仅覆盖 run_plugin 转换前白名单字段，不宣称流量全覆盖
                异常/超限无原文降级、不执行 after_send；静态协议响应不依赖宿主凭据快照
-工具集         Full 71 个、Lite 43 个（以注册表导出为准）；全部以 cockpit_ 开头
+工具集         Full 72 个、Lite 44 个（以注册表导出为准）；全部以 cockpit_ 开头
                Lite 与 Full 共享虚拟终端、自更新和自身优先级覆盖，但不含 Full 专用的安装、删除和其他写模块
                未安全绑定的 candidate 及 hidden/blocked 只内部登记，不列出且猜名调用失败
                tool_bindings 与 Full/Lite registry、handler、测试文件一致；动态声明不遗漏

@@ -25,6 +25,7 @@ class LoaderTests(unittest.TestCase):
 import base64
 import hashlib
 import io
+import inspect
 import json
 import os
 import queue
@@ -433,17 +434,34 @@ with tempfile.TemporaryDirectory() as directory:
         message = '[CQ:image,file=literal][OP:at,id=3]'
         args = {'bot_hash': qq.hash, 'send_type': 'group', 'target_id': '123', 'message': message}
         qq_api = OlivOS.qqGuildv2SDK.event_action
+        c2c_supported = 'ignore_event_passive' in inspect.signature(qq_api.send_qq_msg).parameters
         with patch.object(qq_api, 'send_qq_msg', return_value=None) as qq_group, \
              patch.object(qq_api, 'send_msg', return_value=None) as guild_channel:
             out = call_map['cockpit_send'](main._context, dict(args, target_type='qq_group'))
             assert not out.is_error, out.data
             qq_group.assert_called_once()
             guild_channel.assert_not_called()
-            assert qq_group.call_args.kwargs['force_active'] is True
+            kwargs = qq_group.call_args.kwargs
+            assert kwargs.get('ignore_event_passive', kwargs.get('force_active')) is True
             for change in ({'target_type': 'guild_channel'}, {}):
                 out = call_map['cockpit_send'](main._context, dict(args, **change))
                 assert not out.is_error, out.data
             assert guild_channel.call_count == 2 and qq_group.call_count == 1
+        # autospec 保留原生能力签名；探测后仍只允许命中 QQ C2C 分派。
+        with patch.object(qq_api, 'send_qq_msg', autospec=True, return_value=None) as c2c, \
+             patch.object(qq_api, 'send_msg', return_value=None) as guild_channel, \
+             patch.object(qq_api, 'send_guild_private_msg', create=True, return_value=None) as guild_private:
+            out = call_map['cockpit_send'](main._context, dict(
+                args, send_type='private', target_type='qq_private', target_id='42'))
+            assert out.is_error is (not c2c_supported), out.data
+            guild_channel.assert_not_called()
+            guild_private.assert_not_called()
+            if c2c_supported:
+                c2c.assert_called_once()
+                assert c2c.call_args.kwargs['flag_direct'] is True
+                assert c2c.call_args.kwargs['ignore_event_passive'] is True
+            else:
+                c2c.assert_not_called()
         previous_queue = loader.Proc_info.control_queue
         control_queue = queue.Queue(maxsize=1)
         loader.Proc_info.control_queue = control_queue

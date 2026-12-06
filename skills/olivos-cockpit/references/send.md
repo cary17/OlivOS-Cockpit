@@ -6,7 +6,7 @@
 
 | 工具 | 参数 | 行为与边界 |
 |---|---|---|
-| `cockpit_send` | `bot_hash`、`send_type`（仅 private/group）、`target_id`、`message` | 单个文本段，不接受媒体、路径、URL、原始 payload 或动态 action |
+| `cockpit_send` | `bot_hash`、`send_type`（仅 private/group）、`target_id`、`message`；QQ Guild v2 可选 target_type | `group` 可选 qq_group/guild_channel，`private` 仅可显式 qq_private；省略保留原频道路由。单个文本段，不接受媒体或文件/URL 资源参数、原始 payload、动态 action |
 
 ```json
 {"name":"cockpit_send","arguments":{"bot_hash":"<查询取得的bot_hash>","send_type":"private","target_id":"<用户确认的接收方ID>","message":"用户已确认的消息正文"}}
@@ -41,7 +41,7 @@
 | `cockpit_telegram_send_private` | `target_id` | Telegram 私聊 |
 
 - **Telegram**：群文本两个入口都可用时优先 `cockpit_telegram_send_group`；`cockpit_telegram_send` 是参数与群路由相同的兼容别名。一次发送只选一个工具，失败不换别名重发。
-- **QQ Guild v2**：先确认目标是 QQ 群还是频道子频道。QQ 群用 `send_type:"group"`、`target_type:"qq_group"` 与群 openid；子频道用 `"guild_channel"` 与子频道 ID；省略 `target_type` 仍走频道，不从 ID 外观或历史猜。现场 schema 没有 `target_type` 时停止 QQ 群发送，不省略该字段试。
+- **QQ Guild v2**：先确认目标是 QQ 群、QQ 用户 C2C 还是频道子频道。QQ 群用 `send_type:"group"`、`target_type:"qq_group"` 与群 openid；C2C 用 `send_type:"private"`、`target_type:"qq_private"` 与用户 openid；子频道用 `send_type:"group"`、`target_type:"guild_channel"` 与子频道 ID。省略 `target_type` 保留原频道路由，不从 ID 外观或历史猜。现场 schema 缺少所需枚举或宿主拒绝能力时停止，不省略字段、换路由或用裸 API 重发。
 - **Milky**：标准自动适配器账号可用通用或专用工具；`target_id` 按正十进制字符串原样传，不转浮点。`submitted: true` 仅证明已进入 OlivOS 控制队列；队列不可用或已满是提交失败。
 - **dodo_poll 私聊**：还需用户确认的 `host_id`。
 

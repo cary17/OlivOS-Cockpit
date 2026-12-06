@@ -31,7 +31,7 @@ metadata:
 
 | 任务 | 参考与入口顺序 |
 |---|---|
-| 总览、加载/路由/菜单声明诊断、日志检索、原始事件、平台/端口错误 | [diagnostics.md](references/diagnostics.md)：status → 目标插件诊断 → 少量日志或检索 → 必要时 raw |
+| 总览、加载/遮蔽/路由声明诊断、原生调度状态、日志检索、原始事件、平台/端口错误 | [diagnostics.md](references/diagnostics.md)：status → 目标插件诊断；定时任务或重载排空问题查调度 → 少量日志或检索 → 必要时 raw |
 | 账号字典、存档读取、存档受限更新、账号类型/校验 | [accounts.md](references/accounts.md) |
 | 工具/适配器能力预检、原生好友/群/成员/消息/主机查询 | [native-queries.md](references/native-queries.md)：单个目标按需查询，不扇出 |
 | 读插件数据与续读、改其他插件配置文件/配置数据库 | [plugin-data.md](references/plugin-data.md)：list → read → 游标续读 |

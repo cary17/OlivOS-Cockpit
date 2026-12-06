@@ -163,6 +163,108 @@ class PluginDiagnosticsTests(unittest.TestCase):
         with self.assertRaisesRegex(ToolError, 'account was not found'):
             self.diagnose(bot_hash='missing')
 
+    def shadowed(self, *entries, missing=False, source=True):
+        self.models.setdefault('Demo', {'namespace': 'Demo'})
+        if source:
+            self.models['Demo']['source'] = {'is_opk': False, 'path': 'Two/Demo'}
+        if not missing:
+            self.proc.plugin_shadowed_list = list(entries)
+        return self.diagnose().data['loader_selection']
+
+    def test_loader_selection_reports_shadowed_and_elected_sources(self):
+        self.package('One/Demo')
+        self.package('Two/Demo')
+        result = self.shadowed(
+            {'is_opk': False, 'path': 'One/Demo', 'namespace': 'Demo'},
+            {'is_opk': True, 'path': 'Other/Ns', 'namespace': 'Other'},
+            'garbage', {'is_opk': False, 'path': '../outside', 'namespace': 'Demo'},
+            {'is_opk': False, 'path': '/etc/passwd', 'namespace': 'Demo'},
+            {'is_opk': False, 'path': '', 'namespace': 'Demo'})
+        self.assertTrue(result['supported'])
+        # 落选包只报同 namespace 且能通过包根路径校验的条目；畸形与越界不透传。
+        self.assertEqual(result['shadowed'],
+                         [{'is_opk': False, 'path': 'One/Demo'}])
+        self.assertEqual(result['elected_source'], {'is_opk': False, 'path': 'Two/Demo'})
+        # 畸形条目被拒绝后视图不完整，响应按截断报告而不是当作无重复。
+        self.assertTrue(result['truncated'])
+        self.assertTrue(self.diagnose().truncated)
+        # 宿主输入未变异。
+        self.assertEqual(self.proc.plugin_shadowed_list[2], 'garbage')
+        self.assertEqual(self.proc.plugin_shadowed_list[3]['path'], '../outside')
+
+    def test_loader_selection_without_host_field_is_not_reported_as_clean(self):
+        result = self.shadowed(missing=True)
+        self.assertFalse(result['supported'])
+        self.assertEqual(result['shadowed'], [])
+        self.assertIn('reason', result)
+        # 形状异常的值也不当能力支持处理。
+        self.proc.plugin_shadowed_list = 'legacy'
+        result = self.shadowed(missing=True)
+        self.assertFalse(result['supported'])
+        del self.proc.plugin_shadowed_list
+        self.assertFalse(self.shadowed(missing=True)['supported'])
+
+    def test_loader_selection_malformed_and_absent_sources_mark_incomplete(self):
+        # 无已加载 source 或拒绝路径把视图标为不完整，不当作无重复。
+        result = self.shadowed(missing=False, source=False)
+        self.assertTrue(result['truncated'])
+        self.assertIsNone(result['elected_source'])
+        self.package('One/Demo')
+        result = self.shadowed({'is_opk': False, 'path': '../outside', 'namespace': 'Demo'},
+                               {'is_opk': False, 'path': 'One/Demo', 'namespace': 'Demo'})
+        self.assertTrue(result['truncated'])
+        self.assertEqual(result['shadowed'], [{'is_opk': False, 'path': 'One/Demo'}])
+        self.assertTrue(self.diagnose().truncated)
+
+    def test_loader_selection_truncates_overbudget_entries(self):
+        from OlivOSCockpit import plugin_diagnostics as diag
+        entries = [{'is_opk': False, 'path': f'G{n}/Demo', 'namespace': 'Demo'}
+                   for n in range(diag._MAX_SHADOWED + 8)]
+        result = self.shadowed(*entries)
+        self.assertTrue(result['truncated'])
+        self.assertEqual(len(result['shadowed']), diag._MAX_SHADOWED)
+        clean = self.shadowed(*entries[:diag._MAX_SHADOWED])
+        self.assertFalse(clean['truncated'])
+        self.assertFalse(self.diagnose().truncated)
+
+    def scoped(self, denied_paths):
+        class Snap:
+            def __init__(self):
+                self.denied_paths = denied_paths; self.valid = True; self.generation = 1
+            def allows(self, permission, mode):
+                return permission == 'real_account_read'
+        class Manager:
+            def snapshot(self): return Snap()
+        return replace(self.ctx, config=Manager())
+
+    def test_loader_selection_denied_package_root_fails_closed(self):
+        self.package('Demo')
+        # 包根被 privacy.denied_paths 覆盖时整个诊断 fail-closed，不回退部分结果。
+        with self.assertRaisesRegex(ToolError, 'not accessible'):
+            plugin_diagnostics.cockpit_plugin_diagnose(
+                self.scoped(('plugin/app',)), {'namespace': 'Demo'})
+
+    def test_loader_selection_denied_leaf_and_subdirectory_is_hidden(self):
+        self.package('One/Demo')
+        self.package('Two/Demo')
+        entries = ({'is_opk': False, 'path': 'One/Demo', 'namespace': 'Demo'},
+                   {'is_opk': False, 'path': 'Two/Demo', 'namespace': 'Demo'})
+        self.proc.plugin_shadowed_list = list(entries)
+        self.models.setdefault('Demo', {'namespace': 'Demo'})
+        self.models['Demo']['source'] = {'is_opk': False, 'path': 'Two/Demo'}
+        # 子目录 deny 隐藏该来源，另一来源仍可见；视图标为不完整。
+        outcome = plugin_diagnostics.cockpit_plugin_diagnose(
+            self.scoped(('plugin/app/Two',)), {'namespace': 'Demo'})
+        selection = outcome.data['loader_selection']
+        self.assertTrue(outcome.truncated)
+        self.assertTrue(selection['supported'])
+        self.assertEqual(selection['shadowed'], [{'is_opk': False, 'path': 'One/Demo'}])
+        self.assertIsNone(selection['elected_source'])
+        # 未加 deny 时两个来源都可见。
+        clean = self.shadowed(*entries)
+        self.assertFalse(clean['truncated'])
+        self.assertEqual(clean['elected_source'], {'is_opk': False, 'path': 'Two/Demo'})
+
 
 if __name__ == '__main__':
     unittest.main()

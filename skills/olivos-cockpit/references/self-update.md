@@ -22,5 +22,5 @@ Cockpit 自身的版本查询与自更新。只处理 Cockpit 自己的包：通
    - **下载或校验失败**：未落盘，旧包保持不变。
    - **已落盘但回执前失败（超时、断线）**：文件可能已被替换，属结果不确定；旧包是否保留未知。
    - **完整回执后重启失败**：包已替换，加载器重启未完成，按失败如实报告，不回滚。
-4. `updated: true` 且 `persisted: true` 只确认包已核验落盘；回执的 `previous_profile` / `profile` 是原档与目标档。`restart: "attempt_after_response"` 表示完整回执发出且授权仍有效后才尝试重启，不代表成功入队；故障看宿主日志。旧传统会话可能需重新 initialize。
+4. `updated: true` 且 `persisted: true` 只确认包已核验落盘；回执的 `previous_profile` / `profile` 是原档与目标档。`restart: "attempt_after_response"` 表示完整回执发出且授权仍有效后才尝试重启，不代表成功入队；故障看宿主日志。原生调度任务排空失败也可能拒绝重载，按[重载排障](opk-admin.md#整加载器重载)处理。旧传统会话可能需重新 initialize。
 5. 重连后用 `cockpit_status` 核对运行版本和档位，不从 OPK 文件名推断档位。旧版缺少状态字段时，检查连接元数据的 `serverInfo.version` 并由维护者核实档位。结果不确定时**不重放**，对照[磁盘元数据与加载状态](diagnostics.md)和宿主日志。磁盘已是目标版本和档位、运行状态仍旧时，不应再次覆盖。切到不支持跨档的旧版后，下一次升级可能需要由维护者手动更换 OPK。

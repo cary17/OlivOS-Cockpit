@@ -1,7 +1,11 @@
 """只读安装／加载对照和声明路由诊断，不导入待诊断插件。"""
 
-from . import files, host
+from . import files, fs, host
 from .contracts import MAX_ENTRIES, Outcome, ToolError, ToolSpec, failure, object_schema
+
+# 遮蔽条目扫描与保留预算；宿主列表只迭代不复制。
+_MAX_SHADOWED = 64
+_MAX_SOURCE_PATH = 1024
 
 _EVENT_NAMES = (
     'init', 'init_after', 'save', 'private_message', 'private_message_sent',
@@ -113,6 +117,90 @@ def _route(ctx, bot_hash, namespace, record):
     return result
 
 
+def _safe_source(app_fd, entry):
+    """把宿主 source dict 投影为安全的相对来源描述；经包根句柄校验路径政策。
+
+    畸形、越界或被 deny 规则拒绝的来源返回 None，由调用方标记不完整。
+    """
+    if type(entry) is not dict:
+        return None
+    is_opk = entry.get('is_opk')
+    path = entry.get('path')
+    if type(is_opk) is not bool or type(path) is not str or not path or len(path) > _MAX_SOURCE_PATH:
+        return None
+    try:
+        # authorize_rel 汇集相对名校验、deny 规则与对象身份核对，不打开目标。
+        fs.authorize_rel(app_fd, path)
+    except ToolError:
+        return None
+    return {'is_opk': is_opk, 'path': '/'.join(fs._relative_names(path))}
+
+
+def _loader_selection(ctx, namespace, record, result):
+    """读取 Proc.plugin_shadowed_list 与已加载 source；旧宿主缺失字段按 unknown 处理。
+
+    任何失败都不当成无重复：supported=False 或 incomplete=True 时 shadowed
+    只是已知来源的部分视图。
+    """
+    result['supported'] = False
+    result['shadowed'] = []
+    result['elected_source'] = None
+    result['incomplete'] = False
+    proc_fields = host._fields(ctx.proc)
+    if proc_fields is None:
+        result['reason'] = 'Runtime loader state is unavailable'
+        return None
+    raw_list = dict.get(proc_fields, 'plugin_shadowed_list')
+    if type(raw_list) not in (list, tuple):
+        # 旧宿主没有该字段：不能把缺能力当成无重复。
+        result['reason'] = 'Loader shadowed list is not exposed by this host version'
+        return None
+    result['supported'] = True
+    try:
+        app_fd = fs.open_package_root(ctx)
+    except ToolError:
+        result['incomplete'] = True
+        result['reason'] = 'Plugin package root is unavailable'
+        return None
+    try:
+        if record is not None:
+            # 宿主 plugin_models_dict 的值本来就是 dict；非 dict 才走只读投影。
+            fields = record if type(record) is dict else host._fields(record)
+            source = fields.get('source') if fields is not None else None
+            if type(source) is dict:
+                result['elected_source'] = _safe_source(app_fd, source)
+            if result['elected_source'] is None:
+                # 入选来源未知；不做无重复或唯一来源的断言。
+                result['incomplete'] = True
+                result.setdefault('reason', 'Elected source is unknown or not permitted')
+        matched = 0
+        for index, entry in enumerate(raw_list):
+            if matched >= _MAX_SHADOWED or index >= 2 * _MAX_SHADOWED:
+                result['incomplete'] = True
+                result.setdefault('reason', 'Shadowed entries exceed the scan budget')
+                break
+            target = dict.get(entry, 'namespace') if type(entry) is dict else None
+            if type(target) is not str or not target or len(target) > 128:
+                result['incomplete'] = True
+                result.setdefault('reason', 'Some shadowed entries have unknown ownership')
+                continue
+            if target != namespace:
+                continue
+            matched += 1
+            safe = _safe_source(app_fd, entry)
+            if safe is None:
+                result['incomplete'] = True
+                result.setdefault('reason', 'Some shadowed sources are malformed or not permitted')
+            else:
+                result['shadowed'].append(safe)
+        result['shadowed'] = result['shadowed'][:_MAX_SHADOWED]
+        if not result['incomplete']:
+            result.pop('reason', None)
+    finally:
+        fs.close(app_fd)
+    return result
+
+
 def cockpit_plugin_diagnose(ctx, args):
     if not host.allowed(ctx, host.REAL_ACCOUNT_READ):
         return failure('Reading real plugin diagnostics is not permitted')
@@ -137,21 +225,30 @@ def cockpit_plugin_diagnose(ctx, args):
         'declared_callbacks': _callbacks(raw_runtime),
         'version_match': version_match,
         'duplicate_namespace': True if len(matches) > 1 else False if complete else None,
-        'compatibility': [dict(package_path=record.get('package_path', record['filename']),
-                               **_compatibility(ctx, record['manifest'])) for record in matches],
-        'init_health': 'unknown',
-        'health_note': 'Loader registration does not prove initialization or callback success',
+        'loader_selection': {'supported': False, 'shadowed': [], 'elected_source': None,
+                             'incomplete': True, 'truncated': False},
     }
+    selection = result['loader_selection']
+    _loader_selection(ctx, namespace, raw_runtime, selection)
+    result.update(
+        compatibility=[dict(package_path=record.get('package_path', record['filename']),
+                            **_compatibility(ctx, record['manifest'])) for record in matches],
+        init_health='unknown',
+        health_note='Loader registration does not prove initialization or callback success',
+    )
     if args.get('bot_hash') is not None:
         result['route'] = _route(ctx, args['bot_hash'], namespace, raw_runtime)
-    return Outcome(result, truncated=installed.truncated)
+    # 遮蔽视图不完整时向响应层标截断，避免上层误认完整。
+    selection['truncated'] = selection.pop('incomplete', False)
+    return Outcome(result, truncated=installed.truncated or selection['truncated'])
 
 
 TOOLS = (
     ToolSpec(
         'cockpit_plugin_diagnose',
         'Compare bounded installed metadata with loaded state and optional account support routing; '
-        'expose menu/WebUI declarations without executing callbacks. Initialization health remains unknown.',
+        'include bounded loader source selection when available, and expose menu/WebUI declarations '
+        'without executing callbacks. Initialization health remains unknown.',
         object_schema({
             'namespace': {'type': 'string', 'minLength': 1, 'maxLength': 128},
             'bot_hash': {'type': 'string', 'minLength': 1, 'maxLength': 256},

@@ -28,8 +28,8 @@
       }
     },
     "published_tools": {
-      "full": 71,
-      "lite": 43
+      "full": 72,
+      "lite": 44
     }
   },
   "parts": [
@@ -80155,7 +80155,7 @@
     "cockpit_plugin_config_set": {
       "handler": "OlivOSCockpit.full_only._plugin_config_set",
       "handler_file": "OlivOSCockpit/full_only.py",
-      "handler_line": 331,
+      "handler_line": 351,
       "required_permission": "real_account_write",
       "read_only": false,
       "profiles": [
@@ -80187,7 +80187,7 @@
     "cockpit_plugin_diagnose": {
       "handler": "OlivOSCockpit.plugin_diagnostics.cockpit_plugin_diagnose",
       "handler_file": "OlivOSCockpit/plugin_diagnostics.py",
-      "handler_line": 116,
+      "handler_line": 204,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80268,6 +80268,23 @@
       ],
       "verification": "repository_stub_tests; not_live_platform_verification"
     },
+    "cockpit_plugin_schedule": {
+      "handler": "OlivOSCockpit.schedule_tools.cockpit_plugin_schedule",
+      "handler_file": "OlivOSCockpit/schedule_tools.py",
+      "handler_line": 125,
+      "required_permission": "real_account_read",
+      "read_only": true,
+      "profiles": [
+        "full",
+        "lite"
+      ],
+      "tests": [
+        "tests/test_schedule_tools.py",
+        "tests/test_service_schedule.py",
+        "tests/test_build.py"
+      ],
+      "verification": "repository_fixture_tests; not_live_host_verification"
+    },
     "cockpit_plugins": {
       "handler": "OlivOSCockpit.files.cockpit_plugins",
       "handler_file": "OlivOSCockpit/files.py",
@@ -80287,7 +80304,7 @@
     "cockpit_proc_get": {
       "handler": "OlivOSCockpit.full_only._proc_get",
       "handler_file": "OlivOSCockpit/full_only.py",
-      "handler_line": 286,
+      "handler_line": 306,
       "required_permission": "low_level_access",
       "read_only": true,
       "profiles": [
@@ -80375,7 +80392,7 @@
     "cockpit_reload": {
       "handler": "OlivOSCockpit.full_only._reload",
       "handler_file": "OlivOSCockpit/full_only.py",
-      "handler_line": 235,
+      "handler_line": 255,
       "required_permission": "real_account_write",
       "read_only": false,
       "profiles": [
@@ -80406,7 +80423,7 @@
     "cockpit_send": {
       "handler": "OlivOSCockpit.full_only._send",
       "handler_file": "OlivOSCockpit/full_only.py",
-      "handler_line": 201,
+      "handler_line": 217,
       "required_permission": "real_account_write",
       "read_only": false,
       "profiles": [

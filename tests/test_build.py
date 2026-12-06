@@ -176,7 +176,7 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as clean
     import OlivOSCockpit.raw_tools as raw_tools
     import OlivOSCockpit.read_tools as read_tools
     import OlivOSCockpit.account_tools as account_tools
-    from OlivOSCockpit.contracts import Context, MODE_FULL, MODE_LITE
+    from OlivOSCockpit.contracts import Context, MODE_FULL, MODE_LITE, ToolError
     from OlivOSCockpit.registry import TOOLS
     names = {tool.name for tool in TOOLS}
     assert names and all(name.startswith('cockpit_') for name in names)
@@ -189,7 +189,8 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as clean
         assert ('OlivOSCockpit.' + full_module in sys.modules) == (not lite)
     assert 'OlivOSCockpit.catalog_tools' not in sys.modules
     assert {tool.name for tool in read_tools.TOOLS + account_tools.TOOLS} <= names
-    assert {'cockpit_release_info', 'cockpit_self_update'} <= names
+    assert {'cockpit_release_info', 'cockpit_self_update', 'cockpit_plugin_schedule'} <= names
+    assert 'OlivOSCockpit.schedule_tools' in sys.modules
     if lite:
         assert getattr(module.registry, 'MODE', MODE_FULL) == MODE_LITE
         assert names & FULL_ONLY == set()
@@ -240,6 +241,14 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as clean
     reply = protocol.encode_reply(protocol.result_body(7, {'token': 'secret-value'}), False)
     assert json.loads(reply.body)['result']['token'] == '[REDACTED]'
     ctx = Context(proc, str(base), data_root, olivos, config=manager, permission_mode=mode)
+    schedule = next(tool for tool in TOOLS if tool.name == 'cockpit_plugin_schedule')
+    assert schedule.read_only and schedule.required_permission == 'real_account_read'
+    try:
+        schedule_result = schedule.handler(ctx, {})
+    except ToolError as error:
+        assert 'unavailable' in str(error)
+    else:
+        assert schedule_result.is_error  # 缺调度器或 Lite 未授权，不能伪造空任务。
     result = next(tool for tool in TOOLS if tool.name == 'cockpit_bots').handler(ctx, {})
     assert result.is_error == lite
     terminal_tool = next(tool for tool in TOOLS if tool.name == 'cockpit_terminal_input')
