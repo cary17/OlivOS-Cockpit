@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 
 # 只取假件的固定名称字面量，不为源码契约检查加载插件入口。
-_fixture = ast.parse((Path(__file__).parent / 'qqguild_support.py').read_text())
+_fixture = ast.parse((Path(__file__).parent / 'qqguild_support.py').read_text(encoding='utf-8'))
 NATIVE_NAMES = ast.literal_eval(next(node.value for node in _fixture.body
                                     if isinstance(node, ast.Assign)
                                     and any(isinstance(target, ast.Name) and target.id == 'NATIVE_NAMES'
