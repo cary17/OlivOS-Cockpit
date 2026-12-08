@@ -58,6 +58,7 @@ class Manager:
 
 
 def make_scoped_ctx(root, mode=contracts.MODE_FULL, **values):
+    values.setdefault('enabled', True)
     return Context(proc=None, root=root, data_root=os.path.join(root, 'plugin/data'),
                    olivos=host_stub(), config=Manager(Snapshot(**values)), permission_mode=mode)
 

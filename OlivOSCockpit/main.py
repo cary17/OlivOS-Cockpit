@@ -81,13 +81,40 @@ def _mode():
     return MODE_LITE if getattr(registry, 'MODE', MODE_FULL) == MODE_LITE else MODE_FULL
 
 
+def _snapshot_of(manager):
+    """只读当前快照；异常交给观察/读取各自的边界处理。"""
+    if manager is None:
+        return None
+    for name in ('peek_snapshot', 'snapshot'):
+        reader = getattr(manager, name, None)
+        if callable(reader):
+            return reader()
+    return None
+
+
+def _ready(manager):
+    """监督目标是否已发布可用快照；enabled=false 与无效快照都不算就绪。"""
+    try:
+        return bool(getattr(_snapshot_of(manager), 'ready', False))
+    except BaseException:
+        return False
+
+
 def _raw_policy(context):
-    """采集时隔离 Lite 的真实账号原始包，只保留选中的虚拟终端。"""
+    """采集时隔离 Lite 的真实账号原始包，只保留选中的虚拟终端。
+
+    关闭（enabled=false）或配置失效时一律拒绝采集，且每次记录都重读当前
+    快照；这样即使 raw.uninstall 失败或残留旧包装器，也不会继续接收数据。
+    """
     def accept(record):
+        manager = getattr(context, 'config', None)
+        snapshot = None
+        if manager is not None:
+            snapshot = _snapshot_of(manager)
+            if getattr(snapshot, 'ready', False) is not True:
+                return False
         if context.permission_mode == MODE_FULL:
             return True
-        manager = getattr(context, 'config', None)
-        snapshot = manager.peek_snapshot() if type(manager) is config.ConfigManager else None
         allows = getattr(snapshot, 'allows', None)
         if callable(allows):
             try:
@@ -120,6 +147,45 @@ def _install_raw(context):
         _log(context.proc, 'host.raw_observer_unavailable: Could not attach the raw event observer; other tools remain available.')
 
 
+def _clear_terminal(context):
+    """停用或关闭时清除终端选择与错误；重新就绪后由 prepare 再做有界发现。"""
+    state = context.terminal
+    if type(state) is not dict:
+        return
+    state.clear()
+
+
+def _activate(context):
+    """就绪时准备终端并幂等安装观察器与拦截规则。"""
+    try:
+        terminal.prepare(context)
+    except BaseException:
+        context.terminal.update(checked=True, error='Debug terminal preparation failed')
+    _install_raw(context)
+    if context.terminal.get('error'):
+        _log(context.proc, 'host.terminal_unavailable: Check that an enabled terminal_link / terminal / default account is configured.')
+
+
+def _deactivate(context):
+    """关闭或失效：停服务、撤销观察与规则、清终端选择。每步独立兜底。
+
+    即使 raw.uninstall 失败，也必须继续 registry.detach 与停服；采集侧的
+    就绪门负责让残留包装器不再接收数据。
+    """
+    detach = getattr(registry, 'detach', None)
+    attempts = (
+        (service.request_stop, 'stop the MCP service'),
+        (lambda: raw.uninstall(context), 'uninstall the raw event observer'),
+        (lambda: detach(context) if callable(detach) else None, 'detach inbound interception rules'),
+        (lambda: _clear_terminal(context), 'clear the debug terminal selection'),
+    )
+    for action, stage in attempts:
+        try:
+            action()
+        except BaseException:
+            _log(context.proc, 'host.cleanup_failed: Could not ' + stage + '.', 4)
+
+
 def _current(context, manager):
     """回调归属门：只有当前目标可以发布、prepare 或撤销状态。"""
     target = _target
@@ -127,8 +193,10 @@ def _current(context, manager):
 
 
 def _terminal_tick(context, manager):
-    """监督循环的只读终端接缝：验证/重选，不发布配置、不清会话、不改代次。"""
+    """监督循环的只读终端接缝：仅就绪时验证/重选，不改配置、不清会话、不改代次。"""
     if _stopped(manager) or not _current(context, manager):
+        return
+    if not _ready(manager):
         return
     try:
         terminal.tick(context)
@@ -236,12 +304,10 @@ def _on_config(context, manager, snapshot):
     if _stopped(manager) or not _current(context, manager):
         return
     _tool_tick(context, manager)
-    # 就绪发布额外验证只读选择，不创建或迁移账号。
     if snapshot.ready:
-        try:
-            terminal.prepare(context)
-        except BaseException:
-            context.terminal.update(checked=True, error='Debug terminal preparation failed')
+        _activate(context)
+    else:
+        _deactivate(context)
     try:
         result = service.apply_config(context, manager, snapshot, tools=registry.TOOLS)
     except BaseException:
@@ -257,15 +323,12 @@ def _on_config(context, manager, snapshot):
 def _apply_context(proc, context, manager):
     """发布新 owner：清旧接替目标，旧回调随即被归属门丢弃。"""
     global _context, _manager, _target, _pending
-    try:
-        terminal.prepare(context)
-    except BaseException:
-        context.terminal.update(checked=True, error='Debug terminal preparation failed')
-    _install_raw(context)
+    if _ready(manager):
+        _activate(context)
+    else:
+        _deactivate(context)
     if service.web is None:
         _log(proc, 'service.dependency_unavailable: Could not import aiohttp; MCP will not listen.', 4)
-    if context.terminal.get('error'):
-        _log(proc, 'host.terminal_unavailable: Check that an enabled terminal_link / terminal / default account is configured.')
     with _lock:
         _context = context
         _manager = manager
@@ -299,14 +362,10 @@ class Event:
                 manager = previous_manager
                 # 初始化阶段只保存默认快照，不做阻塞 I/O。
                 manager.prepare()
-                try:
-                    terminal.prepare(context)
-                except BaseException:
-                    context.terminal.update(checked=True,
-                                            error='Debug terminal preparation failed')
-                _install_raw(context)
-                if context.terminal.get('error'):
-                    _log(Proc, 'host.terminal_unavailable: Check that an enabled terminal_link / terminal / default account is configured.')
+                if _ready(manager):
+                    _activate(context)
+                else:
+                    _deactivate(context)
             else:
                 # 旧 manager 必须停止，旧的监督循环才可能返回并接替新目标。
                 if previous_manager is not None and not _stopped(previous_manager):

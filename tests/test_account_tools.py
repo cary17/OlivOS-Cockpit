@@ -48,7 +48,7 @@ def account(bot_id, enabled=True):
 
 class Manager:
     def __init__(self):
-        self.current = config.Snapshot(valid=True, generation=1, full_real_account_write=True)
+        self.current = config.Snapshot(valid=True, enabled=True, generation=1, full_real_account_write=True)
 
     def snapshot(self):
         return self.current

@@ -591,8 +591,9 @@ class _Service:
         snapshot = _read_snapshot(manager)
         token = getattr(self, 'token', '') or ''
         if manager is not None:
-            # 有配置管理器时只信任其快照，不回退构造期的固定 token。
-            token = _value(snapshot, ('api_key', 'token', 'key'), '') if snapshot is not None else ''
+            # 有配置管理器时只信任其快照，不回退构造期的固定 token；
+            # 快照非 ready（如 enabled=false）时不保留 key，避免旧监听仍认证放行。
+            token = _value(snapshot, ('api_key', 'token', 'key'), '') if _ready(snapshot) else ''
         if type(token) is not str:
             token = ''
         return _Policy(token, _generation(snapshot), snapshot, _token_id(token))

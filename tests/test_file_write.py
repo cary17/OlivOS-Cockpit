@@ -21,7 +21,7 @@ from OlivOSCockpit import atomic_write, config, contracts, file_write, files, fs
 
 class Manager:
     def __init__(self):
-        self.current = config.Snapshot(valid=True, full_real_account_write=True, generation=1)
+        self.current = config.Snapshot(valid=True, enabled=True, full_real_account_write=True, generation=1)
 
     def snapshot(self):
         return self.current
@@ -122,8 +122,9 @@ class FileWriteTests(unittest.TestCase):
                 self.assertEqual(target.read_text(encoding='utf-8'), content)
 
     def test_full_write_is_required_even_for_direct_handler(self):
-        for current, mode in ((config.Snapshot(valid=True), contracts.MODE_FULL),
-                              (config.Snapshot(valid=False, full_real_account_write=True), contracts.MODE_FULL),
+        for current, mode in ((config.Snapshot(valid=True, enabled=True), contracts.MODE_FULL),
+                              (config.Snapshot(valid=False, enabled=True,
+                                               full_real_account_write=True), contracts.MODE_FULL),
                               (self.manager.current, contracts.MODE_LITE)):
             self.manager.current = current
             ctx = replace(self.ctx, permission_mode=mode)

@@ -155,7 +155,7 @@ class FilesystemFlowTests(unittest.TestCase):
         self.control = self.data / config.NAMESPACE_DIR / config.CONTROL_DIR
         self.control.mkdir(parents=True)
         (self.control / 'secret.json').write_text('{"secret":"private"}', encoding='utf-8')
-        self.snapshot = config.Snapshot(valid=True, generation=1, full_real_account_write=True)
+        self.snapshot = config.Snapshot(valid=True, enabled=True, generation=1, full_real_account_write=True)
         manager = types.SimpleNamespace(snapshot=lambda: self.snapshot)
         self.ctx = contracts.Context(None, str(self.root), str(self.data), config=manager)
 
@@ -180,7 +180,7 @@ class FilesystemFlowTests(unittest.TestCase):
         denied = self.data / 'Caf\u00e9'
         denied.mkdir()
         (denied / 'secret.json').write_text('{}', encoding='utf-8')
-        self.snapshot = config.Snapshot(valid=True, generation=2, full_real_account_write=True,
+        self.snapshot = config.Snapshot(valid=True, enabled=True, generation=2, full_real_account_write=True,
                                         denied_paths=(str(denied),))
         parent = self.opened(self.data, self.ctx)
         opening = fs.open_file
@@ -432,6 +432,7 @@ class FilesystemFlowTests(unittest.TestCase):
         manager.refresh()
         path = self.control / config.CONFIG_NAME
         document = json.loads(path.read_bytes())
+        document['enabled'] = True
         document['server']['api_key'] = 'OlivOS-' + 'A' * 16 + 'b' * 8 + '1' * 8
         original = config._encode(document)
         path.write_bytes(original)

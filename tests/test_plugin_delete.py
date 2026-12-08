@@ -42,7 +42,7 @@ class PluginDeleteTests(unittest.TestCase):
         self.file.write_bytes(opk())
         self.priority = root / 'conf/plugin_priority.json'
         self.priority.parent.mkdir()
-        self.snapshot = config.Snapshot(api_key='test-key', valid=True, generation=1,
+        self.snapshot = config.Snapshot(api_key='test-key', valid=True, enabled=True, generation=1,
                                         full_real_account_write=True, full_plugin_manage=True)
         self.proc = SimpleNamespace(get_plugin_list=lambda: ['Demo'], set_restart=Mock())
         olivos = SimpleNamespace(pluginAPI=SimpleNamespace(

@@ -14,8 +14,8 @@
 ## 快速开始
 
 1. 从 GitHub Releases 下载一个 OPK，放到宿主实际使用的插件包目录（默认 `<宿主运行目录>/plugin/app/`），按宿主常规方式加载。两版 namespace 相同，**只能装一个**。需要 Python 3.11 和宿主环境可导入的 `aiohttp`，不依赖其他 OPK。
-2. 在自动生成的 `<插件数据根>/OlivOSCockpit/control/config.json` 中设置 `server.api_key`，空密钥时不监听。参见[配置指南](docs/configuration.md)了解密钥格式、权限依赖、目录屏蔽、字段脱敏与旧版迁移，或直接下载 [config.json 模板](docs/examples/config.example.json)和 [redaction.json 模板](docs/examples/redaction.example.json)。不要用模板覆盖已有配置。
-3. 看宿主日志中的 `Service listening on …`，用实际监听端点连接客户端。以下示例使用同机默认端点 `http://127.0.0.1:8767/mcp`。若发生端口回退，以日志为准；`<api_key>` 替换为本地设置的密钥。
+2. 首次启动会自动创建 `<插件数据根>/OlivOSCockpit/control/config.json`，生成随机 `server.api_key`（`OlivOS-` 加 48 位字母数字）并默认 `enabled: false`，不会自行监听。已有配置中的空或缺失 key 会自动补随机 key 并保持 `enabled: false`；有效 key 保留，但缺 `enabled` 同样默认为 `false`。需在本地把 `enabled` 设为 `true` 才启用；日常开停也由顶层 `enabled` 控制。下载的 [config.json 模板](docs/examples/config.example.json) 含 `enabled: false` 和空 key，直接使用会补 key 并保持停用，需本地启用，不要覆盖已有配置。参见[配置指南](docs/configuration.md)了解密钥格式、`enabled`、权限依赖、目录屏蔽、字段脱敏与旧版迁移，以及 [redaction.json 模板](docs/examples/redaction.example.json)。
+3. 从本地 `control/config.json` 取得 key，只放进客户端私密配置，不要粘贴到对话或日志。把 `enabled` 设为 `true` 后看宿主日志中的 `Service listening on …`，用实际监听端点连接客户端。以下示例使用同机默认端点 `http://127.0.0.1:8767/mcp`。若发生端口回退，以日志为准；`<api_key>` 替换为本地配置中的密钥。
 
 | 产物 | 工具数 | 适用场景 |
 | --- | --- | --- |

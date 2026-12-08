@@ -34,6 +34,7 @@ class Manager:
         values.setdefault('api_key', 'test-key')
         values.setdefault('full_real_account_write', True)
         values.setdefault('full_plugin_manage', True)
+        values.setdefault('enabled', True)
         self.current = config.Snapshot(valid=True, generation=1, **values)
 
     def snapshot(self):
@@ -287,7 +288,7 @@ class InstallTests(Base):
 
     def test_denied_package_root_is_rejected(self):
         self.manager.current = config.Snapshot(
-            valid=True, generation=1, api_key='test-key', full_real_account_write=True,
+            valid=True, enabled=True, generation=1, api_key='test-key', full_real_account_write=True,
             full_plugin_manage=True, denied_paths=(self.app,))
         with self.assertRaises(ToolError):
             self.begin(package())
@@ -414,7 +415,7 @@ class ValidateTests(Base):
             self.validate(upload_id, data, ctx=other)
         self.assertEqual(plugin_install._UPLOAD['id'], upload_id)
         self.manager.current = config.Snapshot(
-            valid=True, generation=1, api_key='test-key', full_real_account_write=True,
+            valid=True, enabled=True, generation=1, api_key='test-key', full_real_account_write=True,
             full_plugin_manage=False)
         with self.assertRaises(ToolError):
             self.validate(upload_id, data)
@@ -500,7 +501,7 @@ class UploadTests(Base):
     def test_generation_and_permission_changes_revoke_and_sweep(self):
         upload_id = self.begin().data['upload_id']
         self.manager.current = config.Snapshot(
-            valid=True, generation=2, api_key='test-key', full_real_account_write=True,
+            valid=True, enabled=True, generation=2, api_key='test-key', full_real_account_write=True,
             full_plugin_manage=True)
         with self.assertRaises(ToolError):
             self.tool.handler(self.ctx, {

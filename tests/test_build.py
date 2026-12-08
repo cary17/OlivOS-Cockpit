@@ -151,6 +151,7 @@ import importlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -215,7 +216,7 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as clean
         assert 'cockpit_plugin_install' in names
         assert 'cockpit_plugin_delete' in names
         assert callable(getattr(module.registry, 'tick', None))
-    # 运行数据根：模板由 ConfigManager 首次刷新创建，无 key 不监听。
+    # 运行数据根：模板由 ConfigManager 首次刷新创建，并自动生成随机 key。
     data_root = str(base / 'plugin' / 'data')
     Path(data_root).mkdir(parents=True, exist_ok=True)
     proc = types.SimpleNamespace(
@@ -233,8 +234,15 @@ with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as clean
     assert (control / config.CONFIG_NAME).exists()
     assert (control / config.REDACTION_NAME).exists()
     template = json.loads((control / config.CONFIG_NAME).read_text('utf-8'))
-    assert template['server']['api_key'] == ''
+    assert re.fullmatch(r'OlivOS-[A-Za-z0-9]{48}', template['server']['api_key'])
+    assert template['enabled'] is False
     assert not manager.snapshot().ready
+    # 后续工具调用需要真实读，显式开启并等两次稳定发布。
+    template['enabled'] = True
+    (control / config.CONFIG_NAME).write_text(json.dumps(template), encoding='utf-8')
+    manager.refresh()
+    manager.refresh()
+    assert manager.snapshot().ready
     shutil.rmtree(package)
     from OlivOSCockpit import protocol, redaction, self_update, service
     assert self_update.cockpit_self_update.__module__ == 'OlivOSCockpit.self_update'

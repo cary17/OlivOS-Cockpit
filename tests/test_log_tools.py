@@ -115,7 +115,7 @@ class LogSearchTests(unittest.TestCase):
 
     def test_cursor_bound_to_config_owner_and_generation(self):
         self.write('Demo one\nDemo two\n')
-        snapshot = config.Snapshot(valid=True, api_key='owner-a', generation=1)
+        snapshot = config.Snapshot(valid=True, enabled=True, api_key='owner-a', generation=1)
         manager = SimpleNamespace(snapshot=lambda: snapshot)
         self.ctx = replace(self.ctx, config=manager, request_generation=1)
         token = self.search(limit=1).data['next_cursor']
@@ -156,7 +156,7 @@ class LogSearchTests(unittest.TestCase):
 
     def test_denied_path_and_lite_read_permission(self):
         self.write('Demo\n')
-        snapshot = config.Snapshot(valid=True, denied_paths=('logfile/' + self.filename,))
+        snapshot = config.Snapshot(valid=True, enabled=True, denied_paths=('logfile/' + self.filename,))
         manager = SimpleNamespace(snapshot=lambda: snapshot)
         self.ctx = replace(self.ctx, config=manager)
         with self.assertRaises(ToolError):

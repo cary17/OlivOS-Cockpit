@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 import stat
+import string
 import threading
 from dataclasses import dataclass, field, replace
 
@@ -49,6 +50,8 @@ PERMISSION_LOW_LEVEL_ACCESS = 'low_level_access'
 PERMISSION_PLUGIN_MANAGE = 'plugin_manage'
 
 _KEY_RE = re.compile(r'OlivOS-[A-Za-z0-9]{32,64}\Z')
+_KEY_ALPHABET = string.ascii_letters + string.digits
+_KEY_SUFFIX = 48
 _DIR_FLAGS = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_CLOEXEC', 0)
 _NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
 _DIR_FLAGS |= _NOFOLLOW
@@ -66,6 +69,7 @@ class ConfigError(Exception):
 
 
 _CONFIG_LAYOUT = {
+    'enabled': 'enabled',
     'server': {'listen_host': 'listen_host', 'listen_port': 'listen_port', 'api_key': 'api_key'},
     'privacy': {'redaction_enabled': 'redaction_enabled', 'denied_paths': 'denied_paths'},
     'permissions': {
@@ -81,6 +85,7 @@ _CONFIG_LAYOUT = {
 
 def _flat_template():
     return {
+        'enabled': False,
         'listen_host': DEFAULT_HOST,
         'listen_port': DEFAULT_PORT,
         'api_key': '',
@@ -136,14 +141,15 @@ class Snapshot:
     generation: int = 0
     fingerprint: str | None = None
     full_plugin_manage: bool = False
+    enabled: bool = False
 
     @property
     def ready(self):
-        return self.valid and bool(self.api_key)
+        return self.valid and self.enabled and bool(self.api_key)
 
     def allows(self, permission, mode):
         """默认拒绝；Lite 忽略 Full 专属字段，只在调用层判定。"""
-        if not self.valid or mode not in (MODE_FULL, MODE_LITE):
+        if not self.valid or not self.enabled or mode not in (MODE_FULL, MODE_LITE):
             return False
         if permission is None:
             return True
@@ -277,6 +283,17 @@ def _api_key(value):
     return value
 
 
+def _new_api_key():
+    """生成符合 _api_key 的随机 key；不合格随机串重试，不发布无效值。"""
+    for _ in range(64):
+        value = KEY_PREFIX + ''.join(secrets.choice(_KEY_ALPHABET) for _ in range(_KEY_SUFFIX))
+        try:
+            return _api_key(value)
+        except ConfigError:
+            pass
+    raise ConfigError('api_key could not be generated', 'key_generation_failed')
+
+
 def _flatten_config(data, layout, label):
     if type(data) is not dict:
         raise ConfigError(label + ' must be a JSON object')
@@ -307,7 +324,9 @@ def _merge_opk_permissions(data, prefix=''):
 
 def _upgrade_config(data):
     if 'version' not in data:
-        allowed = set(_flat_template()) - {'full_plugin_manage'} | {'full_plugin_install', 'full_plugin_delete'}
+        # Legacy flat files predate enabled; it only exists in v3 documents.
+        allowed = (set(_flat_template()) - {'full_plugin_manage', 'enabled'}
+                   | {'full_plugin_install', 'full_plugin_delete'})
         _known(data, allowed, CONFIG_NAME)
         reduced = _merge_opk_permissions(data, 'full_')
         return _group_config(data), reduced
@@ -329,6 +348,7 @@ def _config_values(data):
     data = _flatten_config({key: value for key, value in data.items() if key != 'version'},
                            _CONFIG_LAYOUT, CONFIG_NAME)
     return {
+        'enabled': _boolean(data, 'enabled', False),
         'listen_host': _host(data.get('listen_host', DEFAULT_HOST)),
         'listen_port': _port(data.get('listen_port', DEFAULT_PORT)),
         'api_key': _api_key(data.get('api_key', '')),
@@ -754,7 +774,7 @@ class ConfigManager:
             if self._pending == fingerprint:
                 self._pending = None
                 if legacy:
-                    # Migrate only a stable legacy pair, without authorizing it first.
+                    # 仅在两次稳定读取后重写旧格式或补写 key/enabled，且不先授权。
                     return True
                 published = self._commit_locked(
                     Snapshot(valid=True, error=None, fingerprint=fingerprint, **values))
@@ -903,10 +923,12 @@ class ConfigManager:
             except OSError:
                 raise ConfigError(name + ' could not be opened; check file type and permissions',
                                   'file_unreadable') from None
-        # 先标记，创建失败后不重试，避免用户删除后又被自动补回。
+        # 先标记，创建失败后不重试，避免用户删除后又被自动补回；补 key 只在现有文件的稳定迁移分支做。
         self._seeded = True
         for name, template in ((CONFIG_NAME, config_template()),
                                (REDACTION_NAME, redaction_template())):
+            if name == CONFIG_NAME and not present[name]:
+                template['server']['api_key'] = _new_api_key()
             if not present[name] and not _create_new(dir_fd, name, _encode(template)):
                 raise ConfigError(name + ' could not be created; check directory permissions',
                                   'file_create_failed')
@@ -927,15 +949,27 @@ class ConfigManager:
             redaction_file = _read_file(dir_fd, REDACTION_NAME)
             data = _config_document(config_file[0])
             legacy = data.get('version') != CONFIG_VERSION
+            enabled_missing = not legacy and 'enabled' not in data
             data, reduced = _upgrade_config(data)
             values = _config_values(data)
             values.update(_redaction_values(_json(redaction_file[0], REDACTION_NAME)))
+            if values['api_key'] == '':
+                # Existing document without a key: mint one but stay disabled
+                # until it is persisted after two stable reads.
+                values['enabled'] = False
+            rewrite = legacy or enabled_missing or values['api_key'] == ''
             fingerprint = _fingerprint(((CONFIG_NAME, *config_file), (REDACTION_NAME, *redaction_file)))
-            if self._observe(fingerprint, values, legacy=legacy):
+            if self._observe(fingerprint, values, legacy=rewrite):
+                # 重写前再次确认仍是同一配置/规则，且未停止或取消。
+                if values['api_key'] == '':
+                    data.setdefault('server', {})['api_key'] = _new_api_key()
+                    data['enabled'] = False
+                elif 'enabled' not in data:
+                    data['enabled'] = values['enabled']
                 encoded = _encode_config(data)
                 identity = _replace_file(dir_fd, CONFIG_NAME, encoded, config_file[1],
                                          lambda: self._current_pair(dir_fd, config_file, redaction_file))
-                if identity is not None and not self._stop.is_set():
+                if identity is not None and not self._stop.is_set() and legacy:
                     self._log('config.migrated: Upgraded config.json to version 3.', 2)
                     if reduced:
                         self._log('config.opk_permission_reduced: Only one legacy OPK permission was enabled; '

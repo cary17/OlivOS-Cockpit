@@ -1,5 +1,6 @@
 """入口测试：宿主上下文、配置监督与异常边界；不启动真实监听。"""
 
+import asyncio
 import json
 import os
 import sys
@@ -65,8 +66,8 @@ class EntryTests(unittest.TestCase):
             context = self.init(data='./custom-data')
         self.assertEqual(context.root, root)
         self.assertEqual(context.data_root, os.path.join(root, 'custom-data'))
-        self.assertEqual(context.terminal['error'],
-                         'Configured account list unavailable')
+        self.assertEqual(context.terminal, {})
+        self.assertFalse(context.config.peek_snapshot().ready)
 
     def test_missing_host_data_path_is_not_guessed(self):
         with patch.object(main, 'OlivOS', SimpleNamespace(infoAPI=SimpleNamespace())):
@@ -97,8 +98,10 @@ class EntryTests(unittest.TestCase):
         self.assertNotIn('secret', str(self.messages))
 
     def test_terminal_prepare_failure_keeps_context(self):
-        with patch.object(main.terminal, 'prepare', side_effect=SystemExit('secret')):
-            context = self.init()
+        context = self.init()
+        with patch.object(main.terminal, 'prepare', side_effect=SystemExit('secret')), \
+                patch.object(main.service, 'apply_config', return_value=True):
+            main._on_config(context, context.config, config.Snapshot(valid=True, enabled=True, api_key=KEY))
             self.assertIsNotNone(main._context)
             self.assertEqual(context.terminal['error'],
                              'Debug terminal preparation failed')
@@ -192,7 +195,7 @@ class EntryTests(unittest.TestCase):
             os.makedirs(data_root)
             manager = config.ConfigManager(data_root, 'full')
             # 首次加载前建立空上下文，模拟宿主 init 时的默认快照。
-            context = Context(self.proc, root, data_root, host_stub())
+            context = Context(self.proc, root, data_root, host_stub(), config=manager)
             applied, apply = wire(context, manager)
             with patch.object(main.service, 'apply_config', apply), \
                     patch.object(main, '_target', (context, manager)), \
@@ -202,14 +205,20 @@ class EntryTests(unittest.TestCase):
                 manager.refresh()
                 manager.refresh()
                 self.assertEqual(self.messages, [])
-                # 模板 api_key 为空：监督回调可见但从不请求监听。
-                self.assertTrue(applied)
-                self.assertFalse(any(applied))
+                # 首次创建即生成合法随机 key，但默认停用，不请求监听。
+                # 显式开启后两次稳定读取才请求监听。
+                self.assertFalse(applied[-1])
                 self.assertFalse(manager.snapshot().ready)
 
                 control = Path(config.control_dir(data_root))
                 template = json.loads((control / config.CONFIG_NAME).read_text('utf-8'))
-                self.assertEqual(template['server']['api_key'], '')
+                generated = template['server']['api_key']
+                self.assertRegex(generated, r'\AOlivOS-[A-Za-z0-9]{48}\Z')
+                suffix = generated[len(config.KEY_PREFIX):]
+                for kind in ('ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+                             'abcdefghijklmnopqrstuvwxyz', '0123456789'):
+                    self.assertTrue(any(char in kind for char in suffix))
+                template['enabled'] = True
                 template['server']['api_key'] = KEY
                 (control / config.CONFIG_NAME).write_text(
                     json.dumps(template), encoding='utf-8')
@@ -221,6 +230,26 @@ class EntryTests(unittest.TestCase):
                 self.assertIs(applied[-1], True)
                 self.assertEqual(self.messages, [])
 
+                # 已有空 key：稳定补写随机 key 并关闭，即使原 enabled 为 true。
+                template['server']['api_key'] = ''
+                (control / config.CONFIG_NAME).write_text(
+                    json.dumps(template), encoding='utf-8')
+                for _ in range(4):
+                    manager.refresh()
+                self.assertTrue(manager.snapshot().valid)
+                self.assertFalse(manager.snapshot().ready)
+                self.assertIs(applied[-1], False)
+                rewritten = json.loads((control / config.CONFIG_NAME).read_text('utf-8'))
+                self.assertIs(rewritten['enabled'], False)
+                self.assertRegex(rewritten['server']['api_key'], r'\AOlivOS-[A-Za-z0-9]{48}\Z')
+                template['enabled'] = True
+                template['server']['api_key'] = KEY
+                (control / config.CONFIG_NAME).write_text(
+                    json.dumps(template), encoding='utf-8')
+                manager.refresh()
+                manager.refresh()
+                self.assertTrue(manager.snapshot().ready)
+
                 (control / config.CONFIG_NAME).write_text('{', encoding='utf-8')
                 manager.refresh()
                 manager.refresh()
@@ -231,6 +260,7 @@ class EntryTests(unittest.TestCase):
                 self.assertIn('config.invalid_json: config.json is not valid JSON',
                               self.messages[0][1])
 
+                template['enabled'] = True
                 template['server']['api_key'] = KEY
                 (control / config.CONFIG_NAME).write_text(
                     json.dumps(template), encoding='utf-8')
@@ -248,6 +278,87 @@ class EntryTests(unittest.TestCase):
                 self.assertFalse((control / config.CONFIG_NAME).exists())
                 self.assertIn('config.json is missing', self.messages[-1][1])
                 self.assertNotIn(KEY, str(self.messages))
+                self.assertNotIn(generated, str(self.messages))
+
+    def test_enabled_switch_removes_and_restores_hooks_without_stopping_manager(self):
+        proc = self._managed_proc()
+        native = proc.run_plugin
+        manager = config.ConfigManager('/unused/data')
+        context = Context(proc, '/unused', '/unused/data', host_stub(), config=manager)
+        enabled = config.Snapshot(valid=True, enabled=True, api_key=KEY)
+        disabled = config.Snapshot(valid=True, api_key=KEY, enabled=False)
+        try:
+            with patch.object(main, '_target', (context, manager)), \
+                    patch.object(main.service, 'apply_config', return_value=True), \
+                    patch.object(main.service, 'request_stop'), \
+                    patch.object(main.terminal, 'prepare') as prepare, \
+                    patch.object(main.terminal, 'tick') as tick:
+                manager._snapshot = enabled
+                main._on_config(context, manager, enabled)
+                self.assertIsNot(proc.run_plugin, native)
+                context.terminal['hash'] = 'selected'
+                manager._snapshot = disabled
+                main._on_config(context, manager, disabled)
+                self.assertIs(proc.run_plugin, native)
+                self.assertEqual(context.terminal, {})
+                self.assertFalse(manager.stopped)
+                main._terminal_tick(context, manager)
+                tick.assert_not_called()
+                manager._snapshot = enabled
+                main._on_config(context, manager, enabled)
+                self.assertIsNot(proc.run_plugin, native)
+                self.assertEqual(prepare.call_count, 2)
+        finally:
+            raw.uninstall(context)
+            main.registry.detach(context)
+            manager.stop()
+
+    def test_disabled_raw_policy_rejects_full_and_lite_terminal_fallback(self):
+        manager = SimpleNamespace(peek_snapshot=lambda: state[0])
+        state = [config.Snapshot(valid=True, enabled=True, api_key=KEY)]
+        record = {'bot_hash': 'debug', 'platform': {
+            'sdk': main.terminal.SDK, 'platform': main.terminal.PLATFORM,
+            'model': main.terminal.MODEL}}
+        for mode in ('full', 'lite'):
+            with self.subTest(mode=mode):
+                context = Context(self.proc, '/unused', '/unused/data',
+                                  terminal={'hash': 'debug'}, config=manager, permission_mode=mode)
+                policy = main._raw_policy(context)
+                state[0] = config.Snapshot(valid=True, enabled=True, api_key=KEY)
+                self.assertTrue(policy(record))
+                state[0] = config.Snapshot(valid=True, api_key=KEY, enabled=False)
+                self.assertFalse(policy(record))
+
+    def test_raw_policy_preserves_snapshot_cancellation_for_its_caller(self):
+        def cancelled():
+            raise asyncio.CancelledError()
+
+        manager = SimpleNamespace(peek_snapshot=cancelled)
+        context = Context(self.proc, '/unused', '/unused/data', config=manager)
+        with self.assertRaises(asyncio.CancelledError):
+            main._raw_policy(context)({})
+        self.assertFalse(main._ready(manager))
+
+    def test_disable_attempts_all_cleanup_after_raw_failure(self):
+        manager = config.ConfigManager('/unused/data')
+        context = Context(self.proc, '/unused', '/unused/data',
+                          terminal={'hash': 'selected'}, config=manager)
+        calls = []
+
+        def fail_raw(ctx):
+            calls.append('raw')
+            raise SystemExit('secret')
+
+        with patch.object(main, '_target', (context, manager)), \
+                patch.object(main.service, 'request_stop', side_effect=lambda: calls.append('service')), \
+                patch.object(main.raw, 'uninstall', fail_raw), \
+                patch.object(main.registry, 'detach', side_effect=lambda ctx: calls.append('intercept')), \
+                patch.object(main.service, 'apply_config', side_effect=lambda *a, **k: calls.append('apply')):
+            main._on_config(context, manager, config.Snapshot(valid=True, api_key=KEY, enabled=False))
+        self.assertEqual(calls, ['service', 'raw', 'intercept', 'apply'])
+        self.assertEqual(context.terminal, {})
+        self.assertFalse(manager.stopped)
+        self.assertNotIn('secret', str(self.messages))
 
     def test_init_after_only_starts_one_daemon_thread(self):
         context = Context(self.proc, '/unused', '/unused/data')

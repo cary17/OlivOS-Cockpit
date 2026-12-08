@@ -30,7 +30,7 @@ class ConfigReadTests(unittest.TestCase):
         self.cache = {}
         database = SimpleNamespace(cache=self.cache,
                                    get_config=lambda *a, **k: self.fail('must not read whole values'))
-        self.policy = Snapshot(api_key='test', valid=True)
+        self.policy = Snapshot(api_key='test', valid=True, enabled=True)
         manager = SimpleNamespace(snapshot=lambda: self.policy)
         api = SimpleNamespace(get_namespace_hash=get_hash, get_hash=get_hash)
         self.ctx = Context(SimpleNamespace(database=database), str(root), str(root / 'plugin/data'),

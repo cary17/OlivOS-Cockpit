@@ -642,7 +642,7 @@ class AuditLogTests(unittest.IsolatedAsyncioTestCase):
         )
         self.service.tools = specs
         self.service.by_name = {spec.name: spec for spec in specs}
-        snapshot = config.Snapshot(api_key=TOKEN, valid=True,
+        snapshot = config.Snapshot(api_key=TOKEN, valid=True, enabled=True,
                                    full_real_account_write=True, generation=1)
         self.service.manager = SimpleNamespace(snapshot=lambda: snapshot)
 
@@ -730,7 +730,7 @@ class AuditLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.records(), [])
 
     async def test_audit_marks_response_revoked_after_generation_change(self):
-        snapshot = config.Snapshot(api_key=TOKEN, valid=True, generation=1)
+        snapshot = config.Snapshot(api_key=TOKEN, valid=True, enabled=True, generation=1)
         self.service.manager = SimpleNamespace(snapshot=lambda: snapshot)
         dispatch = self.service._dispatch
 
@@ -818,7 +818,7 @@ class AuditLogTests(unittest.IsolatedAsyncioTestCase):
     async def test_confusable_self_reported_version_rejected_without_redaction(self):
         secret = '42.123.456'
         self.context.proc.Proc_data = {'bot_info_dict': {'bot': {'password': secret}}}
-        snapshot = config.Snapshot(api_key=TOKEN, valid=True, redaction_enabled=False,
+        snapshot = config.Snapshot(api_key=TOKEN, valid=True, enabled=True, redaction_enabled=False,
                                    generation=1)
         self.service.manager = SimpleNamespace(snapshot=lambda: snapshot)
         version = '1.' + secret + '-alpha.9'
@@ -1161,7 +1161,7 @@ class PluginManagePermissionTests(unittest.IsolatedAsyncioTestCase):
             return Outcome({'ok': True})
 
         specs = tuple(replace(module.TOOLS[0], handler=handle) for module in (plugin_install, plugin_delete))
-        snapshot = config.Snapshot(api_key=TOKEN, valid=True, full_real_account_write=True, generation=1)
+        snapshot = config.Snapshot(api_key=TOKEN, valid=True, enabled=True, full_real_account_write=True, generation=1)
         manager = SimpleNamespace(snapshot=lambda: snapshot)
         svc = service._Service(CONTEXT, None, specs, CALL_TIMEOUT, manager)
         self.addCleanup(svc.close)
@@ -1193,7 +1193,7 @@ class PluginManagePermissionTests(unittest.IsolatedAsyncioTestCase):
         tool = plugin_priority.FULL_TOOL
         spec = replace(tool, handler=lambda ctx, args: (
             calls.append(args), Outcome({'persisted': True}))[1])
-        snapshot = config.Snapshot(api_key=TOKEN, valid=True, generation=1)
+        snapshot = config.Snapshot(api_key=TOKEN, valid=True, enabled=True, generation=1)
         manager = SimpleNamespace(snapshot=lambda: snapshot)
         svc = service._Service(CONTEXT, None, (spec,), CALL_TIMEOUT, manager)
         self.addCleanup(svc.close)
@@ -1227,7 +1227,7 @@ class PluginManagePermissionTests(unittest.IsolatedAsyncioTestCase):
         tool = plugin_priority.LITE_TOOL
         spec = replace(tool, handler=lambda ctx, args: (
             calls.append(args), Outcome({'persisted': True}))[1])
-        snapshot = config.Snapshot(api_key=TOKEN, valid=True, generation=1)
+        snapshot = config.Snapshot(api_key=TOKEN, valid=True, enabled=True, generation=1)
         manager = SimpleNamespace(snapshot=lambda: snapshot)
         svc = service._Service(replace(CONTEXT, permission_mode=MODE_LITE), None, (spec,),
                                CALL_TIMEOUT, manager)
@@ -1260,7 +1260,7 @@ class SelfUpdatePermissionTests(unittest.IsolatedAsyncioTestCase):
                 calls = []
                 spec = replace(update, handler=lambda ctx, args: (
                     calls.append((ctx.permission_mode, args)), Outcome({'ok': True}))[1])
-                snapshot = config.Snapshot(api_key=TOKEN, valid=True, generation=1)
+                snapshot = config.Snapshot(api_key=TOKEN, valid=True, enabled=True, generation=1)
                 manager = SimpleNamespace(snapshot=lambda: snapshot)
                 ctx = replace(CONTEXT, config=manager, permission_mode=mode)
                 svc = service._Service(ctx, None, (spec,), CALL_TIMEOUT, manager)
@@ -1318,7 +1318,7 @@ class DataPaginationTests(unittest.IsolatedAsyncioTestCase):
             await self.client.close()
         if self.service is not None:
             self.service.pool.close()
-        self.snapshot = config.Snapshot(api_key=TOKEN, valid=True, generation=1,
+        self.snapshot = config.Snapshot(api_key=TOKEN, valid=True, enabled=True, generation=1,
                                         lite_real_account_read=True)
         manager = SimpleNamespace(snapshot=lambda: self.snapshot)
         self.proc = SimpleNamespace(Proc_data={'bot_info_dict': {}})
@@ -1573,6 +1573,7 @@ class ManagedPortFallbackTests(unittest.TestCase):
         path = control / config.CONFIG_NAME
         source = json.loads(path.read_text('utf-8'))
         source['privacy'].pop('denied_paths')  # 缺失的可选字段写回后仍缺失
+        source['enabled'] = True
         source['server'].update(listen_port=configured, api_key=VALID_KEY)
         path.write_text(json.dumps(source), encoding='utf-8')
         manager.refresh()

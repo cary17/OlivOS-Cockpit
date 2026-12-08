@@ -63,7 +63,7 @@ class SelfUpdateTests(unittest.TestCase):
         self.packages = self.root / 'plugin' / 'app'
         self.packages.mkdir(parents=True)
         self.proc = SimpleNamespace(set_restart=Mock(), log=Mock())
-        self.snapshot = config.Snapshot(api_key='test bearer key', valid=True, generation=7)
+        self.snapshot = config.Snapshot(api_key='test bearer key', valid=True, enabled=True, generation=7)
         self.ctx = Context(self.proc, str(self.root), str(self.root / 'plugin' / 'data'),
                            SimpleNamespace(pluginAPI=SimpleNamespace(plugin_path='./plugin/app'),
                                            infoAPI=SimpleNamespace(OlivOS_SVN_Compatible=190,

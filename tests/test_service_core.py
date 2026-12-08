@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from OlivOSCockpit import protocol, service  # noqa: E402
+from OlivOSCockpit import config, protocol, service  # noqa: E402
 from OlivOSCockpit.contracts import (  # noqa: E402
     MAX_SESSIONS,
     SESSION_TTL,
@@ -257,6 +257,47 @@ class CoreTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(asyncio.CancelledError):
             service._safe_after_send(cancelled)
+
+    async def test_disabled_snapshot_leaves_no_token_and_rejects_all_entries(self):
+        # enabled=false：快照有效，但所有入口都不得沿用保留的 key。
+        current = config.Snapshot(api_key='OlivOS-' + 'Aa0' * 16, valid=True,
+                                  enabled=False, generation=1)
+        context = Context(None, '/unused', '/unused/data',
+                          config=SimpleNamespace(snapshot=lambda: current))
+        svc = service._Service(context, '', (), 1)
+        try:
+            policy = svc._policy()
+            self.assertEqual(policy.token, '')
+            headers = SimpleNamespace(getall=lambda name, default=None: (
+                ['Bearer ' + current.api_key] if name == 'Authorization' else []))
+            async def write(_request, reply):
+                return reply
+
+            with patch.object(svc, '_write', write):
+                for method in ('POST', 'GET', 'DELETE'):
+                    with self.subTest(method=method):
+                        request = SimpleNamespace(headers=headers, method=method)
+                        reply = await svc._handle(request)
+                        self.assertEqual(reply.status, 401)
+            # 所有入口都先经 _handle 的认证；initialize 不会分配会话。
+            self.assertEqual(svc.sessions._items, {})
+        finally:
+            svc.close()
+
+    async def test_ready_snapshot_still_authenticates(self):
+        current = config.Snapshot(api_key='OlivOS-' + 'Aa0' * 16, valid=True,
+                                  enabled=True, generation=1)
+        context = Context(None, '/unused', '/unused/data',
+                          config=SimpleNamespace(snapshot=lambda: current))
+        svc = service._Service(context, '', (), 1)
+        try:
+            policy = svc._policy()
+            self.assertEqual(policy.token, current.api_key)
+            headers = SimpleNamespace(getall=lambda name, default=None: (
+                ['Bearer ' + current.api_key] if name == 'Authorization' else []))
+            svc._auth(SimpleNamespace(headers=headers), policy)
+        finally:
+            svc.close()
 
     async def test_raw_read_internal_failure_becomes_safe_tool_error_not_active_snapshot(self):
         # BUG-12：观察器读取内部缺陷不得伪装成“未激活/正常”快照。

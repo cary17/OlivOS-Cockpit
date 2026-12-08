@@ -625,6 +625,7 @@ class ConfigServiceTests(unittest.IsolatedAsyncioTestCase):
             control = Path(config.control_dir(data_root))
             template = json.loads((control / config.CONFIG_NAME).read_text('utf-8'))
             template['server']['api_key'] = KEY
+            template['enabled'] = True
             (control / config.CONFIG_NAME).write_text(json.dumps(template), encoding='utf-8')
             manager.refresh()
             manager.refresh()
@@ -673,6 +674,7 @@ class ConfigServiceTests(unittest.IsolatedAsyncioTestCase):
             template = json.loads(
                 (Path(config.control_dir(data_root)) / config.CONFIG_NAME).read_text('utf-8'))
             template['server']['api_key'] = KEY
+            template['enabled'] = True
             (Path(config.control_dir(data_root)) / config.CONFIG_NAME).write_text(
                 json.dumps(template), encoding='utf-8')
             manager.refresh()
@@ -718,7 +720,7 @@ class PluginManagePermissionTests(unittest.TestCase):
 
     def test_truth_table(self):
         def snapshot(**values):
-            base = dict(api_key=KEY, valid=True, full_real_account_write=True,
+            base = dict(api_key=KEY, valid=True, enabled=True, full_real_account_write=True,
                         full_plugin_manage=True)
             base.update(values)
             return config.Snapshot(**base)
@@ -748,7 +750,13 @@ class PluginManagePermissionTests(unittest.TestCase):
                 manager.refresh()
                 manager.refresh()
                 path = Path(config.control_dir(data_root)) / config.CONFIG_NAME
-                path.write_text(json.dumps({'api_key': KEY, 'full_real_account_write': True}), encoding='utf-8')
+                path.write_text(json.dumps({'api_key': KEY, 'full_real_account_write': True}),
+                                encoding='utf-8')
+                for _ in range(4):
+                    manager.refresh()
+                data = json.loads(path.read_text('utf-8'))
+                data['enabled'] = True
+                path.write_text(json.dumps(data), encoding='utf-8')
                 for _ in range(4):
                     manager.refresh()
                 data = json.loads(path.read_text('utf-8'))
@@ -802,6 +810,7 @@ class ConfigMigrationTests(unittest.TestCase):
         migrated = self.path.read_bytes()
         self.assertEqual(json.loads(migrated), {
             'version': 3,
+            'enabled': False,
             'server': {'api_key': KEY, 'listen_host': 'localhost', 'listen_port': 8973},
             'privacy': {'redaction_enabled': False, 'denied_paths': paths},
             'permissions': {'lite': {'real_account_read': True}, 'full': {'real_account_write': {
@@ -812,6 +821,13 @@ class ConfigMigrationTests(unittest.TestCase):
         self.manager.refresh()
         self.assertFalse(self.manager.snapshot().ready)
         self.manager.refresh()
+        self.assertFalse(self.manager.snapshot().ready)
+        # 迁移只补齐缺省值，不自动启用；显式开启后原有权限判定不变。
+        data = json.loads(self.path.read_text('utf-8'))
+        data['enabled'] = True
+        self.path.write_text(json.dumps(data), encoding='utf-8')
+        for _ in range(4):
+            self.manager.refresh()
         snapshot = self.manager.snapshot()
         self.assertTrue(snapshot.ready)
         self.assertFalse(snapshot.redaction_enabled)
@@ -821,8 +837,9 @@ class ConfigMigrationTests(unittest.TestCase):
             for permission in ('real_account_write', 'low_level_access', 'plugin_manage'):
                 self.assertFalse(snapshot.allows(permission, mode))
         identity = self.path.stat()
+        enabled_bytes = self.path.read_bytes()
         self.manager.refresh()
-        self.assertEqual(self.path.read_bytes(), migrated)
+        self.assertEqual(self.path.read_bytes(), enabled_bytes)
         self.assertTrue(os.path.samestat(self.path.stat(), identity))
 
     def test_old_opk_switches_merge_without_granting_new_access(self):
@@ -844,6 +861,12 @@ class ConfigMigrationTests(unittest.TestCase):
                                   'permissions': {'full': {'real_account_write': {'enabled': True, **flags}}}}
                     logs.clear()
                     self.path.write_text(json.dumps(source), encoding='utf-8')
+                    for _ in range(4):
+                        self.manager.refresh()
+                    # 迁移/默认关闭不启用：显式开启后再验证权限合并结果。
+                    document = json.loads(self.path.read_text('utf-8'))
+                    document['enabled'] = True
+                    self.path.write_text(json.dumps(document), encoding='utf-8')
                     for _ in range(4):
                         self.manager.refresh()
                     snapshot = self.manager.snapshot()
@@ -957,6 +980,192 @@ class ConfigMigrationTests(unittest.TestCase):
             self.assertEqual(json.loads((root / (name + '.example.json')).read_bytes()), template())
 
 
+class FirstStartKeyTests(unittest.TestCase):
+    """新建补 key 且默认停用；已有空 key 补 key 但保持停用；合法 key 不轮换。"""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='cockpit-first-key-')
+        self.addCleanup(temp.cleanup)
+        self.data_root = os.path.realpath(temp.name)
+        self.control = Path(config.control_dir(self.data_root))
+        self.path = self.control / config.CONFIG_NAME
+        self.rules = self.control / config.REDACTION_NAME
+
+    def read(self):
+        return json.loads(self.path.read_text('utf-8'))
+
+    def read_key(self):
+        return self.read().get('server', {}).get('api_key', '')
+
+    def start(self, cycles=2):
+        manager = config.ConfigManager(self.data_root, 'full')
+        self.addCleanup(manager.stop)
+        for _ in range(cycles):
+            manager.refresh()
+        return manager
+
+    def test_key_alone_does_not_enable(self):
+        self.assertFalse(config.Snapshot(valid=True, api_key=KEY).ready)
+        self.assertFalse(config.Snapshot(valid=True, api_key=KEY).allows(None, 'full'))
+
+    def test_generated_key_format_uniqueness_and_retry(self):
+        first, second = config._new_api_key(), config._new_api_key()
+        self.assertNotEqual(first, second)
+        for key in (first, second):
+            self.assertRegex(key, r'\AOlivOS-[A-Za-z0-9]{48}\Z')
+            suffix = key[len(config.KEY_PREFIX):]
+            self.assertTrue(any('A' <= char <= 'Z' for char in suffix))
+            self.assertTrue(any('a' <= char <= 'z' for char in suffix))
+            self.assertTrue(any('0' <= char <= '9' for char in suffix))
+
+        choices = ['a'] * 48 + ['A', 'a', '0'] + ['x'] * 45
+        with patch.object(config.secrets, 'choice', side_effect=choices) as choice:
+            key = config._new_api_key()
+        self.assertEqual(key, config.KEY_PREFIX + 'Aa0' + 'x' * 45)
+        self.assertEqual(choice.call_count, 96)
+
+    def test_fresh_seed_is_disabled_with_key_and_never_rotates(self):
+        manager = self.start()
+        self.assertFalse(manager.snapshot().ready)
+        self.assertFalse(manager.snapshot().enabled)
+        self.assertIs(self.read()['enabled'], False)
+        key = self.read_key()
+        self.assertTrue(key)
+        manager.refresh()
+        self.assertEqual(self.read_key(), key)
+        manager.stop()
+        other = self.start()
+        self.assertEqual(self.read_key(), key)
+        self.assertFalse(other.snapshot().ready)
+        self.assertIs(self.read()['enabled'], False)
+
+    def test_existing_empty_key_is_filled_but_disabled(self):
+        cases = (
+            {'version': 3, 'server': {'api_key': ''}},
+            {'version': 3, 'server': {}},
+            config.config_template(),
+            {'version': 3, 'enabled': True, 'server': {'api_key': ''}},
+            {'version': 3, 'enabled': False, 'server': {'api_key': ''}},
+        )
+        for document in cases:
+            with self.subTest(document=document):
+                self.control.mkdir(parents=True, exist_ok=True)
+                self.path.write_text(json.dumps(document), encoding='utf-8')
+                if not self.rules.exists():
+                    self.rules.write_text(json.dumps(config.redaction_template()), encoding='utf-8')
+                manager = self.start(cycles=1)
+                self.assertFalse(manager.snapshot().ready)
+                self.assertEqual(self.read_key(), '')
+                for _ in range(3):
+                    manager.refresh()
+                self.assertIs(self.read()['enabled'], False)
+                filled = self.read_key()
+                self.assertTrue(filled)
+                self.assertFalse(manager.snapshot().ready)
+                self.assertFalse(manager.snapshot().enabled)
+                for _ in range(3):
+                    manager.refresh()
+                self.assertEqual(self.read_key(), filled)
+                self.assertFalse(manager.snapshot().ready)
+
+    def test_existing_valid_key_defaults_flag_to_false(self):
+        self.control.mkdir(parents=True, exist_ok=True)
+        self.rules.write_text(json.dumps(config.redaction_template()), encoding='utf-8')
+        self.path.write_text(json.dumps({'version': 3, 'server': {'api_key': KEY}}), encoding='utf-8')
+        manager = self.start(cycles=4)
+        self.assertEqual(self.read_key(), KEY)
+        self.assertIs(self.read()['enabled'], False)
+        self.assertFalse(manager.snapshot().ready)
+        self.assertFalse(manager.snapshot().enabled)
+
+    def test_explicit_true_with_valid_key_stays_enabled(self):
+        self.control.mkdir(parents=True, exist_ok=True)
+        self.rules.write_text(json.dumps(config.redaction_template()), encoding='utf-8')
+        self.path.write_text(json.dumps(
+            {'version': 3, 'enabled': True, 'server': {'api_key': KEY}}), encoding='utf-8')
+        manager = self.start()
+        self.assertIs(self.read()['enabled'], True)
+        self.assertTrue(manager.snapshot().ready)
+        key = self.read_key()
+        manager.refresh()
+        self.assertEqual(self.read_key(), key)
+        self.assertIs(self.read()['enabled'], True)
+
+    def test_explicit_false_with_valid_key_is_preserved(self):
+        self.control.mkdir(parents=True, exist_ok=True)
+        self.rules.write_text(json.dumps(config.redaction_template()), encoding='utf-8')
+        self.path.write_text(json.dumps(
+            {'version': 3, 'enabled': False, 'server': {'api_key': KEY}}), encoding='utf-8')
+        manager = self.start()
+        self.assertEqual(self.read_key(), KEY)
+        self.assertIs(self.read()['enabled'], False)
+        self.assertFalse(manager.snapshot().ready)
+        self.assertFalse(manager.snapshot().enabled)
+        self.assertFalse(manager.snapshot().allows('real_account_read', 'full'))
+        before = self.path.read_bytes()
+        manager.refresh()
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_invalid_enabled_is_rejected_without_rewrite(self):
+        self.control.mkdir(parents=True, exist_ok=True)
+        self.rules.write_text(json.dumps(config.redaction_template()), encoding='utf-8')
+        for value in ('yes', 0, 1, None, []):
+            with self.subTest(value=value):
+                raw = json.dumps({'version': 3, 'enabled': value,
+                                  'server': {'api_key': KEY}}).encode()
+                self.path.write_bytes(raw)
+                manager = self.start(cycles=3)
+                self.assertFalse(manager.snapshot().valid)
+                self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_failed_persist_never_publishes_enabled(self):
+        self.control.mkdir(parents=True, exist_ok=True)
+        self.rules.write_text(json.dumps(config.redaction_template()), encoding='utf-8')
+        raw = json.dumps({'version': 3, 'server': {}}).encode()
+        self.path.write_bytes(raw)
+        manager = self.start(cycles=1)
+        with patch.object(config, '_replace_file', return_value=None):
+            for _ in range(3):
+                manager.refresh()
+        self.assertEqual(self.path.read_bytes(), raw)
+        self.assertFalse(manager.snapshot().ready)
+        # 恢复后：先重写，再 2 次稳定观测才发布；发布时仍是停用。
+        for _ in range(2):
+            manager.refresh()
+        self.assertIs(self.read()['enabled'], False)
+        self.assertTrue(self.read_key())
+        self.assertFalse(manager.snapshot().ready)
+        for _ in range(2):
+            manager.refresh()
+        self.assertFalse(manager.snapshot().ready)
+        self.assertFalse(manager.snapshot().enabled)
+        self.assertEqual(self.read_key(), json.loads(self.path.read_bytes())['server']['api_key'])
+
+    def test_rules_untouched_when_key_is_filled(self):
+        self.control.mkdir(parents=True, exist_ok=True)
+        rules = b'{\n  "redact_fields": ["private"], "allow_fields": []\n}'
+        self.rules.write_bytes(rules)
+        self.path.write_text(json.dumps({'version': 3, 'server': {}}), encoding='utf-8')
+        manager = self.start(cycles=4)
+        self.assertEqual(self.rules.read_bytes(), rules)
+        self.assertTrue(self.read_key())
+        self.assertFalse(manager.snapshot().ready)
+
+    def test_missing_rules_do_not_rotate_existing_key(self):
+        self.start()
+        key = self.read_key()
+        data = self.read()
+        data['enabled'] = True
+        self.path.write_text(json.dumps(data), encoding='utf-8')
+        manager = self.start(cycles=4)
+        self.assertTrue(manager.snapshot().ready)
+        self.rules.unlink()
+        manager = self.start()
+        self.assertEqual(self.read_key(), key)
+        self.assertTrue(self.rules.exists())
+        self.assertTrue(manager.snapshot().ready)
+
+
 class PortPersistenceTests(unittest.TestCase):
     """端口写回只改 listen_port，来源变化/停止/失败都不覆盖。"""
 
@@ -974,6 +1183,7 @@ class PortPersistenceTests(unittest.TestCase):
 
     def ready(self, **updates):
         data = json.loads(self.path.read_text('utf-8'))
+        data['enabled'] = True
         data['server'].update({'api_key': KEY, 'listen_port': 8710}, **updates)
         self.path.write_text(json.dumps(data), encoding='utf-8')
         self.manager.refresh()
@@ -989,6 +1199,7 @@ class PortPersistenceTests(unittest.TestCase):
     def test_writeback_changes_only_port_and_keeps_missing_fields(self):
         data = json.loads(self.path.read_text('utf-8'))
         data['privacy'].pop('denied_paths')
+        data['enabled'] = True
         data['server'].update(listen_port=8710, api_key=KEY)
         data['permissions']['full']['real_account_write']['enabled'] = True
         self.path.write_text(json.dumps(data, ensure_ascii=False, indent=4), encoding='utf-8')

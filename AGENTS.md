@@ -142,7 +142,7 @@ SDK 调用优先使用其自身超时；等待预算耗尽时返回明确错误�
 
 ```
 监听             config.json 的 server.listen_host / server.listen_port（默认 127.0.0.1:8767）
-认证             Authorization: Bearer <api_key>；server.api_key 为空或配置无效时不监听
+认证             Authorization: Bearer <api_key>；顶层 enabled 为 false、api_key 为空或配置无效时不监听
 Origin 校验      存在时必须与 server.listen_host 一致，否则 403（DNS rebinding 防护，规范 MUST）
 ```
 
@@ -170,17 +170,25 @@ Origin 校验      存在时必须与 server.listen_host 一致，否则 403（D
 `<插件数据根>` 由 `OlivOS.infoAPI.OlivOS_plugin_data_path` 解析：绝对路径直接用，相对路径（基线 `./plugin/data`）按初始化时保存的宿主 cwd 拼接（§3.1）。
 
 ```
-首次轮询        自动创建缺失模板，server.api_key 为空；配置字段见配置指南
-自动写入        有效旧平铺配置与 v2 嵌套配置经两次稳定读取后原子迁移到 version: 3，保留设置与缺省语义；
+首次轮询        自动创建缺失模板；仅新建 config.json 生成随机 server.api_key
+                 （OlivOS- + 48 位含大小写与数字）并默认 enabled: false；配置字段见配置指南
+自动写入        已有空/缺省 api_key（含 enabled: true）补随机 key 并强制 enabled: false，不开启；
+                 有效非空 key 保留，但缺 enabled 一律写 false（含合法 key，不自动启用）；非法 key/flag 拒绝不覆盖
+                 新建 config.json 同样生成 key 但 enabled false，维护者设为 true 才启用
+                 补写前两次稳定有效读取，原子落盘后再次稳定才发布；不改 redaction / 其他权限，
+                 不记 key、不备份密钥
+                 有效旧平铺配置与 v2 嵌套配置经两次稳定读取后原子迁移到 version: 3，保留设置与缺省语义；
                  新版两次读取一致后才发布，不改 redaction.json，不自动另存密钥副本
                  端口回退真实绑定成功后只回写 server.listen_port；其余由维护者编辑
 热更新          1 秒轮询；指纹变化先撤权（verifying），连续两次一致后发布
+                 enabled 控制整个 Cockpit：false 停止 MCP、撤权会话、停用观察/拦截/虚拟终端，
+                 留配置监督可热开启；不承诺撤销已发出的宿主调用
 删除 / 损坏      不重建、不沿用旧快照；服务停止监听并清空会话（fail-closed）
 MCP 读写         本插件数据 namespace（含 control 目录及两份文件）永久拒绝；不因其他插件使用同名文件而放宽或误禁路径
 Lite / Full     互斥安装，若共用同一数据根则共享同一组文件
 ```
 
-默认权限（配置有效且 `server.api_key` 非空才谈得上放行）：
+默认权限（配置有效、`enabled: true` 且 `server.api_key` 非空才谈得上放行）：
 
 ```
 Full 真实账号读      默认允许；仍受路径、字段白名单与资源上限约束
@@ -605,7 +613,11 @@ C 扩展死循环占满 GIL            → 加载器进程卡死
                托管发布前重查停止/失效；request_stop 先记停止再通知 loop
                启动交错峰值最多一个 reconcile，最终只监听最新合法地址或停用，池不重建
                代次变化：已接受通知保持 202 空正文；错误保留状态/头/码；成功结果被替换且 after_send 不执行
-配置           首次加载创建两份模板且 server.api_key 为空；无 key 不监听
+配置           首次加载创建两份模板，为新建 config.json 生成合法随机 key 且 enabled 默认 false
+               已有空/缺省 key 补随机 key 并强制 enabled false，不开启；有效非空 key 保留，缺 enabled 一律写 false；
+               补写两次稳定读取后原子落盘、再稳定发布；非法 key/flag 拒绝不覆盖
+               enabled false 停止 MCP、撤销会话、停用观察/拦截/虚拟终端，监督仍可热开启；
+               旧 OPK 不识别 enabled 会 fail-closed；无 key 或 enabled false 不监听
                修好配置后自动监听；改端口/地址会先停旧监听再绑定
                端口占用时有界回退后续正整数端口；IPv4/IPv6 同一实际端口；拒绝端口 0
                仅真实绑定成功后由 manager 写回 server.listen_port、保留其他配置；候选失败/过期即关闭
@@ -618,7 +630,7 @@ C 扩展死循环占满 GIL            → 加载器进程卡死
                config.json / redaction.json 与本插件 namespace（含 control）对所有文件工具不可读
 配置格式       旧平铺与 v2 配置稳定迁移到 v3，保留值和权限；两种旧格式不混用 schema，
                v3 写旧别名按未知字段拒绝；未知版本与无效文件不覆盖
-               非 OlivOS- 前缀、长度越界、缺大小写/数字的 api_key 被拒绝
+               非 OlivOS- 前缀、长度越界、缺大小写/数字的 api_key 被拒绝；enabled 非布尔被拒绝
                未知字段、重复键、非布尔开关、越界端口、超长列表被拒绝
                非回环 listen_host 被接受，且 Origin 必须与之一致，否则 403
 reload         HTTP 响应完成后才尝试 set_restart；回执不确认入队；原生 None 返回不报失败

@@ -22,7 +22,7 @@ class ScheduleServiceTests(unittest.IsolatedAsyncioTestCase):
         spec.loader.exec_module(lite)
         for mode, tools in (('full', registry.TOOLS), ('lite', lite.TOOLS)):
             with self.subTest(mode=mode):
-                policy = config.Snapshot(api_key=http.TOKEN, valid=True, generation=1,
+                policy = config.Snapshot(api_key=http.TOKEN, valid=True, enabled=True, generation=1,
                                          redact_fields=('task_id',))
                 manager = SimpleNamespace(snapshot=lambda: policy)
                 task = ('Demo', 'sensitive_task')

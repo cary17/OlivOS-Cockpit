@@ -28,7 +28,7 @@ def make(mode='full', write=True, read=True):
     bot = SimpleNamespace(id=42, platform={'sdk': 'qqGuildv2_link', 'platform': 'qqGuild', 'model': 'public'},
                           enable=True, password='fixture-password')
     bot.hash = digest(bot.id, 'qqGuildv2_link', 'qqGuild')
-    manager = SimpleNamespace(value=Snapshot(valid=True, api_key='fixture-secret', generation=1,
+    manager = SimpleNamespace(value=Snapshot(valid=True, enabled=True, api_key='fixture-secret', generation=1,
                                             full_real_account_write=write, lite_real_account_read=read))
     manager.snapshot = lambda: manager.value
     sdk = SimpleNamespace(native_calls=[], native_error=None, on_native=None,

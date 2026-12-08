@@ -17,7 +17,7 @@ from OlivOSCockpit.contracts import Context, ToolError
 
 
 def snapshot(**kwargs):
-    return config.Snapshot(valid=True, api_key='OlivOS-' + 'a' * 40, **kwargs)
+    return config.Snapshot(valid=True, enabled=True, api_key='OlivOS-' + 'a' * 40, **kwargs)
 
 
 def make_ctx(proc, root, snapshot_value=None):

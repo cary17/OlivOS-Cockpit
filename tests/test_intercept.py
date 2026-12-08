@@ -174,7 +174,7 @@ def context(adapter='onebot_v11', model='default', mode='full', digest=native_ha
                           enable=True,
                           post_info=SimpleNamespace(access_token='adapter-secret'))
     manager = ConfigManager('/unused')
-    manager._snapshot = Snapshot(valid=True, api_key=KEY, generation=1,
+    manager._snapshot = Snapshot(valid=True, enabled=True, api_key=KEY, generation=1,
                                  full_real_account_write=True, full_low_level_access=True)
     manager._snapshot = replace(manager._snapshot, **policy)
     olivos = SimpleNamespace(API=SimpleNamespace(Event=CoreEvent, Control=SimpleNamespace(packet=Packet),
@@ -480,7 +480,7 @@ class InterceptionTests(unittest.TestCase):
             event = sdk_event(ctx, bot)
             ctx.proc.run_plugin(event)
             self.assertEqual(ctx.proc.sdk_calls, [event])
-            ctx.config._snapshot = Snapshot(valid=True, api_key=KEY, generation=3,
+            ctx.config._snapshot = Snapshot(valid=True, enabled=True, api_key=KEY, generation=3,
                                             full_real_account_write=True, full_low_level_access=True)
             self.assertEqual(call(ctx).data['rules'], [])
             set_rule(ctx, rule(bot, action='drop'))

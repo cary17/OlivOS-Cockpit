@@ -19,7 +19,7 @@ metadata:
 1. 检查客户端实际暴露的工具：只有可调用的 `cockpit_` 工具（客户端可能附加服务器名前缀）才是接入证据；文档、示例或历史对话中的工具名不是。**没有实际工具时立即停止**本轮 Cockpit 工具操作，向用户说明缺少接入并给出下方接入指引；只有客户端重新提供实际工具可见的证据后才恢复，不以自行探测调用成功作为恢复证据。
 2. 有工具时先读现场 schema；可用时用 `cockpit_status` 初查运行版本 `cockpit_version`、`profile`（`full`/`lite`）与调试终端状态。工具静态存在不代表已授权或宿主支持；以调用结果为准。
 
-接入指引（转给维护者）：在 MCP 客户端配置实际 `/mcp` 端点与 Bearer 认证，key 只放客户端私密配置，不索取或粘贴到对话。握手、协议头、会话和重连由客户端处理，不要把 Authorization、会话 ID 或 `_meta` 塞进工具的业务 `arguments`。端口回退、容器回环与跨机访问见 [diagnostics.md](references/diagnostics.md)。询问本地配置、模板、路径屏蔽、字段脱敏或格式迁移时，指向[配置指南](https://github.com/cary17/OlivOS-Cockpit/blob/main/docs/configuration.md)；旧 OPK 按对应发布 tag 查看，不向用户索取配置全文或密钥。
+接入指引（转给维护者）：首次启动会自动为新建的本地 `control/config.json` 生成随机 key 并默认 `enabled: false`；已有空 key 会补随机 key 并保持 `false`，缺 `enabled` 也默认为 `false`。需在本地把 `enabled` 设为 `true` 才启用，日常开停用顶层 `enabled` 而非清空 key。key 只从该本地文件取得并放客户端私密配置，不索取、不粘贴到对话或日志。在 MCP 客户端配置实际 `/mcp` 端点与 Bearer 认证。握手、协议头、会话和重连由客户端处理，不要把 Authorization、会话 ID 或 `_meta` 塞进工具的业务 `arguments`。端口回退、容器回环与跨机访问见 [diagnostics.md](references/diagnostics.md)。询问本地配置、模板、路径屏蔽、字段脱敏或格式迁移时，指向[配置指南](https://github.com/cary17/OlivOS-Cockpit/blob/main/docs/configuration.md)；旧 OPK 按对应发布 tag 查看，不向用户索取配置全文或密钥。
 
 ## 2. 最小权限
 
@@ -57,6 +57,7 @@ metadata:
 |---|---|
 | 工具 `isError: true` | 读结构化原因，区分权限、缺目标、缺宿主能力、修订或预算问题；不按成功继续 |
 | 401 / 403 | 请维护者核对客户端认证配置或 Origin 与监听地址一致性；不索取 key，不关闭防护 |
+| 连接失败且宿主已运行 | 请维护者确认本地 `enabled` 为 `true`、`server.api_key` 非空并按监听成功日志的实际端口更新客户端；不自行改控制文件 |
 | 现代请求 400 / -32020 / -32022 / -32602 | 客户端修正头、协议版本或 `_meta`；不是在工具参数里补字段 |
 | 传统会话 404 | 会话可能已过期或被客户端通过 `DELETE /mcp` 终止。由客户端重新 initialize；不重放写请求 |
 | 503 / 调用超时 | 降低并发、有限退避；旧调用可能仍占名额，写操作不自动重试 |

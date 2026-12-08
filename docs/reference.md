@@ -258,7 +258,7 @@ Cockpit 的发现与维护全部只读：
 ## 8. 服务生命周期与协议边界
 
 - 初始化失败（含重复 init 时 `getcwd()` 失败或宿主数据路径非法）会按对象身份对旧 context/manager 及新建候选执行完整拆除序列：manager 撤权并停止 → 服务停止 → 原始事件观察卸载 → 拦截器卸载并清规则；每步独立兜底，旧钩子不会因清引用而失去清理入口。
-- `ConfigManager.stop()` 在自身锁内清 pending、使快照失效且无 key、递增 generation；停止后的迟到轮询不能重新发布或恢复授权。`_on_config` 忽略已停止 manager 的迟到回调。
+- `ConfigManager.stop()` 在自身锁内清 pending、使快照失效且无 key、递增 generation；停止后的迟到轮询不能重新发布或恢复授权。`_on_config` 忽略已停止 manager 的迟到回调。顶层 `enabled: false` 时撤权并停止 MCP、观察、拦截与虚拟终端，但保留配置监督以便改回 `true` 后热开启；此时配置仍保留 key。不承诺撤销已发出的宿主调用。
 - 同一加载器重复初始化且 Proc、路径根、OlivOS 引用与未停止 manager 均未改变时，复用原冻结 Context；来源变化会撤销旧 manager 并建立新 owner，不原地改写在途请求使用的路径字段。新监督目标先登记，旧监督循环退出后接替；旧回调不能用迟到结果覆盖新 owner 的待启动状态。
 - 旧服务或 worker 尚未退尽时保留有限待接替目标，不另建池；健康 tick 不重复 apply/reconcile。服务创建前有唯一启动占位，发布前重新检查 manager 停止/快照失效；失败候选也要关闭并等待 worker 退尽。关闭的池不再接收新任务。旧 refresh 或 SDK 阻塞可能无限期延后接替，不承诺一个轮询周期内恢复。
 - `request_stop` 先经 close/_closed 记住停止并关闭提交门，再通知 loop；loop 尚未发布也不丢失停止意图。首轮与后续配置重绑共用同一调度入口，同一服务峰值最多一个 reconcile，正常配置热更新不重建池。
@@ -288,7 +288,7 @@ Cockpit 的发现与维护全部只读：
 
 ### 客户端接入
 
-默认端点为 `http://127.0.0.1:8767/mcp`，其中 8767 只是示例默认值；实际端点随 `server.listen_host` / `server.listen_port` 变化，端口回退后以监听成功日志中的真实绑定端口为准；使用者也可查看本地 `config.json` 的 `server.listen_port`，但不要通过 MCP 读取该控制文件。通过 Streamable HTTP 的 POST 请求接入。请求头包括：
+默认端点为 `http://127.0.0.1:8767/mcp`，其中 8767 只是示例默认值；实际端点随 `server.listen_host` / `server.listen_port` 变化，端口回退后以监听成功日志中的真实绑定端口为准；使用者也可查看本地 `config.json` 的 `server.listen_port`，但不要通过 MCP 读取该控制文件。首次启动会为新建的 `config.json` 自动生成随机 `server.api_key` 并默认 `enabled: false`，需维护者在本地设为 `true` 才启用；已有空 key 会补写随机 key 并保持 `enabled: false`。顶层 `enabled: false` 时整个 Cockpit 停止，不再监听。key 只从本地 `control/config.json` 取得并放入客户端私密配置，不粘贴到对话或日志。配置细节见[配置指南](configuration.md)。通过 Streamable HTTP 的 POST 请求接入。请求头包括：
 
 ```text
 Authorization: Bearer <config.json 中的 server.api_key>

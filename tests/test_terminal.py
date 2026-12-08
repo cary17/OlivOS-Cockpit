@@ -384,7 +384,7 @@ class VisibilityTests(unittest.TestCase):
 
         ctx, _, _ = make({'t': Bot('t')})
         terminal.prepare(ctx)
-        snapshot = Snapshot(valid=True, full_real_account_write=True, full_low_level_access=True)
+        snapshot = Snapshot(valid=True, enabled=True, full_real_account_write=True, full_low_level_access=True)
         ctx = replace(ctx, config=type('M', (), {'snapshot': staticmethod(lambda: snapshot)})())
         spec = next(tool for tool in full_only.TOOLS if tool.name == 'cockpit_proc_get')
         value = spec.handler(ctx, {'path': 'bot_hashes'}).data['value']

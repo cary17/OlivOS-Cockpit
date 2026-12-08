@@ -18,6 +18,7 @@ from OlivOSCockpit import config, contracts, files, fs, redaction
 
 class Manager:
     def __init__(self, **values):
+        values.setdefault('enabled', True)
         self.current = config.Snapshot(valid=True, generation=1, **values)
 
     def snapshot(self):
@@ -87,9 +88,11 @@ class PathPolicyTests(unittest.TestCase):
         manager.refresh()
         self.assertFalse(manager.snapshot().valid)  # 测试文件并非合法配置模板。
         (self.control / config.CONFIG_NAME).write_text(json.dumps(config.config_template()), encoding='utf-8')
-        manager.refresh()
-        manager.refresh()
+        for _ in range(4):  # 2 次稳定补写 + 2 次稳定发布
+            manager.refresh()
         self.assertTrue(manager.snapshot().valid)
+        # 补写随机 key 后保持停用，迁移路径不先启用。
+        self.assertFalse(manager.snapshot().ready)
 
     def test_absolute_and_runtime_relative_denials_reach_all_readers(self):
         target = self.ns / 'secret.txt'
