@@ -17,11 +17,13 @@ from OlivOSCockpit.contracts import MODE_LITE, Context, ToolError
 
 
 def opk(namespace='Demo'):
+    # 重建的夹具包必须字节稳定，否则与 setUp 取得的摘要不一致。
+    stamp = (1980, 1, 1, 0, 0, 0)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w') as archive:
-        archive.writestr('app.json', json.dumps({'namespace': namespace}))
-        archive.writestr('__init__.py', b'')
-        archive.writestr('main.py', b'')
+        archive.writestr(zipfile.ZipInfo('app.json', date_time=stamp), json.dumps({'namespace': namespace}))
+        archive.writestr(zipfile.ZipInfo('__init__.py', date_time=stamp), b'')
+        archive.writestr(zipfile.ZipInfo('main.py', date_time=stamp), b'')
     return buffer.getvalue()
 
 
@@ -56,6 +58,13 @@ class PluginDeleteTests(unittest.TestCase):
 
     def delete(self, **updates):
         return plugin_delete.cockpit_plugin_delete(self.ctx, dict(self.args, **updates))
+
+    def test_opk_fixture_is_byte_stable_across_clock_ticks(self):
+        with patch('zipfile.time.localtime', return_value=(2025, 1, 1, 0, 0, 0)) as clock:
+            first = opk()
+            clock.return_value = (2025, 1, 1, 0, 0, 2)
+            second = opk()
+        self.assertEqual(first, second)
 
     def test_package_only_keeps_data_and_does_not_unload(self):
         result = self.delete()
