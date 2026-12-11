@@ -24,6 +24,8 @@
 
 2026-12-06 的增量开发源码为 OlivOS **1.0.7-beta.1**，固定 commit [`fcea31802e3d`](https://github.com/OlivOS-Team/OlivOS/tree/fcea31802e3d12444769561b5f0b9c9ee1456ba5)：核对 QQ C2C 路由、加载来源、原生调度及重载排空接缝。新增绑定不计入上表历史定义数，也不将历史 `source` 改标为新版；这不代表新版全部接口审阅或真实宿主运行验收。宿主性能/流量统计运行在总控进程，当前未绑定可向插件返回完整快照的查询接缝，不发布统计占位工具。
 
+2026-12-12 的增量开发源码为 OlivOS **1.0.8-beta.1**，固定 commit [`0001a88bd884`](https://github.com/OlivOS-Team/OlivOS/tree/0001a88bd8843bfd0d569a1b28d8dbb87cfe2174)：核查 QQ 兼容门面、Markdown 图片尺寸与托管生命周期接缝。新增绑定不计入上表历史定义数，也不将历史 `source` 改标；这不代表实机验收。
+
 ## 2. 工具行为细节
 
 ### 插件开发诊断
@@ -89,6 +91,8 @@ dingtalk/discord 的 `API.sendGroupMessage` / `API.sendPrivateMessage` / `API.se
 群黑名单和申请列表每次只取一页，cursor 显式续读、limit 请求范围 1..50（默认20）；bot_state/mute_state 不接受分页参数。黑名单使用已核实的原生单页接缝，不调用自动扫到末页的便捷接口。媒体查询只提供 cursor，保留 images/next_cursor/total 及可得状态字段，移除重复原始正文。结果复用有界 JSON 复制（深度8、节点20000、单串64KiB、累计文本256KiB、单容器500项），不截断单页后交出下一页游标；若最终响应仍被统一预算标为 truncated，客户端必须停止续读。
 
 Markdown 以 content 或 template_id+params 二选一，正文 UTF-8 最多64KiB；模板最多32个唯一键，每项最多8个非空值，键最多64字符、值1024字符，键值总量最多64KiB。明确区分 qq_group/qq_private/guild_channel/guild_private，频道私聊目标须为既有 DM 会话 ID。卡片仅群/C2C 的固定 tuwen 格式，title 1..50、description 1..200字符、url 与 pic_url 均必填且为无凭据的 HTTPS 链接（最多1024字节）。成功发送另标 `data.delivery: unknown`。两者只提交正文或链接，不在发送中开放 local_images、上传/下载、交互键盘、引用上下文或原始 payload；素材传输另用下述专用工具，原有纯文本工具契约不变。
+
+按 2026-12-12 核查的 1.0.8-beta.1 源码确认上述兼容门面与 `qqbot-media://` 素材引用的 Markdown `#Wpx #Hpx` 尺寸语法；本工具仍不接收 `image_sizes`/`local_images`，也不会在发送中暗加上传。尺寸写法与限制见 [QQ 使用指引](../skills/olivos-cockpit/references/qqguild.md#富文本与资源)。
 
 `cockpit_qqguild_markdown_image_upload`（Full 写）只收客户端标准 Base64，解码前编码长度≤699052字符、解码后≤512KiB，PNG/JPEG/GIF/WebP 先做有界头/尺寸检查（轴长≤4096、像素≤4194304）再交SDK的base64资源分支，不传路径、URL或文件名。回执仅投影素材标识/引用/尺寸及状态，另给上传源字节size/SHA-256，不暴露预签名上传参数；失败或不完整回执不自动清理、回滚、重传。
 
@@ -267,6 +271,12 @@ Cockpit 的发现与维护全部只读：
 - 会话有效性与协商版本在单锁内一次查询；过期、淘汰或 key 轮换都按未知会话返回 404。
 - 旧的固定地址入口 `service.start(...)` 已**显式弃用**（2026-11-08）：保留同名签名以便导入兼容，但调用即返回固定 `ToolError`，不再建池或监听。它没有配置快照，服务级放行与 handler 内代次/授权复核相互矛盾；请改用配置驱动的 `apply_config` / `start_managed` 入口。这是外部兼容性变化，依赖旧入口的仓库外调用方必须迁移。
 - 协议响应在 `prepare()` 后不可再改写；不承诺网络发送与配置更新是原子事务。
+
+### 新版托管重启、更新与停止的降级边界
+
+按 2026-12-12 核查的 OlivOS 1.0.8-beta.1 源码，托管整实例 restart/update/stop 会先保存全部插件；任一 `save` 抛异常或保存阶段超时即取消整个操作。若 Cockpit 已执行 save，而加载器随后因保存失败/超时被拒绝且未重 init，则服务此时已拆除，MCP 可能保持离线，`config.json` 的 `enabled: true` 也不代表服务恢复。
+
+MCP 离线时无法用 `cockpit_reload` 自救：它依赖在线的服务，不能替代上游重 init。该边界只适用于“已 save 后被拒绝、未重 init”的加载器；取消时其他已完整 stopped 的加载器上游会重新 init，不能泛称所有取消都失活。没有可靠的取消恢复通知，不建议引入看门狗自动复活。恢复需维护者通过原生 UI 重新初始化/重载整个插件加载器或重启宿主。以上是宿主托管生命周期的降级边界，不改变 `cockpit_reload` 的 loader 级语义。
 
 ### 日志与客户端活动
 

@@ -14,6 +14,8 @@ OlivOS 的 MCP 调试工具。以 OPK 插件形态运行在 OlivOS 插件加载�
 
 **增量源码核查**：2026-12-06 按 §8.0 核实最新公开版为 **1.0.7-beta.1**，固定 commit [`fcea31802e3d`](https://github.com/OlivOS-Team/OlivOS/tree/fcea31802e3d12444769561b5f0b9c9ee1456ba5)。本次按该源码核对发送路由、加载来源、调度与重载接缝；这不代表新版全部接口审阅或真实宿主验收，历史台账的 `source` 不重标。
 
+**增量源码核查（2026-12-12）**：按 §8.0 核实最新公开版为 **1.0.8-beta.1**，固定 commit [`0001a88bd884`](https://github.com/OlivOS-Team/OlivOS/tree/0001a88bd8843bfd0d569a1b28d8dbb87cfe2174)。本次按该源码核对 QQ 兼容门面、Markdown 图片尺寸与生命周期接缝；这不代表实机验收，历史台账的 `source` 不重标。
+
 **发布版本约定**：Full / Lite 两个 OPK 与配套 skill 使用同一发布版本；`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。任何插件能力、工具 schema、权限或失败语义变更，必须在同一变更中同步 skill 的功能路由与使用指引（`skills/olivos-cockpit/`），并保持现有构建/测试中的版本一致性与 Lite 物理剔除校验。
 
 ## 开发约定
@@ -381,6 +383,8 @@ OlivOS 框架已有接口覆盖所需语义时直接复用，不另写同功能�
 2. 回执只表示 Cockpit 已安排尝试，不确认宿主入队或重载完成；支持原生调度的宿主可能因忙碌或任务排空超时拒绝重载
 3. 账号更新、配置变化或宿主自动重启策略也可能打断服务，调用方按断线处理
 ```
+
+新版宿主托管整实例 restart/update/stop 在任一插件 `save` 异常或保存阶段超时即取消；若 Cockpit 已执行 save、加载器随后因保存失败/超时被拒绝且未重 init，MCP 可能保持离线，`enabled: true` 也不代表服务恢复，需维护者显式重新初始化/重载整个插件加载器或重启宿主。该边界只适用于已 save 但未重 init 的加载器，不改变 `cockpit_reload` 的 loader 级语义；详见 [reference §8](docs/reference.md#新版托管重启更新与停止的降级边界)。
 
 传统会话只存内存，不持久化；会话有效性、协商版本与安全客户端标签在 `_Sessions.lookup` 单锁内一次查询（过期、淘汰、owner 不符都按未知会话 404）。服务重启后的断线与失效会话处理统一见 §3.4。
 

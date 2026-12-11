@@ -36,6 +36,7 @@
 - 正文示例参数：`{"bot_hash":"<可信hash>","chat_type":"qq_group","chat_id":"<已确认群openid>","content":"**已确认的测试文本**"}`。尖括号内容在调用前替换，发送只执行用户授权的一次。
 - 模板参数采用 `{"template_id":"<模板ID>","params":[{"key":"title","values":["已确认标题"]}]}`，不同时传 content。参数键唯一，只使用现场允许的字段。
 - Markdown/卡片发送不接受 `local_images`、本地文件/URL资源输入、image_sizes、keyboard、force_verify、msg_id/event_id/quote 或原始 payload。需要素材时先用专用上传工具取得该账号的 `qqbot-media://` 引用，再按明确授权发送；不要在发送中暗加上传/下载或用文件工具绕过。
+- 已有上传素材引用时，Markdown 尺寸写法为 `![示例 #320px #180px](${素材上传返回的url})`；url 直接复用上传工具返回的完整引用，不拼造 ID 或 URI。原生 SDK 另有 `image_sizes`/`local_images` 能力，但本工具仍不接受这些参数，也不会暗加上传；尺寸仅影响显示，不证明像素或原图被改变。
 - `active: true` 仅代表原生接口接受，不代表消息送达或展示效果。缺宿主能力、本地拒绝、平台错误及超时都不切换文本/其他路由重放；原有纯文本工具的单 text 段契约不变。
 
 ## 图片传输与删除

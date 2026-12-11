@@ -97,6 +97,58 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(calls, ['config', 'service', 'raw', 'intercept'])
         self.assertNotIn('secret', str(self.messages))
 
+    def test_cancelled_save_stays_fail_closed_across_health_ticks(self):
+        with tempfile.TemporaryDirectory() as data, \
+                patch.object(main, 'OlivOS', host_stub(data)), \
+                patch.object(main.terminal, 'prepare'), patch.object(main, '_install_raw'):
+            main.Event.init(None, self.proc)
+            context, manager = main._context, main._manager
+            applied, stops = [], []
+            with patch.object(main.service, 'apply_config',
+                              side_effect=lambda *a, **k: applied.append(True) or True), \
+                    patch.object(main.service, 'request_stop',
+                                 side_effect=lambda: stops.append('service')), \
+                    patch.object(main.raw, 'uninstall'), patch.object(main.registry, 'detach'):
+                main._on_config(context, manager,
+                                config.Snapshot(valid=True, enabled=True, api_key=KEY))
+                main.Event.save(None, self.proc)
+                # 宿主取消但不发 init：旧引用上的健康 tick 与迟到通知都不得复活服务。
+                main._tick(context, manager)
+                main._on_config(context, manager,
+                                config.Snapshot(valid=True, enabled=True, api_key=KEY))
+        self.assertTrue(manager.stopped)
+        self.assertIsNone(main._target)
+        self.assertEqual(stops, ['service'])
+        self.assertEqual(applied, [True])
+
+    def test_explicit_reinit_after_save_recovers_a_new_manager_and_service(self):
+        with tempfile.TemporaryDirectory() as data, \
+                patch.object(main, 'OlivOS', host_stub(data)), \
+                patch.object(main.terminal, 'prepare'), patch.object(main, '_install_raw'):
+            main.Event.init(None, self.proc)
+            old_manager = main._manager
+            with patch.object(main.service, 'request_stop'), \
+                    patch.object(main.raw, 'uninstall'), patch.object(main.registry, 'detach'):
+                main.Event.save(None, self.proc)
+            self.assertTrue(old_manager.stopped)
+            self.assertIsNone(main._target)
+            applied = []
+            with patch.object(main.threading, 'Thread') as thread, \
+                    patch.object(main.service, 'apply_config',
+                                 side_effect=lambda *a, **k: applied.append(True) or True):
+                thread.return_value.is_alive.return_value = False
+                main.Event.init(None, self.proc)
+                main.Event.init_after(None, self.proc)
+                context, manager = main._context, main._manager
+                self.assertIsNot(manager, old_manager)
+                self.assertFalse(manager.stopped)
+                main._on_config(context, manager,
+                                config.Snapshot(valid=True, enabled=True, api_key=KEY))
+            thread.return_value.start.assert_called_once()
+        self.assertEqual(main._target, (context, manager))
+        self.assertIs(main._thread, thread.return_value)
+        self.assertEqual(applied, [True])
+
     def test_terminal_prepare_failure_keeps_context(self):
         context = self.init()
         with patch.object(main.terminal, 'prepare', side_effect=SystemExit('secret')), \
