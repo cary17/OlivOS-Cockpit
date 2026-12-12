@@ -201,6 +201,16 @@ def _loader_selection(ctx, namespace, record, result):
     return result
 
 
+def _init_health(record):
+    """只有可信运行记录的显式失败标记才改变结论；缺失不是成功。"""
+    if type(record) is dict and dict.get(record, 'schedule_init_failed') is True:
+        return ('failed',
+                'Host recorded an init or init_after callback failure; '
+                'other callback health remains unverified')
+    return ('unknown',
+            'Loader registration does not prove initialization or callback success')
+
+
 def cockpit_plugin_diagnose(ctx, args):
     if not host.allowed(ctx, host.REAL_ACCOUNT_READ):
         return failure('Reading real plugin diagnostics is not permitted')
@@ -230,11 +240,12 @@ def cockpit_plugin_diagnose(ctx, args):
     }
     selection = result['loader_selection']
     _loader_selection(ctx, namespace, raw_runtime, selection)
+    init_health, health_note = _init_health(raw_runtime)
     result.update(
         compatibility=[dict(package_path=record.get('package_path', record['filename']),
                             **_compatibility(ctx, record['manifest'])) for record in matches],
-        init_health='unknown',
-        health_note='Loader registration does not prove initialization or callback success',
+        init_health=init_health,
+        health_note=health_note,
     )
     if args.get('bot_hash') is not None:
         result['route'] = _route(ctx, args['bot_hash'], namespace, raw_runtime)
@@ -248,7 +259,8 @@ TOOLS = (
         'cockpit_plugin_diagnose',
         'Compare bounded installed metadata with loaded state and optional account support routing; '
         'include bounded loader source selection when available, and expose menu/WebUI declarations '
-        'without executing callbacks. Initialization health remains unknown.',
+        'without executing callbacks. Initialization health is failed only when the trusted runtime '
+        'record reports schedule_init_failed; otherwise it remains unknown.',
         object_schema({
             'namespace': {'type': 'string', 'minLength': 1, 'maxLength': 128},
             'bot_hash': {'type': 'string', 'minLength': 1, 'maxLength': 256},

@@ -277,7 +277,7 @@ def _package_entries(app_fd):
             if entry['name'].startswith('.'):
                 continue
             rel = path + '/' + entry['name'] if path else entry['name']
-            if entry['type'] == 'file' and entry['name'].endswith('.opk'):
+            if entry['type'] == 'file' and entry['name'].lower().endswith('.opk'):
                 found.append(dict(entry, name=rel))
             elif entry['type'] == 'dir':
                 if depth >= MAX_PACKAGE_DEPTH:
@@ -504,7 +504,7 @@ def _find_manifest(app_fd, namespace):
     remaining = [MAX_META_SCAN_BYTES]
     for entry in entries:
         if entry['type'] != 'dir' and not (
-                entry['type'] == 'file' and entry['name'].endswith('.opk')):
+                entry['type'] == 'file' and entry['name'].lower().endswith('.opk')):
             continue
         try:
             raw, package = _scan_manifest(app_fd, entry, remaining)
@@ -553,7 +553,7 @@ def cockpit_meta(ctx, args):
                 raise ToolError('Multiple packages match the namespace; specify filename')
             return Outcome(found[0])
         record = {'filename': filename, 'package_path': package_path}
-        if package_path.endswith('.opk'):
+        if package_path.lower().endswith('.opk'):
             package = fs.read_package(app_fd, package_path)
             raw = fs.package_manifest(package)
             # 与本次读取同源的整包摘要，供安装结果核验；不是覆盖前内容闸门。

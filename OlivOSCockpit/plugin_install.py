@@ -11,11 +11,13 @@ import hashlib
 import hmac
 import io
 import json
+import keyword
 import os
 import re
 import secrets
 import stat
 import time
+import unicodedata
 import zipfile
 
 from . import config, fs, host
@@ -35,6 +37,9 @@ MAX_SCAN_MANIFESTS = 128
 MAX_SCAN_BYTES = 64 * 1024 * 1024
 MAX_SCAN_DEPTH = 10
 FRAMEWORK_NAMESPACES = frozenset(('olivos',))
+_WINDOWS_DEVICES = {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$'} | {
+    prefix + digit for prefix in ('COM', 'LPT') for digit in '123456789¹²³'
+}
 _IDENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,63}\Z')
 _SHA256 = re.compile(r'[0-9a-fA-F]{64}\Z')
 _UPLOAD_ID = re.compile(r'[A-Za-z0-9_-]{32,64}\Z')
@@ -170,6 +175,10 @@ def _filename(value):
     return value
 
 
+def _windows_device(name):
+    return name.split('.', 1)[0].rstrip(' ').upper() in _WINDOWS_DEVICES
+
+
 def _namespace(value):
     if type(value) is not str or _IDENT.fullmatch(value) is None:
         raise ToolError('namespace must be a safe Python identifier')
@@ -289,7 +298,8 @@ def _commit(ctx, args):
         if not hmac.compare_digest(actual, digest.lower()):
             raise ToolError('Package SHA-256 does not match the uploaded bytes')
         if args['operation'] == 'validate':
-            manifest = _validate_package(data, state['namespace'])
+            manifest = _validate_package(
+                ctx, data, state['namespace'], state['filename'][:-4])
             root = fs.open_package_root(ctx)
             try:
                 exists = _check_target(root, state)
@@ -424,9 +434,9 @@ def _manifest(raw):
     return data, namespace
 
 
-def _required_manifest(data):
+def _required_manifest(ctx, data, fallback):
     """宿主加载器直接索引的清单字段必须存在；只约束新安装，旧包删除不经过这里。"""
-    if type(data.get('name')) is not str or not data['name']:
+    if type(data.get('name')) is not str or not data['name'].strip():
         raise ToolError('Manifest name must be a non-empty string')
     if type(data.get('priority')) is not int or data['priority'] < 0:
         raise ToolError('Manifest priority must be a non-negative integer')
@@ -436,6 +446,16 @@ def _required_manifest(data):
     for item in support:
         if any(type(item.get(key)) is not str for key in ('sdk', 'platform', 'model')):
             raise ToolError('Manifest support entries must provide sdk, platform and model strings')
+    namespace = data['namespace']
+    if keyword.iskeyword(namespace) or _windows_device(namespace):
+        raise ToolError('Manifest namespace is not loadable by the host')
+    # 旧宿主缺少校验器仍走上述限制；已有校验器只能进一步收紧。
+    validator = host.safe(lambda: getattr(getattr(ctx.olivos, 'opkAPI', None), 'validate_manifest', None))
+    if validator is not None:
+        result = host.safe(lambda: validator(data, fallback))
+        if (type(result) is not tuple or len(result) != 2 or type(result[0]) is not str
+                or result[0] != namespace or type(result[1]) is not list):
+            raise ToolError('Manifest rejected by host validator')
 
 
 def _existing_namespace(raw, fallback):
@@ -458,36 +478,24 @@ def _existing_namespace(raw, fallback):
 
 
 def _member_name(info):
-    name = info.filename
-    if type(name) is not str or '\x00' in name or len(name) > MAX_MEMBER_NAME:
-        raise ToolError(_UNSAFE_ENTRY)
-    if name.startswith('./'):
-        name = name[2:]
-    if not name or '\\' in name:
+    name = info.orig_filename
+    if (type(name) is not str or not 0 < len(name) <= MAX_MEMBER_NAME
+            or any(char in '\\:*?"<>|' or unicodedata.category(char) in ('Cc', 'Cs') for char in name)):
         raise ToolError(_UNSAFE_ENTRY)
     is_dir = name.endswith('/')
-    if is_dir:
-        name = name[:-1]
-    if not name or name.startswith('/') or (len(name) > 1 and name[1] == ':'):
-        raise ToolError(_UNSAFE_ENTRY)
-    parts = name.split('/')
-    for part in parts:
-        if (not part or part in ('.', '..') or ':' in part
-                or any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF
-                       for char in part)):
+    name = name.removesuffix('/')
+    for part in name.split('/'):
+        if not part or part.endswith((' ', '.')) or _windows_device(part):
             raise ToolError(_UNSAFE_ENTRY)
-    normalized = '/'.join(parts)
-    if is_dir and not normalized:
-        raise ToolError(_UNSAFE_ENTRY)
-    return normalized, is_dir
+    return name, is_dir
 
 
 def _member_type(info, is_dir):
     mode = (info.external_attr >> 16) & 0xFFFF
     kind = stat.S_IFMT(mode)
-    if kind == stat.S_IFDIR and not is_dir:
+    if (kind == stat.S_IFDIR or info.external_attr & 0x10) and not is_dir:
         raise ToolError(_UNSAFE_ENTRY)
-    if kind == stat.S_IFREG and is_dir:
+    if is_dir and (kind == stat.S_IFREG or info.file_size):
         raise ToolError(_UNSAFE_ENTRY)
     if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
         raise ToolError('Package contains a special file')
@@ -507,7 +515,7 @@ def _aliases(records):
             raise ToolError('Package entry conflicts with a file prefix')
 
 
-def _validate_package(data, requested):
+def _validate_package(ctx, data, requested, fallback):
     """完整校验归档与清单；在任何临时文件创建前完成。"""
     if type(data) not in (bytes, bytearray) or not data or len(data) > MAX_OPK:
         raise ToolError('Package is too large or empty')
@@ -522,8 +530,8 @@ def _validate_package(data, requested):
             for info in infos:
                 if info.extract_version >= 45:
                     raise ToolError('Unsupported package version')
-                if info.flag_bits & 0x41:
-                    raise ToolError('Encrypted packages are not supported')
+                if info.flag_bits & 0x2061:
+                    raise ToolError('Encrypted or unsupported package flags')
                 if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                     raise ToolError('Unsupported compression')
                 name, is_dir = _member_name(info)
@@ -566,11 +574,11 @@ def _validate_package(data, requested):
                     manifest_raw = b''.join(chunks)
             if manifest_raw is None:
                 raise ToolError('Package is missing required root files')
-            _data, namespace = _manifest(manifest_raw)
+            manifest, namespace = _manifest(manifest_raw)
             if namespace != requested:
                 raise ToolError('Manifest namespace does not match the declared namespace')
-            _required_manifest(_data)
-            return _data
+            _required_manifest(ctx, manifest, fallback)
+            return manifest
     except ToolError:
         raise
     except Exception:
@@ -621,7 +629,7 @@ def _scan_dir(dir_fd, depth, filename, namespace, budget):
         if name.startswith('.'):
             continue
         if entry['type'] == 'file':
-            if not name.endswith('.opk'):
+            if not name.lower().endswith('.opk'):
                 continue
             if depth == 0 and name.casefold() == filename.casefold():
                 if name != filename:
@@ -798,7 +806,7 @@ def _check_target(root, state):
 
 
 def _install(ctx, state, data, digest):
-    _validate_package(data, state['namespace'])
+    _validate_package(ctx, data, state['namespace'], state['filename'][:-4])
     root = fs.open_package_root(ctx)
     temp = None
     temp_fd = None

@@ -111,6 +111,19 @@ class PluginDiagnosticsTests(unittest.TestCase):
         with self.assertRaisesRegex(ToolError, 'Multiple packages'):
             files.cockpit_meta(self.ctx, {'namespace': 'Demo'})
 
+    def test_init_health_requires_trusted_failure_flag(self):
+        self.package('Demo')
+        for value, expected in ((True, 'failed'), (False, 'unknown'), (1, 'unknown'),
+                                ('true', 'unknown'), (None, 'unknown')):
+            with self.subTest(value=value):
+                self.runtime(schedule_init_failed=value)
+                result = self.diagnose().data
+                self.assertEqual(result['init_health'], expected)
+                if expected == 'failed':
+                    self.assertIn('init_after', result['health_note'])
+        self.models['Demo'] = object()
+        self.assertEqual(self.diagnose().data['init_health'], 'unknown')
+
     def test_global_entry_budget_does_not_claim_unique_or_absent(self):
         self.package('One', namespace='One')
         self.package('Two', namespace='Two')

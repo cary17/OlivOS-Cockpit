@@ -914,12 +914,12 @@ class PluginConfigSetTests(unittest.TestCase):
 
     def test_setter_failure_is_not_reported_as_success(self):
         ctx, proc = self.context()
-        proc.database.result = False
-        out = self.spec.handler(ctx, {'namespace': 'Example', 'key': 'k', 'value': 1})
-        self.assertTrue(out.is_error)
-        proc.database.result = None
-        self.assertTrue(self.spec.handler(
-            ctx, {'namespace': 'Example', 'key': 'k', 'value': 1}).is_error)
+        for result in (False, None):
+            with self.subTest(result=result):
+                proc.database.result = result
+                out = self.spec.handler(ctx, {'namespace': 'Example', 'key': 'k', 'value': 1})
+                self.assertTrue(out.is_error)
+                self.assertEqual(out.data['persistence'], 'unknown')
 
     def test_setter_baseexception_is_isolated(self):
         ctx, proc = self.context()
@@ -930,6 +930,7 @@ class PluginConfigSetTests(unittest.TestCase):
         proc.database.set_config = boom
         out = self.spec.handler(ctx, {'namespace': 'Example', 'key': 'k', 'value': 1})
         self.assertTrue(out.is_error)
+        self.assertEqual(out.data['persistence'], 'unknown')
         self.assertNotIn('SECRET', repr(out.data))
 
     def test_missing_database_api(self):

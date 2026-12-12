@@ -379,41 +379,30 @@ class AccountToolsTests(unittest.TestCase):
         self.assertTrue(self.update(ctx=context,
                                    expected_sha256=hashlib.sha256(target.read_bytes()).hexdigest()).data['persisted'])
 
-    def test_symlink_boot_files_cannot_be_treated_as_missing(self):
-        real = self.another()
+    def _assert_boot_file_kind_cannot_be_missing(self, label, make):
         for filename in ('basic.json', 'config.json'):
             path = self.conf / filename
             try:
-                path.symlink_to(real)
+                make(path)
             except (OSError, NotImplementedError) as exc:
-                self.skipTest('file symlinks are unavailable: ' + str(exc))
+                self.skipTest(label + ': ' + str(exc))
             self.rejects(self.read)
             path.unlink()
         self.unchanged()
+
+    def test_symlink_boot_files_cannot_be_treated_as_missing(self):
+        real = self.another()
+        self._assert_boot_file_kind_cannot_be_missing(
+            'file symlinks are unavailable', lambda path: path.symlink_to(real))
 
     @unittest.skipUnless(hasattr(os, 'mkfifo'), 'FIFO is unavailable on this platform')
     def test_fifo_boot_files_cannot_be_treated_as_missing(self):
-        for filename in ('basic.json', 'config.json'):
-            path = self.conf / filename
-            try:
-                os.mkfifo(path)
-            except (OSError, NotImplementedError) as exc:
-                self.skipTest('FIFO creation is unavailable: ' + str(exc))
-            self.rejects(self.read)
-            path.unlink()
-        self.unchanged()
+        self._assert_boot_file_kind_cannot_be_missing('FIFO creation is unavailable', os.mkfifo)
 
     def test_hardlinked_boot_files_cannot_be_treated_as_missing(self):
         real = self.another()
-        for filename in ('basic.json', 'config.json'):
-            path = self.conf / filename
-            try:
-                os.link(real, path)
-            except (OSError, NotImplementedError) as exc:
-                self.skipTest('hard links are unavailable: ' + str(exc))
-            self.rejects(self.read)
-            path.unlink()
-        self.unchanged()
+        self._assert_boot_file_kind_cannot_be_missing(
+            'hard links are unavailable', lambda path: os.link(real, path))
 
     def test_boot_configuration_itself_and_executable_json_are_not_write_targets(self):
         for filename in ('basic.json', 'config.json'):

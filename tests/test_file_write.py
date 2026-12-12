@@ -197,37 +197,30 @@ class FileWriteTests(unittest.TestCase):
         self.assertTrue(read.truncated)
         self.assertNotIn('sha256', read.data)
 
-    def test_symlink_target_is_rejected(self):
-        outside = self.root / 'outside.json'
-        outside.write_bytes(self.original)
+    def _assert_target_kind_is_rejected(self, label, make):
         self.target.unlink()
         try:
-            self.target.symlink_to(outside)
+            make(self.target)
         except (OSError, NotImplementedError) as exc:
-            self.skipTest('file symlinks are unavailable: ' + str(exc))
+            self.skipTest(label + ': ' + str(exc))
         with self.assertRaises(contracts.ToolError):
             self.update()
 
+    def test_symlink_target_is_rejected(self):
+        outside = self.root / 'outside.json'
+        outside.write_bytes(self.original)
+        self._assert_target_kind_is_rejected(
+            'file symlinks are unavailable', lambda path: path.symlink_to(outside))
+
     @unittest.skipUnless(hasattr(os, 'mkfifo'), 'FIFO is unavailable on this platform')
     def test_fifo_target_is_rejected(self):
-        self.target.unlink()
-        try:
-            os.mkfifo(self.target)
-        except (OSError, NotImplementedError) as exc:
-            self.skipTest('FIFO creation is unavailable: ' + str(exc))
-        with self.assertRaises(contracts.ToolError):
-            self.update()
+        self._assert_target_kind_is_rejected('FIFO creation is unavailable', os.mkfifo)
 
     def test_hardlink_target_is_rejected(self):
         outside = self.root / 'outside.json'
         outside.write_bytes(self.original)
-        self.target.unlink()
-        try:
-            os.link(outside, self.target)
-        except (OSError, NotImplementedError) as exc:
-            self.skipTest('hard links are unavailable: ' + str(exc))
-        with self.assertRaises(contracts.ToolError):
-            self.update()
+        self._assert_target_kind_is_rejected(
+            'hard links are unavailable', lambda path: os.link(outside, path))
         self.assertEqual(outside.read_bytes(), self.original)
 
     def test_changed_generation_revoked_write_or_added_deny_prevents_commit(self):

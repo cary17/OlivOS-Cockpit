@@ -20,6 +20,7 @@ from .contracts import (
     object_schema,
 )
 from .host import MISSING, safe, scalar
+from .read_tools import MILKY_MODELS
 
 LOGGER = logging.getLogger(__name__)
 
@@ -33,7 +34,6 @@ LOW_LEVEL_PERMISSION = 'low_level_access'
 # 已核实会原样传递段列表的接收模式。old_string / olivos_string 等会把文本重新
 # 编码成 CQ/OP 串交给适配器再次解析，文本里的段语法可能变成媒体段。
 SAFE_MODES = frozenset(('olivos_para', 'obv12_para', 'milky_para_tx'))
-MILKY_MODELS = ('milky_default', 'llonebot_milky', 'lagrange_milky', 'yogurt_milky')
 # sqlite 原生可无损写入并经 pkl=False 读回的 JSON 标量类型；bytes/bytearray/memoryview
 # 是宿主 pickle 写入的原始载荷，绝不解码。
 _NATIVE_SCALARS = frozenset((type(None), bool, int, float, str))
@@ -392,7 +392,9 @@ def _plugin_config_set(ctx, args):
         return failure('Configuration changed before plugin configuration update')
     # 已核实契约：pkl=False 时直接写入 sqlite 原生值，成功返回 True。
     if safe(lambda: setter(namespace, key, value, pkl=False)) is not True:
-        return failure('Plugin configuration update failed safely')
+        # 宿主先更新缓存再等待 SQL；超时或异常不代表未写入。
+        return Outcome({'error': 'Plugin configuration update was not confirmed',
+                        'persistence': 'unknown'}, is_error=True)
     return Outcome({'accepted': True, 'namespace': namespace, 'key': key})
 
 
@@ -450,7 +452,8 @@ TOOLS = (
         description=(
             'Write one bounded scalar through the host plugin configuration API. '
             'Existing binary (pickle-serialized) values are rejected, not decoded. '
-            'SQL, pickle, the Cockpit control directory, and arbitrary file paths are rejected.'
+            'SQL, pickle, the Cockpit control directory, and arbitrary file paths are rejected. '
+            'An unconfirmed write may still persist; do not retry automatically.'
         ),
         schema=object_schema({
             'namespace': {'type': 'string', 'minLength': 1, 'maxLength': 128},

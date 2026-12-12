@@ -26,23 +26,29 @@
 
 2026-12-12 的增量开发源码为 OlivOS **1.0.8-beta.1**，固定 commit [`0001a88bd884`](https://github.com/OlivOS-Team/OlivOS/tree/0001a88bd8843bfd0d569a1b28d8dbb87cfe2174)：核查 QQ 兼容门面、Markdown 图片尺寸与托管生命周期接缝。新增绑定不计入上表历史定义数，也不将历史 `source` 改标；这不代表实机验收。
 
+2026-12-13 增量核查 OlivOS **1.0.8-beta.7**，固定 commit [`f53a901f66e4`](https://github.com/OlivOS-Team/OlivOS/tree/f53a901f66e450bec1472772f51c1821734878bb)：核对 OPK 校验、插件初始化与调度、Milky 查询、原生回调日志及配置缓存。与 beta.1 相比宿主 Python 包源码未变；不重标历史台账，不代表实机验收。
+
 ## 2. 工具行为细节
 
 ### 插件开发诊断
 
-`cockpit_plugin_diagnose(namespace, bot_hash?)` 在 Full/Lite 中沿用 `real_account_read`，关联磁盘包、运行清单、版本差异、重复 namespace 和宿主兼容阈值。`loaded` 仅表示加载器登记；宿主可能在 `init` 失败后保留记录，因此 `init_health` 固定为 `unknown`。它不执行目标插件代码，也不把版本一致等同于包字节一致。
+`cockpit_plugin_diagnose(namespace, bot_hash?)` 在 Full/Lite 中沿用 `real_account_read`，关联磁盘包、运行清单、版本差异、重复 namespace 和宿主兼容阈值。`loaded` 仅表示加载器登记；宿主可能在 `init` 或 `init_after` 异常后保留记录。只有当前 namespace 的运行记录明确标记 `schedule_init_failed is True` 时才报 `init_health: "failed"`，不能区分这两个阶段；其余一律 `unknown`，不推断成功。它不执行目标插件代码，也不把版本一致等同于包字节一致。
 
 `duplicate_namespace` 保持磁盘扫描语义；`loader_selection` 独立读取加载器记录的 `elected_source` 与该 namespace 的 `shadowed` 来源，返回 `{is_opk, path}`，路径仅为包根内安全相对路径，仍受 `privacy.denied_paths` 约束。最多扫描 128 条、保留 64 条遮蔽记录，畸形或不允许投影的来源标记 `truncated` 并合并到响应截断标记；不能据部分空列表判断没有遮蔽。旧宿主缺来源能力时 `supported: false`，原因固定说明不可用。来源描述的是加载器选择记录，不证明当前磁盘包字节仍与已加载代码一致。
 
 `cockpit_plugin_schedule(namespace?)` 在 Full/Lite 中同样沿用真实读权限，Lite 默认拒绝。只读投影加载器原生调度器的已注册任务 `tasks`、所选范围的 `task_count`、运行中任务 `running` 和 `generation` / `epoch` / `accepting`；注册与运行任务各最多 128 条，超限或键形状不符安全失败。`running: null` 表示该状态未知，空数组仅表示本次采样未见运行任务；注册、运行中均不证明任务成功，也不推断下次执行时间。缺原生调度能力时工具仍在静态列表中，调用结构化失败。
 
+`lifecycle` 是整个加载器的采样，即使指定 namespace 也不表示单个插件的状态。`state` 为 `idle`（未见操作）、`draining`（生命周期请求正在处理，可能仍在排空）、`recovering`（拒绝后等待调度恢复）、`closing`（已标记关闭）或 `unknown`（缺少证据或形状异常）。仅 `draining` 返回白名单 `operation`：`restart`、`update` 或 `stop`，其余为 null。不返回控制包、请求标识或截止时间。重载前后在同一宿主比较可用、未脱敏的 `generation`，变化只证明观察到不同加载器代次，不能证明由这次请求触发、整个宿主就绪或插件初始化成功。
+
 调度的 `settings` 仅从固定的 `conf/plugin_schedule.json` 经安全文件层读取最多 64 KiB，返回保存的 `saved_timezone`、原始字节 SHA-256 `revision` 与 `status`（`saved` / `unavailable` / `invalid_format` / `too_large`）。`saved` 只说明文件字段可投影，不校验 IANA 名称目录，也不证明运行时采用了该时区；文件缺失或被拒绝不会推断默认时区。任务状态与保存配置是尽力读取的独立视图，不保证跨字段原子快照。该工具不触发、启停或修改任务，不写时区，不返回回调/trigger 对象。
 
-`cockpit_plugins` 按宿主分组目录布局递归发现，最多 10 层、全树 500 条目录项，仍受累计 64 MiB 源读取预算约束；超限或无法安全扫描会标记截断。清单元数据增加有界 `support`、`message_mode`、`menu_config`、`webui_config` 声明。嵌套记录提供包根内相对 `package_path`；`cockpit_meta` 的 `namespace`、顶层 `filename`、`package_path` 三选一。扫描不完整时拒绝 namespace 唯一性结论。安装和删除仍只操作顶层包，不得把嵌套路径剥成 basename 后当作同一目标。
+已安装包发现、`cockpit_meta` 和安装冲突扫描按宿主规则忽略 `.opk` 扩展名大小写，保留实际路径大小写。安装及删除仍要求精确的顶层小写 `.opk` 后缀文件名，不把改写大小写当作同一目标。`cockpit_plugins` 按宿主分组目录布局递归发现，最多 10 层、全树 500 条目录项，仍受累计 64 MiB 源读取预算约束；超限或无法安全扫描会标记截断。清单元数据增加有界 `support`、`message_mode`、`menu_config`、`webui_config` 声明。嵌套记录提供包根内相对 `package_path`；`cockpit_meta` 的 `namespace`、顶层 `filename`、`package_path` 三选一。扫描不完整时拒绝 namespace 唯一性结论。安装和删除仍只操作顶层包，不得把嵌套路径剥成 basename 后当作同一目标。
 
 指定 `bot_hash` 时诊断按已核实的宿主分支解释 `support` 三维匹配及实际调用顺序，提醒前序插件可能阻断；匹配不证明回调成功。只读检查现存类字典的回调声明，不执行 descriptor。菜单与 WebUI 只显示声明，不证明资源齐全、认证可用或页面可运行，不提供任意菜单调用。历史台账基线没有原生调度接口；新版能力由下述独立只读工具探测，缺失时不伪造任务列表。
 
-`cockpit_capabilities(bot_hash?, tool?)` 只读预检当前档位工具的权限、读写属性与有限原生方法是否存在；对状态／版本查询按固定宿主适配器分支给出 `supported`、`unsupported` 或 `unknown`，`runtime_verified` 恒为 false。不构造事件、不探测网络或发送消息，也不据账号字典成员判断在线。真实查询无结果与调用异常保持原错误文案，分别补充 `no_native_result` 与 `native_call_failed` 原因；静态支持不替代运行调用。
+`cockpit_capabilities(bot_hash?, tool?)` 只读预检当前档位工具的权限、读写属性与有限原生方法是否存在；对状态／版本和 Milky 登录查询按固定宿主适配器分支给出 `supported`、`unsupported` 或 `unknown`，`runtime_verified` 恒为 false。不构造事件、不探测网络或发送消息，也不据账号字典成员判断在线。真实查询无结果与调用异常保持原错误文案，分别补充 `no_native_result` 与 `native_call_failed` 原因；静态支持不替代运行调用。通用只读查询在构造合成 Event 后清空该事件的 `log_func`，避免宿主内部强制开启的回调日志记录查询结果；不修改全局日志，也不屏蔽构造期、适配器自身日志或 Cockpit 审计。
+
+标准 Milky 预设（`onebot / qq`，`milky_default`、`llonebot_milky`、`lagrange_milky`、`yogurt_milky`）须匹配宿主模型表及 `post_info.type=auto`。`cockpit_account_login_info`、`cockpit_protocol_version` 分别走 `milkySDK.API.get_login_info`、`get_impl_info`，预检的 `native_methods` 与 `api_available` 反映该 SDK 路径，不保证队列或远端就绪。工具只提交固定空参数查询，使用原生控制队列及响应登记接口，按剩余调用预算等待；提交失败时尝试用零等待释放登记，不重发、不切换适配器。超时不撤销已发出的请求。Milky 的 `cockpit_account_connection_status` 返回不支持，`connection: "unknown"`，不把宿主固定的 `active=False` 当作离线证据。
 
 ### 已加载插件详情（cockpit_plugin_loaded_list）
 
@@ -162,6 +168,7 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 - 服务端目标根是宿主 `OlivOS.pluginAPI.plugin_path`，相对初始化上下文根解析；MCP 请求不能传任意绝对路径、扩根或访问控制目录。支持新 `namespace` 安装和**同 namespace 覆盖**；拒绝路径外目标、宿主源码、本插件控制数据与 Cockpit 自身包。
 - 同 namespace 覆盖**明确允许，不需要 `expected_sha256`、旧包 SHA-256、替代的旧内容修订门槛或 force 开关**（这里的 `expected_sha256` 指旧内容前提；`commit.sha256` 是本次新包摘要，见下）。旧包可能因此被替换丢失；多个外部写入方应由使用者协调，服务端不保证跨进程 compare-and-swap。普通文件与账号存档更新的 `expected_sha256` 规则不受影响。
 - `commit` 必须携带客户端计算的本次**新包**完整 SHA-256（64 位十六进制），服务端用它核对上传字节并在落盘后核验最终内容，不匹配即拒绝；成功结果返回同一新包 SHA-256、`persisted`、`durability`、`replaced` 与 `loaded: false` 供结果核验。该要求只针对新包，不是旧包前提。提交前还校验 ZIP 结构、目标身份与边界，通过后才持久化。新包清单必须提供与请求精确匹配的 `namespace`、非空 `name`、整数 `priority` 和 `support` 数组；每个支持项必须提供 `sdk`、`platform`、`model` 字符串。
+- `validate` 和 `commit` 对新包均拒绝 Python 关键字或 Windows 设备名 namespace、纯空白 `name`，以及带 `./`、保留设备名、控制字符、Windows 非法字符或尾随空格/点的成员路径。宿主公开 `opkAPI.validate_manifest` 可用时还须通过其校验，旧宿主缺少该能力仍执行本地严格校验。这些新增检查不用于删除旧包。
 - 官方包格式为 ZIP 根部直接放置插件目录内容（`app.json`、`__init__.py`、`main.py` 及 `resources` 等），不套外层文件夹，`app.json` 为 UTF-8 无 BOM。已有 `.opk` 保持字节不变；从源码打包时不得导入或执行被安装源码/构建脚本，并排除本地密钥、VCS、缓存、虚拟环境和构建产物。客户端是否需要 OlivOS 取决于其本地打包方式，服务端不要求客户端安装 OlivOS。实现复用现有 MCP 上传与标准库 ZIP，不引入通用 HTTP 客户端或新依赖。
 - 服务端只处理 MCP 上传的字节，不读取客户端本地路径；客户端本地文件读取/打包权限属于客户端环境，与服务端路径权限无关。agent 不应声称远端读取了客户端文件，也不应把完整 base64 包体粘贴到对话中。
 - 上传只完成持久化与校验，**不自动重载或启用插件**。需要加载器重载时，`cockpit_reload` 是另一项需要用户明确授权的整加载器操作，不是单插件热重载；否则由使用者安排宿主重启。
@@ -189,6 +196,8 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 ### 插件配置数据库（cockpit_plugin_config_set）
 
 经宿主现有 `set_config(..., pkl=False)` 写入配置数据库。仅支持无损 SQLite/JSON 标量（null、布尔、63-bit 范围整数、有限浮点和 ≤64 KiB 字符串），不接收列表/字典、SQL、pickle 或文件路径。写前通过宿主 API 读取原生值，拒绝覆盖存储为二进制的现有值，也不尝试解码；读取失败时不写。自身 namespace 永久拒绝，已知数据库路径也必须通过路径策略；预检不能给宿主内部数据库连接增加目录 fd 级竞态保护，也不能与其他写入者原子协调。
+
+调用 `set_config` 后遇到异常或未返回 `True`，工具报告 `isError: true`、`persistence: "unknown"`。宿主先改缓存再等待 SQL，数据库可能稍后提交；不自动重试或回滚。提交前拒绝与请求层超时不保证携带该字段。
 
 `cockpit_plugin_config_get(namespace, key, scope="basic")` 是两版共享的受限读取入口，沿用真实读权限。只查宿主已缓存的精确 basic 键，返回 `source: "host_cache"`、`cache_hit`、`value_available` 与 `persistence: "unknown"`；合法标量放在保留原键名的 `entry` 中参与统一字段脱敏。缓存未命中不表示磁盘键不存在，二进制或超限值不返回。读取前检查数据库路径策略，不打开 SQLite、不调用无界 `get_config`，不解码 pickle；不提供用户／群作用域或任意 SQL。缓存可见值不证明已持久化或业务已应用。
 

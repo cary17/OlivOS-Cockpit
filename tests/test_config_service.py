@@ -1462,7 +1462,7 @@ class ReconcileFallbackTests(unittest.IsolatedAsyncioTestCase):
         finally:
             svc.close()
 
-    async def test_failed_writeback_closes_candidate(self):
+    async def _reconcile_candidate_close(self, cancelled):
         manager = PersistManager()
         svc = self.make(manager)
         busy = {8767}
@@ -1471,33 +1471,28 @@ class ReconcileFallbackTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(service, 'web', SimpleNamespace(TCPSite=site)):
                 task = asyncio.ensure_future(svc._reconcile())
                 self.assertTrue(await asyncio.to_thread(manager.requested.wait, 2))
-                manager.future.set_result(False)
-                await asyncio.wait_for(task, 2)
+                if cancelled:
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                else:
+                    manager.future.set_result(False)
+                    await asyncio.wait_for(task, 2)
             self.assertTrue(all(item.stopped for item in made))
             self.assertIsNone(svc.site)
-            self.assertIsNone(svc.bound)
+            if cancelled:
+                self.assertTrue(manager.future.cancelled())
+            else:
+                self.assertIsNone(svc.bound)
             self.assertTrue(svc._serving)
         finally:
             svc.close()
 
+    async def test_failed_writeback_closes_candidate(self):
+        await self._reconcile_candidate_close(cancelled=False)
+
     async def test_cancelled_confirmation_closes_candidate(self):
-        manager = PersistManager()
-        svc = self.make(manager)
-        busy = {8767}
-        site, made = site_factory(lambda port: 'inuse' if port in busy else 'ok')
-        try:
-            with patch.object(service, 'web', SimpleNamespace(TCPSite=site)):
-                task = asyncio.ensure_future(svc._reconcile())
-                self.assertTrue(await asyncio.to_thread(manager.requested.wait, 2))
-                task.cancel()
-                with self.assertRaises(asyncio.CancelledError):
-                    await task
-            self.assertTrue(all(item.stopped for item in made))
-            self.assertIsNone(svc.site)
-            self.assertTrue(manager.future.cancelled())
-            self.assertTrue(svc._serving)
-        finally:
-            svc.close()
+        await self._reconcile_candidate_close(cancelled=True)
 
     async def test_inconsistent_family_ports_fail_closed(self):
         manager = PersistManager()

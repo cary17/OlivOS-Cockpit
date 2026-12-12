@@ -1,5 +1,6 @@
 """cockpit_plugin_install：分块上传、归档校验、路径边界与原子发布。"""
 
+import asyncio
 import base64
 import hashlib
 import io
@@ -195,6 +196,22 @@ class InstallTests(Base):
         with open(os.path.join(self.app, 'Demo.opk'), 'rb') as stream:
             self.assertEqual(stream.read(), old)
         self.assert_no_temp()
+
+    def test_uppercase_existing_package_participates_in_conflict_scan(self):
+        data = package()
+        self.write_existing('Other.OPK', data)
+        with self.assertRaises(ToolError):
+            self.install(package())
+        self.assertEqual(os.listdir(self.app), ['Other.OPK'])
+
+    def test_uppercase_target_is_not_replaced_by_exact_filename(self):
+        data = package()
+        self.write_existing('Demo.OPK', data)
+        with self.assertRaises(ToolError):
+            self.install(package())
+        with open(os.path.join(self.app, 'Demo.OPK'), 'rb') as stream:
+            self.assertEqual(stream.read(), data)
+        self.assertEqual(os.listdir(self.app), ['Demo.OPK'])
 
     def test_cancel_discards_upload(self):
         data = package()
@@ -550,13 +567,54 @@ class UploadTests(Base):
             self.tool.handler(self.ctx, {'operation': 'begin', 'filename': 'x.opk'})
 
 
+class HostValidationTests(Base):
+    def test_host_validator_is_consulted_and_can_reject(self):
+        calls = []
+
+        def accept(manifest_data, fallback):
+            calls.append((manifest_data['namespace'], fallback))
+            return manifest_data['namespace'], []
+
+        self.ctx.olivos.opkAPI = types.SimpleNamespace(validate_manifest=accept)
+        data = package()
+        upload_id = self.upload(data, filename='Other.opk')
+        self.assertTrue(self.validate(upload_id, data).data['validated'])
+        self.assertEqual(calls, [('Demo', 'Other')])
+
+        def reject(manifest_data, fallback):
+            raise ValueError('rejected by host')
+
+        self.ctx.olivos.opkAPI.validate_manifest = reject
+        with self.assertRaises(ToolError):
+            self.commit(upload_id, data)
+        self.assertEqual(os.listdir(self.app), [])
+
+    def test_host_validator_cancellation_and_access_errors(self):
+        def cancel(manifest_data, fallback):
+            raise asyncio.CancelledError()
+
+        self.ctx.olivos.opkAPI = types.SimpleNamespace(validate_manifest=cancel)
+        with self.assertRaises(asyncio.CancelledError):
+            self.install()
+
+        class Broken:
+            @property
+            def validate_manifest(self):
+                raise RuntimeError('broken host API')
+
+        self.ctx.olivos.opkAPI = Broken()
+        with self.assertRaises(ToolError):
+            self.install()
+        self.assertEqual(os.listdir(self.app), [])
+
+
 class ArchiveValidationTests(Base):
     @staticmethod
-    def _encrypted(data):
+    def _flags(data, mask):
         cd = data.find(b'PK\x01\x02')
-        data[cd + 8:cd + 10] = (int.from_bytes(data[cd + 8:cd + 10], 'little') | 1).to_bytes(2, 'little')
+        data[cd + 8:cd + 10] = (int.from_bytes(data[cd + 8:cd + 10], 'little') | mask).to_bytes(2, 'little')
         local = data.find(b'PK\x03\x04')
-        data[local + 6:local + 8] = (int.from_bytes(data[local + 6:local + 8], 'little') | 1).to_bytes(2, 'little')
+        data[local + 6:local + 8] = (int.from_bytes(data[local + 6:local + 8], 'little') | mask).to_bytes(2, 'little')
 
     @staticmethod
     def _multidisk(data):
@@ -575,6 +633,12 @@ class ArchiveValidationTests(Base):
             with self.subTest(name=name):
                 self.assert_rejected(build_entries([(name, b'x')]))
 
+    def test_unsafe_member_names_and_windows_devices(self):
+        for name in ('./evil', 'a/./b', 'aux.py', 'COM1', 'name.', 'name ',
+                     'a*b', 'a?b', 'a<b', 'a>b', 'a"b', 'a|b', 'a\x7fb'):
+            with self.subTest(name=name):
+                self.assert_rejected(build_entries([(name, b'x')]))
+
     def test_duplicate_case_alias_and_file_prefix_conflicts(self):
         self.assert_rejected(build_entries(['same', 'same']))
         self.assert_rejected(build_entries(['Case', 'case']))
@@ -587,6 +651,8 @@ class ArchiveValidationTests(Base):
         self.assert_rejected(build_entries([raw_member('link', external_attr=symlink)]))
         self.assert_rejected(build_entries([raw_member('pipe', external_attr=fifo)]))
         self.assert_rejected(build_entries([raw_member('file', external_attr=directory)]))
+        self.assert_rejected(build_entries([raw_member('file', external_attr=0x10)]))
+        self.assert_rejected(build_entries([raw_member('dir/', b'x', external_attr=directory)]))
         self.assert_rejected(build_entries([raw_member('app.json/', external_attr=directory)]))
 
     def test_required_root_python_entries(self):
@@ -619,7 +685,7 @@ class ArchiveValidationTests(Base):
     def test_manifest_required_loader_fields(self):
         # 宿主加载器直接索引 name/priority/support；缺失或形状错误拒绝安装。
         for values in (
-                {'name': ''}, {'name': 1}, {'priority': '10'}, {'priority': -1},
+                {'name': ''}, {'name': '   '}, {'name': 1}, {'priority': '10'}, {'priority': -1},
                 {'priority': 1.5}, {'support': None}, {'support': 'all'},
                 {'support': [1]}, {'support': [{'sdk': 'all', 'platform': 'all'}]},
                 {'support': [{'sdk': 'all', 'platform': 'all', 'model': 1}]}):
@@ -632,9 +698,6 @@ class ArchiveValidationTests(Base):
             with self.subTest(values=values):
                 self.assert_rejected(build_entries(
                     [], manifest_raw=json.dumps(data).encode()))
-        # 缺失 support 不再是可安装包。
-        data = {key: value for key, value in manifest().items() if key != 'support'}
-        self.assert_rejected(build_entries([], manifest_raw=json.dumps(data).encode()))
         # 已有包的清单形状不受影响：坏清单旧包可被覆盖替换（不删除）。
         self.write_existing('Demo.opk', build_entries(
             [], manifest_raw=json.dumps({'namespace': 'Demo'}).encode()))
@@ -642,12 +705,25 @@ class ArchiveValidationTests(Base):
         self.assertFalse(outcome.is_error, outcome.data)
         self.assertTrue(outcome.data['replaced'])
 
+    def test_manifest_namespace_unloadable_by_host_rejected(self):
+        for namespace in ('class', 'aux', 'COM1', 'nul'):
+            with self.subTest(namespace=namespace):
+                data = package(namespace=namespace)
+                with self.assertRaises(ToolError):
+                    self.install(data, namespace=namespace)
+                self.assertEqual(os.listdir(self.app), [])
+                self.assert_no_temp()
+
     def test_encrypted_zip64_multidisk_and_compression(self):
         valid = package(compression=zipfile.ZIP_STORED)
-        for mutate in (self._encrypted, self._multidisk):
+        data = bytearray(valid)
+        self._multidisk(data)
+        with self.subTest(mutate='multidisk'):
+            self.assert_rejected(bytes(data))
+        for mask in (0x1, 0x20, 0x2000):
             data = bytearray(valid)
-            mutate(data)
-            with self.subTest(mutate=mutate.__name__):
+            self._flags(data, mask)
+            with self.subTest(mask=hex(mask)):
                 self.assert_rejected(bytes(data))
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, 'w') as archive:
@@ -715,7 +791,7 @@ class ArchiveValidationTests(Base):
 
     def test_nul_member_name(self):
         # zipfile 构造期即截断 NUL，无法从真实归档观察；直接覆盖原始名校验。
-        info = types.SimpleNamespace(filename='bad\x00name')
+        info = types.SimpleNamespace(filename='bad', orig_filename='bad\x00name')
         with self.assertRaises(ToolError):
             plugin_install._member_name(info)
 

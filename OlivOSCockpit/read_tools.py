@@ -2,9 +2,11 @@
 
 import math
 from itertools import islice
+from time import monotonic
 
 from . import host
 from .contracts import (
+    CALL_TIMEOUT,
     MAX_ACCOUNT_ID_BITS,
     MAX_DEPTH,
     MAX_ENTRIES,
@@ -17,6 +19,7 @@ from .contracts import (
 )
 
 PERMISSION = 'real_account_read'
+MILKY_MODELS = ('milky_default', 'llonebot_milky', 'lagrange_milky', 'yogurt_milky')
 MAX_ID = 256
 MAX_NODES = 20000
 MAX_STRING = 64 * 1024
@@ -204,24 +207,34 @@ def _read_spec(name, methods, parameters, required):
         if built is None or built is host.MISSING:
             return failure('Configured account or native query event unavailable')
         event, bot, identity = built
+        # 部分 Event 方法内部硬编码 flag_log=True；仅关闭本次合成查询事件的回调日志。
+        if host.safe(lambda: setattr(event, 'log_func', None)) is host.MISSING:
+            return failure('Native query event logging could not be disabled')
         copier = _JSONCopy(_dict_types(ctx))
         results = []
         values = tuple(args.get(key, _DEFAULTS.get(key)) for key in parameters)
         for method_name in methods:
-            method = host.safe(lambda: getattr(event, method_name, None))
-            if not callable(method) or host.safe(lambda: _bound(ctx, event, bot, identity)) is not True:
-                return failure('Account binding or native query API unavailable')
-            if not host.allowed(ctx, PERMISSION):
-                return failure('Configuration changed before native query')
-            raw = host.safe(lambda: method(*values, flag_log=False, remote=False))
+            if method_name == 'get_status' and (_milky_preset(identity[2]) or identity[2][0] == 'milky'):
+                return Outcome({'error': 'Milky connection status is unavailable',
+                                'reviewed_support': 'unsupported', 'connection': 'unknown'}, is_error=True)
+            action = _MILKY_ACTIONS.get(method_name) if _milky_preset(identity[2]) else None
+            if action:
+                raw = host.safe(lambda: _milky_query(ctx, event, bot, identity, action))
+            else:
+                method = host.safe(lambda: getattr(event, method_name, None))
+                if not callable(method) or host.safe(lambda: _bound(ctx, event, bot, identity)) is not True:
+                    return failure('Account binding or native query API unavailable')
+                if not host.allowed(ctx, PERMISSION):
+                    return failure('Configuration changed before native query')
+                raw = host.safe(lambda: method(*values, flag_log=False, remote=False))
             if raw is None or raw is host.MISSING:
-                support = (_status_support(ctx.olivos, identity[2])
-                           if method_name in ('get_status', 'get_version_info') else 'unknown')
+                support = _query_support(ctx.olivos, identity[2], method_name, bot)
                 return Outcome({'error': 'Native query unsupported or failed safely',
                                 'reason': 'native_call_failed' if raw is host.MISSING else 'no_native_result',
                                 'reviewed_support': support}, is_error=True)
-            if host.safe(lambda: _bound(ctx, event, bot, identity)) is not True:
-                return failure('Account binding changed during query')
+            if (host.safe(lambda: _bound(ctx, event, bot, identity)) is not True
+                    or (action and not _milky_auto(bot)) or not host.allowed(ctx, PERMISSION)):
+                return failure('Account binding or authorization changed during query')
             clean = host.safe(lambda: copier.value(raw, depth=1 if len(methods) > 1 else 0))
             if clean is host.MISSING:
                 return failure('Native query result is not bounded JSON')
@@ -235,7 +248,8 @@ def _read_spec(name, methods, parameters, required):
     spec = ToolSpec(
         name='cockpit_' + name,
         description=(
-            'Query the selected current account through native Event.' + '/'.join(methods)
+            'Query the selected current account through native ' + '/'.join(methods)
+            + (' (Milky presets use the auto adapter)' if name in ('account_login_info', 'protocol_version') else '')
             + '; may contact its adapter. Requires real_account_read. Unsupported models '
               'and unavailable event context fail safely; lists are bounded. No media download or file URL API.'
         ),
@@ -344,8 +358,97 @@ def _registry_contains(olivos, module_name, model):
     return model in values
 
 
-def _status_support(olivos, triple):
+def _milky_preset(triple):
+    return triple[:2] == ('onebot', 'qq') and triple[2] in MILKY_MODELS
+
+
+_MILKY_ACTIONS = {'get_login_info': 'get_login_info', 'get_version_info': 'get_impl_info'}
+
+
+def _milky_auto(bot):
+    post = (host._fields(bot) or {}).get('post_info')
+    mode = (host._fields(post) or {}).get('type')
+    return type(mode) is str and mode == 'auto'
+
+
+def _milky_api(olivos, action):
+    # 预检和实调共用静态查找，不构造动作或触发描述符。
+    sdk = host._fields((host._fields(olivos) or {}).get('milkySDK')) or {}
+    api = sdk.get('API')
+    table = type.__getattribute__(api, '__dict__') if type(api) is type else host._fields(api) or {}
+    parts = (table.get(action), sdk.get('ready_for_res'), sdk.get('send_post_event'),
+             sdk.get('wait_for_res'), sdk.get('init_api'))
+    return parts if all(map(callable, parts)) else None
+
+
+def _milky_query(ctx, event, bot, identity, action):
+    api = _milky_api(ctx.olivos, action)
+    queue = event.plugin_info.get('control_queue')
+    if (api is None or not callable(getattr(queue, 'put', None)) or not _milky_auto(bot)
+            or _registry_contains(ctx.olivos, 'milkyAutoServerAPI', identity[2][2]) is not True):
+        return None
+    factory, register, send, wait, parse = api
+    request = factory()
+    post_id = request.post_id
+    packet = request.gen_data(post_id)
+    if (type(post_id) is not str or not 0 < len(post_id) <= 64 or type(packet) is not dict
+            or packet != {'action': action, 'params': {}, 'post_id': post_id}):
+        return None
+    # SDK 的 call() 固定等待 30 秒且入队异常时不清登记。使用同一 SDK 的分步接口。
+    deadline = monotonic() + CALL_TIMEOUT
+    if ctx.request_deadline is not None:
+        deadline = min(deadline, ctx.request_deadline)
+    if monotonic() >= deadline:
+        return None
+    finished = False
+    try:
+        register(post_id)
+        if (not _bound(ctx, event, bot, identity) or not _milky_auto(bot)
+                or event.plugin_info.get('control_queue') is not queue
+                or not host.allowed(ctx, PERMISSION) or monotonic() >= deadline):
+            return None
+        send(identity[0], packet, queue)
+        raw = wait(post_id, timeout=max(0, deadline - monotonic()))
+        finished = True
+    finally:
+        if not finished:
+            host.safe(lambda: wait(post_id, timeout=0))
+    if (type(raw) is not dict or raw.get('post_id') != post_id
+            or type(raw.get('retcode')) is not int or raw['retcode'] != 0 or raw.get('status', 'ok') != 'ok'):
+        return None
+    data = parse(raw)
+    if type(data) is not dict:
+        return None
+    if action == 'get_login_info':
+        uid = data.get('uin')
+        if not ((type(uid) is int and uid.bit_length() <= MAX_ACCOUNT_ID_BITS)
+                or (type(uid) is str and 0 < len(uid) <= MAX_ID)):
+            return None
+        result = {'id': str(uid), 'name': data.get('nickname')}
+    else:
+        result = {'name': data.get('impl_name'), 'version': data.get('impl_version'),
+                  'version_full': data.get('impl_version'), 'protocol_version': data.get('milky_version')}
+    if not all(type(value) is str for value in result.values()):
+        return None
+    return {'active': True, 'data': result}
+
+
+def _query_support(olivos, triple, method, bot):
     sdk, _platform, model = triple
+    if _milky_preset(triple) or sdk == 'milky':
+        found = _registry_contains(olivos, 'milkyAutoServerAPI', model)
+        if found is not True:
+            return 'unknown' if found is None else 'unsupported'
+        # 1.0.8 的 Milky get_status 固定返回 active=False，并非离线证据。
+        if method == 'get_status':
+            return 'unsupported'
+        if method in _MILKY_ACTIONS:
+            if _milky_preset(triple) and not _milky_auto(bot):
+                return 'unknown'
+            return 'supported'
+        return 'unknown'
+    if method not in ('get_status', 'get_version_info'):
+        return 'unknown'
     if sdk == 'onebot':
         for index, module_name in enumerate(_STATUS_REGISTRIES):
             found = _registry_contains(olivos, module_name, model)
@@ -354,9 +457,6 @@ def _status_support(olivos, triple):
             if found:
                 return 'unsupported' if index == 0 else 'supported'
         return 'unknown'
-    if sdk == 'milky':
-        found = _registry_contains(olivos, 'milkyAutoServerAPI', model)
-        return 'supported' if found else ('unknown' if found is None else 'unsupported')
     if sdk == 'telegram_poll':
         return 'unsupported'
     return 'unknown'
@@ -380,7 +480,8 @@ def _capabilities(ctx, args):
         bots = host.bot_info_dict(ctx.proc)
         if bots is None or len(bots) > MAX_ENTRIES:
             return failure('Configured account mapping unavailable or exceeds a limit')
-        identity = _identity(bots.get(args['bot_hash']))
+        bot = bots.get(args['bot_hash'])
+        identity = _identity(bot)
         if identity is None or identity[0] != args['bot_hash']:
             return failure('Configured account unavailable')
         triple = identity[2]
@@ -396,14 +497,19 @@ def _capabilities(ctx, args):
         methods = _QUERY_METHODS.get(spec.name, ())
         permission = spec.required_permission or spec.capability
         supported = 'unknown'
-        if triple is not None and spec.name in ('cockpit_account_connection_status', 'cockpit_protocol_version'):
-            supported = _status_support(ctx.olivos, triple)
+        available = (all(callable(next((table[name] for table in method_tables if name in table), None))
+                         for name in methods) if methods and method_tables is not None else None)
+        if triple is not None and methods in (('get_status',), ('get_version_info',), ('get_login_info',)):
+            supported = _query_support(ctx.olivos, triple, methods[0], bot)
+            if _milky_preset(triple) and methods[0] in _MILKY_ACTIONS:
+                action = _MILKY_ACTIONS[methods[0]]
+                methods = ('milkySDK.API.' + action,)
+                available = _milky_api(ctx.olivos, action) is not None
         rows.append({
             'tool': spec.name, 'read_only': spec.read_only, 'required_permission': permission,
             'permitted': permission is None or host.allowed(ctx, permission),
             'native_methods': list(methods),
-            'api_available': (all(callable(next((table[name] for table in method_tables if name in table), None))
-                                  for name in methods) if methods and method_tables is not None else None),
+            'api_available': available,
             'reviewed_support': supported,
             'runtime_verified': False,
         })
@@ -411,7 +517,7 @@ def _capabilities(ctx, args):
         return failure('Configuration changed before capability preflight')
     return Outcome({'profile': ctx.permission_mode, 'account': account, 'tools': rows,
                     'network_probe': False, 'source': 'static_registry_and_host_declarations',
-                    'reviewed_source': 'c6a99fc2a3b4cc7dd1ea8e7b6fe762b7bee7c7d4'})
+                    'reviewed_source': 'f53a901f66e450bec1472772f51c1821734878bb'})
 
 
 CAPABILITIES_TOOL = ToolSpec(

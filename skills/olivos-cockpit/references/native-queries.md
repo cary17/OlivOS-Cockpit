@@ -4,6 +4,8 @@
 
 `bot_hash` 只从 `cockpit_bots` 实际返回的 `bots[].hash` 原样取得；群/用户/消息/文件夹 ID 来自用户授权范围或对应清单。schema 校验通过不等于适配器查询成功；返回 unsupported、failed safely 或 `isError` 时保留不确定性，不当作空列表、离线或成功。下表只列必填参数；可选 `no_cache`/`host_id`/`count`/`file_count` 等按现场 schema，ID 类型以 schema 为准。
 
+通用 Event 查询会关闭本次合成事件的回调日志；事件构造、适配器和 Cockpit 审计仍可能产生日志，不保证无痕。
+
 ## 账号自身
 
 遇到能力不明或查询失败时先用预检，不能靠“方法存在”判断适配器支持。原生查询的 `no_native_result` 与 `native_call_failed` 分别表示未得结果与调用异常；都不是离线证明。
@@ -15,6 +17,8 @@
 | `cockpit_account_login_info` | `bot_hash` | 原生登录信息 |
 | `cockpit_protocol_version` | `bot_hash` | 账号适配器的原生版本信息，不是 MCP 协议协商 |
 | `cockpit_send_capabilities` | `bot_hash` | 图片与语音能力；不能确认文本路由或送达 |
+
+标准 Milky 自动账号（`onebot / qq` 下的 `milky_default`、`llonebot_milky`、`lagrange_milky`、`yogurt_milky`）可分别查登录信息和协议版本。先按目标工具做预检，`api_available` 只表示 SDK 接口存在；缺少自动适配器、控制队列或响应时停止，不换账号或走发送接口试探。Milky 在线状态查询不受支持，`connection: unknown` 不是离线；登录或版本查询成功也不是持续在线证明。
 
 ## 好友与用户
 

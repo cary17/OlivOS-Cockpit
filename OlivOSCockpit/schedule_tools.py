@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import re
 
 from . import files, fs, host
@@ -14,6 +15,8 @@ _MAX_EPOCH_BITS = 32
 SETTINGS_BYTES = 64 * 1024
 _SETTINGS_REL = 'conf/plugin_schedule.json'
 _MAX_ZONE_CHARS = 128
+# 与宿主 _SCHEDULE_OPERATIONS 的取值一致；只投影这三个已核实操作。
+_LIFECYCLE_OPERATIONS = frozenset(('restart', 'update', 'stop'))
 # 与宿主 pluginSchedule._TASK_ID 一致：1–64 个 ASCII 字母数字与 _ . -
 _TASK_ID = re.compile(r'[a-zA-Z0-9_.-]{1,64}\Z')
 _MISSING = 'Native plugin scheduling is unavailable on this host'
@@ -84,6 +87,30 @@ def _scalars(schedule_fields):
     return generation, epoch, accepting
 
 
+def _lifecycle(proc):
+    """只投影整个加载器的状态和操作，不返回控制包或截止时间。"""
+    fields = host._fields(proc) or {}
+    config = fields.get('Proc_config')
+    ready = config.get('ready_for_restart') if type(config) is dict else None
+    raw = fields.get('_schedule_lifecycle', host.MISSING)
+    state, operation = 'unknown', None
+    if ready is True:
+        state = 'closing'
+    elif ready is False and raw is None:
+        state = 'idle'
+    elif ready is False and type(raw) is tuple and len(raw) == 2:
+        request, deadline = raw
+        if request is None and deadline is None:
+            state = 'recovering'
+        elif type(request) is dict:
+            candidate = request.get('operation')
+            if (type(candidate) is str and len(candidate) <= 16 and candidate in _LIFECYCLE_OPERATIONS
+                    and ((type(deadline) is float and math.isfinite(deadline))
+                         or (type(deadline) is int and deadline.bit_length() <= 64))):
+                state, operation = 'draining', candidate
+    return {'state': state, 'operation': operation}
+
+
 def _saved_settings(ctx):
     """有界安全读取宿主保存时区配置；失败只降级状态，不阻塞调度状态。
 
@@ -132,9 +159,11 @@ def cockpit_plugin_schedule(ctx, args):
     registered = _registered(schedule_fields, namespace)
     running = _running(schedule_fields, namespace)
     generation, epoch, accepting = _scalars(schedule_fields)
+    lifecycle = _lifecycle(ctx.proc)
     settings = _saved_settings(ctx)
     return Outcome({
         'available': True,
+        'lifecycle': lifecycle,
         'generation': generation,
         'epoch': epoch,
         'accepting': accepting,
@@ -152,9 +181,10 @@ TOOLS = (
     ToolSpec(
         'cockpit_plugin_schedule',
         'Read-only native plugin schedule diagnostics: registered (namespace, task_id) keys, '
-        'bounded running task keys, schedule generation/epoch, and the saved timezone settings '
-        'file. Never fires tasks or writes settings; saved settings do not prove runtime '
-        'effect. Requires real-account read permission.',
+        'bounded running task keys, schedule generation/epoch, whole-loader lifecycle '
+        'state/operation, and the saved timezone settings file. Never fires tasks or writes '
+        'settings; saved settings do not prove runtime effect. Requires real-account read '
+        'permission.',
         object_schema({
             'namespace': {'type': 'string', 'minLength': 1, 'maxLength': 128},
         }, ()),

@@ -30,6 +30,8 @@ class ScheduleServiceTests(unittest.IsolatedAsyncioTestCase):
                                             generation='a' * 32, epoch=2, _accepting=True)
                 scheduler.running_tasks = lambda: [task]
                 proc = SimpleNamespace(_schedule=scheduler, Proc_data={'bot_info_dict': {}},
+                                       Proc_config={'ready_for_restart': False},
+                                       _schedule_lifecycle=({'operation': 'restart', 'name': 'private_loader'}, 2.0),
                                        log=lambda *args: None)
                 ctx = Context(proc, '/unused', '/unused/data', config=manager, permission_mode=mode)
                 svc = service._Service(ctx, None, tools, CALL_TIMEOUT, manager)
@@ -69,6 +71,8 @@ class ScheduleServiceTests(unittest.IsolatedAsyncioTestCase):
                             if not denied:
                                 data = result['structuredContent']
                                 self.assertEqual(data['generation'], 'a' * 32)
+                                self.assertEqual(data['lifecycle'], {'state': 'draining', 'operation': 'restart'})
+                                self.assertNotIn('private_loader', json.dumps(result))
                                 self.assertEqual(data['tasks'], [{'namespace': 'Demo', 'task_id': '[REDACTED]'}])
                                 self.assertNotIn('sensitive_task', json.dumps(result))
                                 self.assertEqual(json.loads(result['content'][0]['text']), data)

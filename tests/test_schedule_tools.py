@@ -116,6 +116,37 @@ class ProjectionTests(unittest.TestCase):
         self.assertTrue(result.data['accepting'])
         self.assertEqual(result.data['epoch'], 0)
         self.assertTrue(result.data['available'])
+        self.assertEqual(result.data['lifecycle'], {'state': 'unknown', 'operation': None})
+
+    def test_loader_lifecycle_mapping(self):
+        ctx = self.make(FakeSchedule({}))
+        restart = {'operation': 'restart', 'private': 'not for projection'}
+        for ready, raw, state, operation in (
+                (False, None, 'idle', None), (True, None, 'closing', None),
+                (False, (None, None), 'recovering', None),
+                (False, (restart, 1.0), 'draining', 'restart'),
+                (False, ({'operation': 'update'}, 1), 'draining', 'update'),
+                (False, ({'operation': 'stop'}, 1.0), 'draining', 'stop'),
+                (1, None, 'unknown', None), (False, (None, 1), 'unknown', None),
+                (False, (restart,), 'unknown', None), (False, (restart, float('nan')), 'unknown', None),
+                (False, ({'operation': 'other'}, 1.0), 'unknown', None)):
+            with self.subTest(ready=ready, raw=raw):
+                ctx.proc.Proc_config = {'ready_for_restart': ready}
+                ctx.proc._schedule_lifecycle = raw
+                result = schedule_tools.cockpit_plugin_schedule(ctx, {'namespace': 'Demo'})
+                self.assertEqual(result.data['lifecycle'], {'state': state, 'operation': operation})
+
+    def test_loader_lifecycle_does_not_read_properties(self):
+        class Proc:
+            @property
+            def _schedule_lifecycle(self):
+                raise AssertionError('must not invoke host descriptors')
+
+        proc = Proc()
+        proc.Proc_config = {'ready_for_restart': False}
+        proc._schedule = FakeSchedule({})
+        result = schedule_tools.cockpit_plugin_schedule(make_ctx(proc, self.root, self.snapshot_value), {})
+        self.assertEqual(result.data['lifecycle'], {'state': 'unknown', 'operation': None})
 
     def test_namespace_filter(self):
         schedule = FakeSchedule({('Demo', 'tick'): object(), ('Other', 'tick'): object()})
@@ -230,20 +261,12 @@ class SettingsTests(unittest.TestCase):
         result = schedule_tools.cockpit_plugin_schedule(self.ctx, {})
         self.assertEqual(result.data['settings']['status'], 'unavailable')
 
-    def test_malformed_json_rejected(self):
-        self.write(b'{invalid')
-        result = schedule_tools.cockpit_plugin_schedule(self.ctx, {})
-        self.assertEqual(result.data['settings']['status'], 'invalid_format')
-
-    def test_unknown_version_rejected(self):
-        self.write(b'{"version": 2, "timezone": "UTC"}')
-        result = schedule_tools.cockpit_plugin_schedule(self.ctx, {})
-        self.assertEqual(result.data['settings']['status'], 'invalid_format')
-
-    def test_invalid_timezone_shape_rejected(self):
-        self.write(b'{"version": 1, "timezone": ""}')
-        result = schedule_tools.cockpit_plugin_schedule(self.ctx, {})
-        self.assertEqual(result.data['settings']['status'], 'invalid_format')
+    def test_invalid_settings_rejected(self):
+        for raw in (b'{invalid', b'{"version": 2, "timezone": "UTC"}', self.native_file('')):
+            with self.subTest(raw=raw):
+                self.write(raw)
+                result = schedule_tools.cockpit_plugin_schedule(self.ctx, {})
+                self.assertEqual(result.data['settings']['status'], 'invalid_format')
 
     def test_too_large_rejected(self):
         self.write(self.native_file() + b' ' * (schedule_tools.SETTINGS_BYTES + 10))

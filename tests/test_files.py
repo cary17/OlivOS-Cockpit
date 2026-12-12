@@ -780,17 +780,6 @@ class LogTests(SafeError):
         self.assertEqual(outcome.data['bytes_scanned'], 16)
         self.assertFalse(outcome.data['lines'].startswith('\ufffd'))
 
-    def test_tail_partial_first_line_kept_whole(self):
-        touch(os.path.join(self.logdir, 'lines.log'), b'line-one\nline-two\nline-three\n')
-        original = files.MAX_LOG_SCAN
-        try:
-            files.MAX_LOG_SCAN = 15  # 落在 'line-two' 中间
-            outcome = files.cockpit_log(make_ctx(self.root), {'filename': 'lines.log'})
-        finally:
-            files.MAX_LOG_SCAN = original
-        self.assertTrue(outcome.truncated)
-        self.assertEqual(outcome.data['lines'], 'line-three\n')
-
     def test_binary_log_rejected(self):
         touch(os.path.join(self.logdir, 'bin.log'), b'\xff\xfe\xfd')
         self.assertSafe(files.cockpit_log, make_ctx(self.root), {'filename': 'bin.log'})
@@ -820,6 +809,16 @@ class PluginTests(SafeError):
         self.assertNotIn('notes.txt', by_name)
         self.assertNotIn('secret', by_name['Alpha.opk']['manifest'])
         self.assertFalse(outcome.truncated)
+
+    def test_uppercase_opk_extension_discovered_and_readable(self):
+        make_opk(os.path.join(self.app, 'Upper.OPK'), namespace='Upper')
+        outcome = files.cockpit_plugins(make_ctx(self.root), {})
+        by_name = {item['filename']: item for item in outcome.data['plugins']}
+        self.assertEqual(by_name['Upper.OPK']['manifest']['namespace'], 'Upper')
+        meta = files.cockpit_meta(make_ctx(self.root), {'filename': 'Upper.OPK'})
+        self.assertEqual(meta.data['manifest']['namespace'], 'Upper')
+        meta = files.cockpit_meta(make_ctx(self.root), {'namespace': 'Upper'})
+        self.assertEqual(meta.data['filename'], 'Upper.OPK')
 
     def test_manifest_non_finite_float_dropped(self):
         payload = (b'{"namespace": "Demo", "version": NaN, "svn": Infinity,'

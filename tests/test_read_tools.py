@@ -74,6 +74,7 @@ class Proc:
 class QueryEvent:
     def __init__(self, sdk, fake, log):
         self.sdk = sdk
+        self.log_func = log
         self.bot_info = fake.bot_info
         self.platform = dict(fake.bot_info.platform)
         self.active = True
@@ -333,7 +334,10 @@ class NativeCallTests(unittest.TestCase):
             with self.subTest(name=name):
                 ctx, bot, sdk, _ = make()
                 before = copy.deepcopy(vars(bot))
+                logs = []
+                sdk.on_query = lambda event, _: logs.append(event.log_func)
                 out = spec(name).handler(ctx, {'bot_hash': bot.hash, **extra})
+                self.assertEqual(logs, [None])
                 self.assertFalse(out.is_error, out.data)
                 self.assertEqual(queries(sdk), [('query', method, values, False, False)])
                 self.assertEqual(sdk.calls[0], ('fake', {'bot_info': bot, 'fakename': 'OlivOSCockpit'}))
@@ -392,6 +396,102 @@ class NativeCallTests(unittest.TestCase):
             with self.assertRaises(ToolError):
                 validate_arguments(spec(name), {'bot_hash': bot.hash, **args})
         self.assertEqual(sdk.calls, [])
+
+
+class MilkyQueryTests(unittest.TestCase):
+    def setUp(self):
+        self.ctx, self.bot, self.sdk, self.manager = make('milky_default')
+        self.bot.post_info = SimpleNamespace(type='auto')
+        self.args = {'bot_hash': self.bot.hash}
+        self.queue = SimpleNamespace(put=lambda *a: None)
+        self.sdk.on_build = lambda event: setattr(event, 'plugin_info', {'control_queue': self.queue})
+        self.sdk.milkyAutoServerAPI = SimpleNamespace(gCheckList=list(read_tools.MILKY_MODELS))
+        self.sent, self.waits, self.pending = [], [], set()
+        self.data = {'uin': 10001, 'nickname': 'Tester', 'impl_name': 'Demo', 'impl_version': '2',
+                     'milky_version': '1', 'unexpected': 'SECRET'}
+
+        def factory(name):
+            return lambda: SimpleNamespace(post_id='key', gen_data=lambda key: {
+                'action': name, 'params': {}, 'post_id': key})
+
+        def wait(key, timeout):
+            self.pending.remove(key)
+            self.waits.append(timeout)
+            return {'post_id': key, 'status': 'ok', 'retcode': 0, 'data': self.data}
+
+        self.sdk.milkySDK = SimpleNamespace(
+            API=SimpleNamespace(get_login_info=factory('get_login_info'), get_impl_info=factory('get_impl_info')),
+            ready_for_res=self.pending.add, wait_for_res=wait, init_api=lambda raw: raw['data'],
+            send_post_event=lambda digest, packet, queue: self.sent.append((digest, packet['action'], queue)))
+
+    def test_fixed_actions_and_static_preflight(self):
+        for name, action, expected in (
+                ('account_login_info', 'get_login_info', {'id': '10001', 'name': 'Tester'}),
+                ('protocol_version', 'get_impl_info', {'name': 'Demo', 'version': '2', 'version_full': '2',
+                                                       'protocol_version': '1'})):
+            with self.subTest(name=name):
+                ctx = replace(self.ctx, permission_mode='lite')
+                self.sdk.calls.clear()
+                row = spec('capabilities').handler(ctx, dict(self.args, tool='cockpit_' + name)).data['tools'][0]
+                self.assertEqual(row['native_methods'], ['milkySDK.API.' + action])
+                self.assertTrue(row['api_available'])
+                self.assertEqual(row['reviewed_support'], 'supported')
+                self.assertEqual(self.sdk.calls, [])
+                self.assertFalse(self.sent)
+                out = spec(name).handler(ctx, self.args)
+                self.assertFalse(out.is_error, out.data)
+                self.assertEqual(out.data, {'active': True, 'data': expected})
+                self.assertEqual(self.sent.pop(), (self.bot.hash, action, self.queue))
+                self.assertTrue(0 < self.waits.pop() <= 10)
+                self.assertFalse(self.pending)
+                self.assertFalse(queries(self.sdk))
+        status = spec('account_connection_status').handler(self.ctx, self.args)
+        self.assertTrue(status.is_error)
+        self.assertEqual(status.data['connection'], 'unknown')
+        self.assertFalse(self.sent)
+
+    def test_no_dispatch_when_expired_unbound_or_unavailable(self):
+        call = spec('account_login_info').handler
+        self.assertTrue(call(replace(self.ctx, request_deadline=0), self.args).is_error)
+        with patch.object(self.bot.post_info, 'type', 'post'):
+            self.assertTrue(call(self.ctx, self.args).is_error)
+        with patch.object(self.queue, 'put', None):
+            self.assertTrue(call(self.ctx, self.args).is_error)
+        with patch.object(self.sdk.milkySDK, 'wait_for_res', None):
+            self.assertTrue(call(self.ctx, self.args).is_error)
+        def revoke(key):
+            self.pending.add(key)
+            self.manager.value.real_read = False
+
+        with patch.object(self.sdk.milkySDK, 'ready_for_res', revoke):
+            self.assertTrue(call(self.ctx, self.args).is_error)
+        self.assertEqual(self.waits, [0])
+        self.assertTrue(call(self.ctx, self.args).is_error)
+        self.assertFalse(self.sent or self.pending or queries(self.sdk))
+
+    def test_mismatched_or_failed_responses_never_release_data(self):
+        for changes in ({'post_id': 'other'}, {'retcode': 1}, {'data': {'uin': True, 'nickname': 'SECRET'}}):
+            with self.subTest(changes=changes):
+                def response(key, timeout):
+                    self.pending.remove(key)
+                    return {'post_id': key, 'retcode': 0, 'data': self.data, **changes}
+
+                with patch.object(self.sdk.milkySDK, 'wait_for_res', response):
+                    out = spec('account_login_info').handler(self.ctx, self.args)
+                self.assertTrue(out.is_error)
+                self.assertNotIn('SECRET', repr(out.data))
+
+    def test_queue_failure_cleans_registration_and_cancellation_propagates(self):
+        call = spec('protocol_version').handler
+        with patch.object(self.sdk.milkySDK, 'send_post_event', side_effect=[RuntimeError('SECRET'),
+                                                                           asyncio.CancelledError()]):
+            out = call(self.ctx, self.args)
+            self.assertTrue(out.is_error)
+            self.assertNotIn('SECRET', repr(out.data))
+            with self.assertRaises(asyncio.CancelledError):
+                call(self.ctx, self.args)
+        self.assertEqual(self.waits, [0, 0])
+        self.assertFalse(self.pending or queries(self.sdk))
 
 
 class BindingTests(unittest.TestCase):
@@ -784,11 +884,15 @@ class CapabilityPreflightTests(unittest.TestCase):
         for sdk, model, expected in (('onebot', 'v12', 'unsupported'),
                                      ('onebot', 'new-model', 'unknown'),
                                      ('telegram_poll', 'default', 'unsupported'),
-                                     ('milky', 'milky_default', 'supported'),
+                                     ('onebot', 'milky_default', 'unsupported'),
+                                     ('milky', 'milky_default', 'unsupported'),
                                      ('unknown', 'default', 'unknown')):
             with self.subTest(sdk=sdk, model=model):
                 self.bot.platform.update(sdk=sdk, model=model)
                 self.assertEqual(self.preflight().data['tools'][0]['reviewed_support'], expected)
+        self.bot.platform.update(sdk='milky', model='milky_default')
+        version = self.preflight(tool='cockpit_protocol_version')
+        self.assertEqual(version.data['tools'][0]['reviewed_support'], 'supported')
         self.bot.platform.update(sdk='onebot', model='napcat')
         self.sdk.onebotV12LinkServerAPI.gCheckList = object()
         self.assertEqual(self.preflight().data['tools'][0]['reviewed_support'], 'unknown')
