@@ -18,7 +18,7 @@ xiaoheihe 等），相应专用工具仅内部登记，不进入公开工具表�
 
 from . import host
 from .contracts import Outcome, ToolError, ToolSpec, failure, object_schema
-from .full_only import MAX_MESSAGE, MILKY_MODELS, _deliver, _identity, _string
+from .full_only import MAX_MESSAGE, MILKY_MODELS, _deliver, _lookup_account, _string
 
 MAX_ID = 256
 PERMISSION = host.REAL_ACCOUNT_WRITE
@@ -95,13 +95,9 @@ def _handler(adapter, action, send_type, target_name, extras):
         bot_hash = _string(args, 'bot_hash')
         target = _string(args, target_name) if target_name is not None else None
         values = {name: _string(args, name) for name in extras}
-        data = host.bot_info_dict(ctx.proc)
-        if data is None:
-            return failure('Configured account list unavailable')
-        bot = host.safe(lambda: data.get(bot_hash))
-        identity = _identity(bot)
-        if identity is None or identity[0] != bot_hash:
-            return failure('Unknown bot_hash')
+        bot, identity, failed = _lookup_account(ctx, bot_hash)
+        if failed is not None:
+            return failed
         if not _matches(adapter, identity[2]):
             return failure('bot_hash platform does not match this adapter')
         olivos = ctx.olivos

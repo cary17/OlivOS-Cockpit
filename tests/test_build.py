@@ -2,7 +2,6 @@ import importlib.util
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,6 +10,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = json.loads((ROOT / 'OlivOSCockpit' / 'app.json').read_text(encoding='utf-8'))['version']
+FULL_ONLY = {'full_only.py', 'adapter_tools.py', 'file_write.py', 'account_write.py',
+             'intercept.py', 'plugin_install.py', 'plugin_delete.py', 'qqguild_write.py',
+             'qqguild_richtext.py', 'qqguild_media_write.py'}
 _spec = importlib.util.spec_from_file_location('build_opk', ROOT / 'scripts' / 'build_opk.py')
 builder = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(builder)
@@ -30,14 +32,9 @@ class BuildTests(unittest.TestCase):
                     expected = {module.name for module in (ROOT / 'OlivOSCockpit').glob('*.py')}
                     expected.discard('catalog_tools.py')
                     if lite:
-                        expected -= {'full_only.py', 'adapter_tools.py', 'file_write.py',
-                                     'account_write.py', 'intercept.py', 'plugin_install.py',
-                                     'plugin_delete.py', 'qqguild_write.py', 'qqguild_richtext.py', 'qqguild_media_write.py'}
-                    self.assertTrue(expected <= names, expected - names)
-                    self.assertIn('app.json', names)
-                    self.assertIn('__init__.py', names)
-                    self.assertIn('redaction.py', names)
-                    self.assertIn('LICENSE', names)
+                        expected -= FULL_ONLY
+                    expected |= {'app.json', 'LICENSE'}
+                    self.assertEqual(names, expected, path.name)
                     self.assertEqual(archive.read('LICENSE'), (ROOT / 'LICENSE').read_bytes())
                     self.assertTrue(all('/' not in name for name in names))
                     raw = archive.read('app.json')
@@ -48,29 +45,12 @@ class BuildTests(unittest.TestCase):
                     self.assertEqual(manifest['compatible_svn'], 190)
                     self.assertIs(type(manifest['svn']), int)
                     self.assertEqual(manifest['svn'], 2)
-                    self.assertEqual('full_only.py' in names, not lite)
-                    self.assertEqual('adapter_tools.py' in names, not lite)
-                    for module in ('file_write.py', 'account_write.py', 'intercept.py',
-                                   'plugin_install.py', 'plugin_delete.py', 'qqguild_write.py',
-                                   'qqguild_richtext.py', 'qqguild_media_write.py'):
-                        self.assertEqual(module in names, not lite)
-                    self.assertNotIn('catalog_tools.py', names)
-                    for module in ('config.py', 'raw.py', 'read_tools.py', 'account_tools.py'):
-                        self.assertIn(module, names)
                     for name in names:
-                        if not name.endswith('.py'):
-                            continue
-                        text = archive.read(name).decode('utf-8')
-                        self.assertNotIn('deck_', text)
-                    if lite:
-                        self.assertIn('terminal.py', names)
-                        for name in names:
-                            if name.endswith('.py'):
-                                text = archive.read(name).decode('utf-8')
+                        if name.endswith('.py'):
+                            text = archive.read(name).decode('utf-8')
+                            self.assertNotIn('deck_', text)
+                            if lite:
                                 self.assertNotIn('full_only', text)
-                    else:
-                        self.assertIn('full_only.py', names)
-                        self.assertIn('adapter_tools.py', names)
 
     def test_skill_archive_is_deterministic_and_complete(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -105,32 +85,34 @@ class BuildTests(unittest.TestCase):
 
     def test_release_version_matches_all_sources_and_rejects_mismatch(self):
         self.assertEqual(builder.release_version(ROOT), RELEASE)
-        sources = {
-            'OlivOSCockpit/app.json': ROOT / 'OlivOSCockpit' / 'app.json',
-            'OlivOSCockpit/contracts.py': ROOT / 'OlivOSCockpit' / 'contracts.py',
-            'skills/olivos-cockpit/SKILL.md': ROOT / 'skills' / 'olivos-cockpit' / 'SKILL.md',
-        }
-        different = RELEASE + '-mismatch'
-        cases = (
-            ('OlivOSCockpit/app.json', f'"version": "{RELEASE}"', f'"version": "{different}"'),
-            ('OlivOSCockpit/app.json', f'"version": "{RELEASE}"', f'"version": "{RELEASE[1:]}"'),
-            ('OlivOSCockpit/contracts.py', f"VERSION = '{RELEASE}'", f"VERSION = '{different}'"),
-            ('skills/olivos-cockpit/SKILL.md', f'version: {RELEASE}', f'version: {different}'),
-        )
-        for relative, old, new in cases:
-            with self.subTest(relative=relative, replacement=new), \
-                    tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                for path in sources.values():
-                    target = root / path.relative_to(ROOT)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(path, target)
-                target = root / relative
-                text = target.read_text('utf-8')
-                self.assertIn(old, text)
-                target.write_text(text.replace(old, new), encoding='utf-8')
-                with self.assertRaises(ValueError):
+        sources = ('OlivOSCockpit/app.json', 'OlivOSCockpit/contracts.py',
+                   'skills/olivos-cockpit/SKILL.md')
+        longest = 'v1.2.3-' + 'a' * 41
+        valid = ('v0.0.0', 'v1.2.3-beta.1', longest)
+        invalid = ('1.2.3', 'V1.2.3', 'v01.2.3', 'v1.02.3', 'v1.2.03', 'v1.2.3.4',
+                   'v1.2.3-', longest + 'a')
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        templates = {name: (ROOT / name).read_text('utf-8') for name in sources}
+        for name in sources:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+        for version in valid + invalid:
+            with self.subTest(version=version):
+                for name, text in templates.items():
+                    (root / name).write_text(text.replace(RELEASE, version), encoding='utf-8')
+                if version in valid:
+                    self.assertEqual(builder.release_version(root), version)
+                else:
+                    with self.assertRaises(ValueError):
+                        builder.release_version(root)
+        for name, text in templates.items():
+            (root / name).write_text(text, encoding='utf-8')
+        different = 'v1.0.0' if RELEASE != 'v1.0.0' else 'v2.0.0'
+        for name, text in templates.items():
+            with self.subTest(mismatch=name):
+                (root / name).write_text(text.replace(RELEASE, different), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'do not match'):
                     builder.release_version(root)
+                (root / name).write_text(text, encoding='utf-8')
 
     def test_cli_builds_exactly_three_archives(self):
         with tempfile.TemporaryDirectory() as directory:

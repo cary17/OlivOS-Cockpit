@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from OlivOSCockpit import (  # noqa: E402
-    config, files, plugin_delete, plugin_install, plugin_priority, protocol, redaction, self_update, service,
+    config, files, main, plugin_delete, plugin_install, plugin_priority, protocol, redaction, self_update, service,
 )
 from OlivOSCockpit.contracts import (  # noqa: E402
     CALL_TIMEOUT,
@@ -1591,11 +1591,15 @@ class ManagedPortFallbackTests(unittest.TestCase):
                 self.messages.append(message)
 
         proc = Proc()
-        context = Context(proc, root, data_root)
+        context = Context(proc, root, data_root, config=manager)
         tool = ToolSpec('echo', 'echo', object_schema({'value': {'type': 'string'}}),
                         lambda ctx, args: Outcome({'echo': args.get('value', 'ok')}))
-        manager.set_notify(lambda snapshot: service.apply_config(
-            context, manager, snapshot, tools=(tool,)))
+        # 端口写回也经历 VERIFYING，必须通过真实入口回调验证候选服务不会被关闭。
+        self.enterContext(patch.object(main, '_target', (context, manager)))
+        self.enterContext(patch.object(main, '_pending', None))
+        self.enterContext(patch.object(main, '_activate'))
+        self.enterContext(patch.object(main.registry, 'TOOLS', (tool,)))
+        main._bind(context, manager)
         errors = []
 
         def run_service():

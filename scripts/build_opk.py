@@ -8,7 +8,9 @@ import re
 import tempfile
 import zipfile
 
-VERSION_RE = re.compile(r'^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$')
+VERSION_RE = re.compile(
+    r'^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+    r'(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z')
 COMMON = (
     '__init__.py', 'main.py', 'contracts.py', 'config.py', 'protocol.py', 'service.py',
     'fs.py', '_winfs.py', 'files.py', 'host.py', 'terminal.py', 'redaction.py', 'raw.py',
@@ -70,7 +72,7 @@ def release_version(root=None):
         'skills/olivos-cockpit/SKILL.md': _skill_version(root),
     }
     for source, version in versions.items():
-        if type(version) is not str or VERSION_RE.fullmatch(version) is None:
+        if type(version) is not str or len(version) > 48 or VERSION_RE.fullmatch(version) is None:
             raise ValueError(f'{source} has an invalid release version')
     if len(set(versions.values())) != 1:
         raise ValueError('Release versions do not match')

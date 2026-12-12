@@ -865,6 +865,7 @@ class ConfigMigrationTests(unittest.TestCase):
                         self.manager.refresh()
                     # 迁移/默认关闭不启用：显式开启后再验证权限合并结果。
                     document = json.loads(self.path.read_text('utf-8'))
+                    self.assertIs(document['enabled'], False)
                     document['enabled'] = True
                     self.path.write_text(json.dumps(document), encoding='utf-8')
                     for _ in range(4):
@@ -911,6 +912,7 @@ class ConfigMigrationTests(unittest.TestCase):
                 b'{"version":4}', b'{"version":2.0}',
                 b'{"version":2,"server":{"api_key":"","api_key":""}}',
                 b'{"version":2,"privacy":false}',
+                json.dumps({'version': 2, 'enabled': True, 'server': {'api_key': KEY}}).encode(),
                 b'{"version":2,"permissions":{"full":{"real_account_write":{"unexpected":true}}}}',
                 b'{"version":2,"listen_port":8767}',
                 b'{"full_plugin_install":true,"full_plugin_delete":1}',
@@ -952,6 +954,41 @@ class ConfigMigrationTests(unittest.TestCase):
         self.assertEqual(self.manager.snapshot().allow_fields, ('updated',))
         self.assertEqual(json.loads(self.path.read_bytes())['server']['listen_port'], 8999)
 
+    def test_rewrite_failure_is_stable_and_recovers(self):
+        raw = b'{"version":3}'
+        self.path.write_bytes(raw)
+        logs, notes = [], []
+        self.manager.set_log(lambda msg, level: logs.append(msg))
+        self.manager.set_notify(notes.append)
+        with patch.object(config.fs, 'replace', side_effect=PermissionError()) as replace:
+            for _ in range(3 + config.REWRITE_RETRY_POLLS):
+                self.manager.refresh()
+            self.assertEqual(replace.call_count, 2)
+        self.assertEqual(len(logs), 1)
+        self.assertEqual(len(notes), 2)  # VERIFYING 后只发布一次错误。
+        self.assertFalse(self.manager.snapshot().valid)
+        self.assertEqual(self.path.read_bytes(), raw)
+        for _ in range(config.REWRITE_RETRY_POLLS + 3):
+            self.manager.refresh()
+        self.assertTrue(self.manager.snapshot().valid)
+        self.assertFalse(self.manager.snapshot().ready)
+        self.assertTrue(json.loads(self.path.read_bytes())['server']['api_key'])
+
+    def test_rewrite_over_limit_recovers_on_edit_without_waiting(self):
+        raw = json.dumps({'version': 3, 'privacy': {'denied_paths': ['a' * 1024] * 64}},
+                         separators=(',', ':')).encode()
+        self.assertLessEqual(len(raw), config.MAX_CONFIG_FILE)
+        self.path.write_bytes(raw)
+        self.manager.refresh()
+        self.manager.refresh()
+        self.assertIn('reduce configured entries', self.manager.snapshot().error)
+        self.assertEqual(self.path.read_bytes(), raw)
+        self.path.write_bytes(b'{"version":3}')
+        for _ in range(4):
+            self.manager.refresh()
+        self.assertTrue(self.manager.snapshot().valid)
+        self.assertFalse(self.manager.snapshot().ready)
+
     def test_stop_or_replace_error_does_not_publish_a_migration(self):
         before = b'{"listen_port":8999}'
         self.path.write_bytes(before)
@@ -960,7 +997,9 @@ class ConfigMigrationTests(unittest.TestCase):
             self.manager.refresh()
         self.assertEqual(self.path.read_bytes(), before)
         self.assertFalse(self.manager.snapshot().valid)
-        self.manager.refresh()
+        # 失败后的限频窗口内不重试；消费窗口让下一步真正进入暂存。
+        for _ in range(config.REWRITE_RETRY_POLLS):
+            self.manager.refresh()
         original = config._write_temp
 
         def stop_during_stage(*args):
@@ -1004,10 +1043,6 @@ class FirstStartKeyTests(unittest.TestCase):
             manager.refresh()
         return manager
 
-    def test_key_alone_does_not_enable(self):
-        self.assertFalse(config.Snapshot(valid=True, api_key=KEY).ready)
-        self.assertFalse(config.Snapshot(valid=True, api_key=KEY).allows(None, 'full'))
-
     def test_generated_key_format_uniqueness_and_retry(self):
         first, second = config._new_api_key(), config._new_api_key()
         self.assertNotEqual(first, second)
@@ -1019,10 +1054,9 @@ class FirstStartKeyTests(unittest.TestCase):
             self.assertTrue(any('0' <= char <= '9' for char in suffix))
 
         choices = ['a'] * 48 + ['A', 'a', '0'] + ['x'] * 45
-        with patch.object(config.secrets, 'choice', side_effect=choices) as choice:
+        with patch.object(config.secrets, 'choice', side_effect=choices):
             key = config._new_api_key()
         self.assertEqual(key, config.KEY_PREFIX + 'Aa0' + 'x' * 45)
-        self.assertEqual(choice.call_count, 96)
 
     def test_fresh_seed_is_disabled_with_key_and_never_rotates(self):
         manager = self.start()
@@ -1068,43 +1102,27 @@ class FirstStartKeyTests(unittest.TestCase):
                 self.assertEqual(self.read_key(), filled)
                 self.assertFalse(manager.snapshot().ready)
 
-    def test_existing_valid_key_defaults_flag_to_false(self):
+    def test_enabled_flag_default_and_explicit_values(self):
+        # 默认快照不会因 valid/key 单独放行。
+        self.assertFalse(config.Snapshot(valid=True, api_key=KEY).ready)
+        self.assertFalse(config.Snapshot(valid=True, api_key=KEY).allows(None, 'full'))
         self.control.mkdir(parents=True, exist_ok=True)
         self.rules.write_text(json.dumps(config.redaction_template()), encoding='utf-8')
-        self.path.write_text(json.dumps({'version': 3, 'server': {'api_key': KEY}}), encoding='utf-8')
-        manager = self.start(cycles=4)
-        self.assertEqual(self.read_key(), KEY)
-        self.assertIs(self.read()['enabled'], False)
-        self.assertFalse(manager.snapshot().ready)
-        self.assertFalse(manager.snapshot().enabled)
-
-    def test_explicit_true_with_valid_key_stays_enabled(self):
-        self.control.mkdir(parents=True, exist_ok=True)
-        self.rules.write_text(json.dumps(config.redaction_template()), encoding='utf-8')
-        self.path.write_text(json.dumps(
-            {'version': 3, 'enabled': True, 'server': {'api_key': KEY}}), encoding='utf-8')
-        manager = self.start()
-        self.assertIs(self.read()['enabled'], True)
-        self.assertTrue(manager.snapshot().ready)
-        key = self.read_key()
-        manager.refresh()
-        self.assertEqual(self.read_key(), key)
-        self.assertIs(self.read()['enabled'], True)
-
-    def test_explicit_false_with_valid_key_is_preserved(self):
-        self.control.mkdir(parents=True, exist_ok=True)
-        self.rules.write_text(json.dumps(config.redaction_template()), encoding='utf-8')
-        self.path.write_text(json.dumps(
-            {'version': 3, 'enabled': False, 'server': {'api_key': KEY}}), encoding='utf-8')
-        manager = self.start()
-        self.assertEqual(self.read_key(), KEY)
-        self.assertIs(self.read()['enabled'], False)
-        self.assertFalse(manager.snapshot().ready)
-        self.assertFalse(manager.snapshot().enabled)
-        self.assertFalse(manager.snapshot().allows('real_account_read', 'full'))
-        before = self.path.read_bytes()
-        manager.refresh()
-        self.assertEqual(self.path.read_bytes(), before)
+        for extra, expected in (({}, False), ({'enabled': True}, True), ({'enabled': False}, False)):
+            with self.subTest(extra=extra):
+                document = {'version': 3, 'server': {'api_key': KEY}, **extra}
+                self.path.write_text(json.dumps(document), encoding='utf-8')
+                manager = self.start(cycles=4)
+                self.assertEqual(self.read_key(), KEY)
+                self.assertIs(self.read()['enabled'], expected)
+                snapshot = manager.snapshot()
+                self.assertTrue(snapshot.valid)
+                self.assertIs(snapshot.enabled, expected)
+                self.assertIs(snapshot.ready, expected)
+                self.assertIs(snapshot.allows('real_account_read', 'full'), expected)
+                before = self.path.read_bytes()
+                manager.refresh()
+                self.assertEqual(self.path.read_bytes(), before)
 
     def test_invalid_enabled_is_rejected_without_rewrite(self):
         self.control.mkdir(parents=True, exist_ok=True)

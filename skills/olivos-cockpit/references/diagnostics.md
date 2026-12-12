@@ -23,7 +23,7 @@
 | `cockpit_plugins` | 无 | 已安装 OPK/解包目录的安全元数据；扫描到达预算会截断，清单不证明已加载 |
 | `cockpit_meta` | namespace / 顶层 filename / package_path 三选一 | 读 `app.json`，不整体解包；精确 `.opk` 文件名查询另返回整个包的 `sha256` 和 `size`。按 namespace 不能完成完整扫描不等于未安装，改用已核实的精确 filename |
 | `cockpit_plugin_diagnose` | namespace 必填，bot_hash 可选 | 对照递归安装清单和加载记录、版本与兼容阈值；`loader_selection` 另报原生入选及被遮蔽来源，缺能力或不完整不能当作没有重复包。指定账号时解释 support 匹配、调用顺序及前序阻断可能。菜单／WebUI／回调仅声明，不执行；init_health 保持 unknown，登记不等于初始化成功。需真实读权限 |
-| `cockpit_log_search` | operation=list/search；search 必填 filename | list 发现允许日志；search 对完整 ≤1 MiB 文件先清洗再按 query/namespace/level 字面检索，limit 默认100，最多2000，context_lines 0..5。行号属于干净视图，next_cursor 原样续读；文件／配置／清洗变化拒绝，游标5分钟。大文件用旧日志尾读或维护者离线检索，不自行分裸字节清洗 |
+| `cockpit_log_search` | operation=list/search；search 必填 filename | list 发现允许日志；search 对完整 ≤1 MiB 文件先清洗再按 query/namespace/level 字面检索，limit 默认100，最多2000，context_lines 0..5。行号属于干净视图，next_cursor 原样续读；文件／配置／清洗变化拒绝，游标5分钟。干净视图中任一行超过 64 KiB 即拒绝整次检索，缩小 limit 无效。超限时可改用有界尾读或请维护者离线检索，不自行分裸字节清洗 |
 | `cockpit_plugin_loaded_list` | 无 | 当前加载清单 + 可取得的插件详情；注意 `available/unknown_fields` 与独立的 `details_truncated`（详情截断不改名称清单与计数） |
 | `cockpit_plugin_schedule` | 可选 namespace | 只读原生注册任务及运行状态、调度 generation/epoch 和保存的时区文件状态；两版均需真实读权限。`running: null` 表示未知，已注册或运行中都不证明成功；`settings` 不证明当前生效时区，不推断下一次运行时间。缺能力、权限拒绝或错误不是空任务列表；不触发任务或改设置 |
 | `cockpit_log` | 可选 filename、lines、level、namespace | 只读宿主已落盘的日志，最多 2000 行；先读少量尾部，`lines` 返回按换行拼接的字符串。插件数据 namespace 内的 `.log` 用 `cockpit_data` 读。审查 MCP 行为按下节解读 |
@@ -38,6 +38,8 @@
 - `client.legacy_established` 表示服务端写出了初始化响应，`client.legacy_closed` 表示客户端通过 DELETE 主动结束传统会话，`client.legacy_invalidated` 表示服务端使会话失效；这三者都不证明任务完成。`client.modern_activity` 只是去重后的请求活动，不从静默推断断开。产品标签和自报版本不是身份凭证；会话终止和重连由客户端处理，不用 MCP 工具试探。
 
 ## 平台与端口错误
+
+- 热更新验证期间暂时撤权；关闭再开启时等待旧服务和工作线程退出。迁移或补写失败会保持停用并限频重试；请维护者按本地日志排查文件权限、空间或补写后超限，不要索取密钥或自动重放写操作。
 
 - 文件工具的平台/路径错误按结构化错误解读，不是空目录或文件不存在。Windows 未解析的 DOS 短名拒绝项会保守拒绝同父目录叶子的写入发布（含已有目标替换），但不额外拒绝读取或其他父目录；请维护者本地核对 `privacy.denied_paths`，停止该路径，不换短名/别名/绝对路径重试。
 - Full/Lite OPK 不按 CPU 架构拆包，宿主须 Python 3.11；不建议按架构换包或据 CI 矩阵断言某宿主已验收。

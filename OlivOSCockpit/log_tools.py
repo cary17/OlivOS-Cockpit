@@ -117,14 +117,15 @@ def _search(logs, ctx, args):
     lines = list(islice(io.StringIO(clean, newline=''), 20001))
     if len(lines) > 20000:
         raise ToolError('Log line count exceeds the search budget')
+    # 整份干净视图先统一核验，避免前一页成功、续读才暴露超长行。
+    if any(len(line.encode('utf-8')) > _MAX_LINE for line in lines):
+        raise ToolError('Log line exceeds the 64 KiB search limit')
     index = state['index'] if state is not None else 0
     if index > len(lines):
         raise ToolError('Invalid log cursor')
     matches, used = [], 0
     while index < len(lines):
         line = lines[index]
-        if len(line.encode('utf-8')) > _MAX_LINE:
-            raise ToolError('Log line exceeds the 64 KiB search limit')
         if query in line and namespace in line and level in line.casefold():
             start, end = max(0, index - context), min(len(lines), index + context + 1)
             record = {'line_number': index + 1, 'start_line': start + 1, 'end_line': end,
@@ -180,7 +181,7 @@ def cockpit_log_search(ctx, args):
 TOOLS = (ToolSpec(
     'cockpit_log_search',
     'List bounded host log files or search a complete .log file up to 1 MiB after cleaning. '
-    'Literal filters precede result limits; line numbers refer to the cleaned view. '
+    'Every cleaned line must fit 64 KiB. Literal filters precede result limits; line numbers refer to the cleaned view. '
     'Signed cursors last five minutes and fail after file/configuration/cleaning changes. '
     'Larger logs require bounded tail reading or offline search. Missing records prove nothing.',
     object_schema({

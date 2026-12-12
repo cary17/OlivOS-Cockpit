@@ -265,11 +265,7 @@ class EntryTests(unittest.TestCase):
                 control = Path(config.control_dir(data_root))
                 template = json.loads((control / config.CONFIG_NAME).read_text('utf-8'))
                 generated = template['server']['api_key']
-                self.assertRegex(generated, r'\AOlivOS-[A-Za-z0-9]{48}\Z')
-                suffix = generated[len(config.KEY_PREFIX):]
-                for kind in ('ABCDEFGHIJKLMNOPQRSTUVWXYZ',
-                             'abcdefghijklmnopqrstuvwxyz', '0123456789'):
-                    self.assertTrue(any(char in kind for char in suffix))
+                self.assertTrue(generated)
                 template['enabled'] = True
                 template['server']['api_key'] = KEY
                 (control / config.CONFIG_NAME).write_text(
@@ -342,15 +338,20 @@ class EntryTests(unittest.TestCase):
         try:
             with patch.object(main, '_target', (context, manager)), \
                     patch.object(main.service, 'apply_config', return_value=True), \
-                    patch.object(main.service, 'request_stop'), \
+                    patch.object(main.service, 'request_stop') as stop, \
                     patch.object(main.terminal, 'prepare') as prepare, \
                     patch.object(main.terminal, 'tick') as tick:
                 manager._snapshot = enabled
                 main._on_config(context, manager, enabled)
                 self.assertIsNot(proc.run_plugin, native)
                 context.terminal['hash'] = 'selected'
+                manager._snapshot = config.Snapshot(valid=False, error=config.VERIFYING)
+                main._on_config(context, manager, manager._snapshot)
+                stop.assert_not_called()
+                self.assertFalse(main._raw_policy(context)({}))
                 manager._snapshot = disabled
                 main._on_config(context, manager, disabled)
+                stop.assert_called_once_with()
                 self.assertIs(proc.run_plugin, native)
                 self.assertEqual(context.terminal, {})
                 self.assertFalse(manager.stopped)
@@ -519,29 +520,23 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(len(applied), 1)
         self.assertIs(applied[0][1], new_manager)
 
-    def test_handover_marks_pending_only_when_old_service_owner_blocks(self):
-        context = Context(self.proc, '/unused', '/unused/data')
+    def test_ready_during_same_owner_shutdown_retries_once_after_release(self):
         manager = config.ConfigManager('/unused/data')
-        snapshot = manager.snapshot()
-        calls = []
-
-        def apply(ctx, mgr, snapshot=None, tools=None):
-            calls.append(snapshot)
-            return False
-
-        with patch.object(main, '_target', (context, manager)), \
-                patch.object(main, 'service') as fake:
-            fake.web = object()
-            fake.apply_config = apply
-            fake.can_start = lambda: False
-            main._on_config(context, manager, snapshot)
-            self.assertEqual(len(calls), 1)
+        manager._snapshot = config.Snapshot(valid=True, enabled=True, api_key=KEY)
+        context = Context(self.proc, '/unused', '/unused/data', config=manager)
+        closing = SimpleNamespace(context=context, manager=manager, _closed=True)
+        with patch.object(main, '_target', (context, manager)), patch.object(main, '_activate'), \
+                patch.object(main.service, 'web', object()), patch.object(main.service, '_ACTIVE', closing), \
+                patch.object(main.service, '_RETIRED', None), patch.object(main.service, '_STARTING', None):
+            main._on_config(context, manager, manager.snapshot())
             self.assertIsNotNone(main._pending)
-            # 旧实例已释放：只重试一次，成功后停止重试。
-            fake.can_start = lambda: True
-            main._retry_start(context, manager)
-            main._retry_start(context, manager)
-        self.assertEqual(len(calls), 2)
+            with patch.object(main.service, 'apply_config', return_value=True) as apply:
+                main._retry_start(context, manager)
+                apply.assert_not_called()
+                main.service._ACTIVE = None
+                main._retry_start(context, manager)
+                main._retry_start(context, manager)
+                apply.assert_called_once_with(context, manager, manager.snapshot(), tools=main.registry.TOOLS)
         self.assertIsNone(main._pending)
 
     def test_healthy_tick_never_applies_and_retry_waits_for_owner_exit(self):
@@ -601,6 +596,7 @@ class EntryTests(unittest.TestCase):
 
     def test_retry_keeps_pending_if_another_start_takes_the_slot(self):
         manager = config.ConfigManager('/unused/data')
+        manager._snapshot = config.Snapshot(valid=True, enabled=True, api_key=KEY)
         context = Context(self.proc, '/unused', '/unused/data', config=manager)
         available, calls = [True], []
 

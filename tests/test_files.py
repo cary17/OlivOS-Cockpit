@@ -20,9 +20,9 @@ ToolError = contracts.ToolError
 MAX_ENTRIES = contracts.MAX_ENTRIES
 
 
-def base_dir():
-    """realpath 后作根，确保测试根自身不含链接（严格模式下仍可用）。"""
-    return os.path.realpath(tempfile.mkdtemp(prefix='cockpit-test-'))
+def base_dir(self):
+    """realpath 后作根，确保测试根自身不含链接（严格模式下仍可用）；由测试自动清理。"""
+    return os.path.realpath(self.enterContext(tempfile.TemporaryDirectory(prefix='cockpit-test-')))
 
 
 def host_stub(plugin_path='./plugin/app/'):
@@ -182,7 +182,7 @@ class SafeError(unittest.TestCase):
 
 class SymlinkTests(SafeError):
     def setUp(self):
-        self.base = base_dir()
+        self.base = base_dir(self)
         self.real = os.path.join(self.base, 'real')
         os.makedirs(os.path.join(self.real, 'logfile'))
         self.link = os.path.join(self.base, 'link')
@@ -202,7 +202,7 @@ class SymlinkTests(SafeError):
 
     def test_symlink_leaf_rejected(self):
         touch(os.path.join(self.base, 'outside.txt'), b'secret')
-        root = base_dir()
+        root = base_dir(self)
         os.makedirs(os.path.join(root, 'data'))
         os.symlink(os.path.join(self.base, 'outside.txt'), os.path.join(root, 'data', 'x'))
         fd = fs.open_root(root)
@@ -212,7 +212,7 @@ class SymlinkTests(SafeError):
             fs.close(fd)
 
     def test_symlink_in_data_is_listed_not_followed(self):
-        root = base_dir()
+        root = base_dir(self)
         os.makedirs(os.path.join(root, 'plugin/data/Demo'))
         touch(os.path.join(root, 'outside.txt'), b'x')
         os.symlink(os.path.join(root, 'outside.txt'), os.path.join(root, 'plugin/data/Demo/x'))
@@ -224,7 +224,7 @@ class SymlinkTests(SafeError):
 
 class PathTests(SafeError):
     def setUp(self):
-        self.root = base_dir()
+        self.root = base_dir(self)
         os.makedirs(os.path.join(self.root, 'plugin/data/Demo/sub dir/中文'))
         touch(os.path.join(self.root, 'plugin/data/Demo/sub dir/中文/a b.txt'), b'hello')
 
@@ -254,7 +254,7 @@ class PathTests(SafeError):
 
 class PermissionTests(SafeError):
     def setUp(self):
-        self.root = base_dir()
+        self.root = base_dir(self)
         touch(os.path.join(self.root, 'plugin/data/Demo/a.txt'), b'ok')
         os.makedirs(os.path.join(self.root, 'plugin/data/OlivOSCockpit/control'))
         touch(os.path.join(self.root, 'plugin/data/OlivOSCockpit/control/config.json'), b'{}')
@@ -300,7 +300,7 @@ class PermissionTests(SafeError):
 
 class SpecialFileTests(SafeError):
     def setUp(self):
-        self.root = base_dir()
+        self.root = base_dir(self)
         self.ns = os.path.join(self.root, 'plugin/data/Demo')
         self.logdir = os.path.join(self.root, 'logfile')
         os.makedirs(self.ns)
@@ -330,7 +330,7 @@ class SpecialFileTests(SafeError):
 
 class DataTests(SafeError):
     def setUp(self):
-        self.root = base_dir()
+        self.root = base_dir(self)
         self.ns = os.path.join(self.root, 'plugin/data/Demo')
         os.makedirs(self.ns)
 
@@ -388,7 +388,9 @@ class DataTests(SafeError):
             args = {'namespace': 'Demo', 'mode': 'read', 'path': 'records.jsonl'}
             if cursor is not None:
                 args['cursor'] = cursor
-            _, reply, result = read_page(ctx, args, known=('private-value',), modern=bool(pages % 2))
+            with patch.object(files, '_view_tag', wraps=files._view_tag) as tag:
+                _, reply, result = read_page(ctx, args, known=('private-value',), modern=bool(pages % 2))
+            self.assertEqual(tag.call_count, 1)
             data = result['structuredContent']
             self.assertTrue(data['paged'])
             self.assertNotIn('sha256', data)
@@ -514,14 +516,20 @@ class DataTests(SafeError):
         self.assertNotIn('content', result['structuredContent'])
         self.assertLessEqual(len(reply.body), contracts.MAX_RESPONSE)
 
-    def test_jsonl_blank_rows_consume_the_node_budget(self):
-        touch(os.path.join(self.ns, 'blank.jsonl'), b'\n' * 1000)
-        with patch.object(redaction, 'MAX_NODES', 32):
-            _, reply, result = read_page(make_ctx(self.root), {
-                'namespace': 'Demo', 'mode': 'read', 'path': 'blank.jsonl'})
-        self.assertTrue(result['isError'])
-        self.assertTrue(result['structuredContent']['truncated'])
-        self.assertLessEqual(len(reply.body), contracts.MAX_RESPONSE)
+    def test_jsonl_node_budget_rejects_blank_and_structured_rows_without_partial_output(self):
+        args = {'namespace': 'Demo', 'mode': 'read', 'path': 'budget.jsonl'}
+        for row in (b'\n', b'{"i":1,"p":"private-value"}\n'):
+            with self.subTest(row=row), patch.object(redaction, 'MAX_NODES', 32):
+                touch(os.path.join(self.ns, args['path']), row * 1000)
+                _, reply, result = read_page(make_ctx(self.root), args)
+                self.assertTrue(result['isError'])
+                data = result['structuredContent']
+                self.assertIn('safety budget', data['error'])
+                self.assertIn('offline', data['error'])
+                self.assertNotIn('content', data)
+                self.assertNotIn('next_cursor', data)
+                self.assertNotIn(b'private-value', reply.body)
+                self.assertLessEqual(len(reply.body), contracts.MAX_RESPONSE)
 
     def test_invalid_utf8_still_rejected_at_limit(self):
         touch(os.path.join(self.ns, 'bad'), b'a' * (contracts.MAX_FILE - 2) + b'\xff\xff')
@@ -693,7 +701,7 @@ class DataTests(SafeError):
 
 class LogTests(SafeError):
     def setUp(self):
-        self.root = base_dir()
+        self.root = base_dir(self)
         self.logdir = os.path.join(self.root, 'logfile')
         os.makedirs(self.logdir)
 
@@ -794,7 +802,7 @@ class LogTests(SafeError):
 
 class PluginTests(SafeError):
     def setUp(self):
-        self.root = base_dir()
+        self.root = base_dir(self)
         self.app = os.path.join(self.root, 'plugin/app')
         os.makedirs(self.app)
 
@@ -921,7 +929,7 @@ class PluginTests(SafeError):
 
 class OpkTests(SafeError):
     def setUp(self):
-        self.root = base_dir()
+        self.root = base_dir(self)
         self.app = os.path.join(self.root, 'plugin/app')
         os.makedirs(self.app)
 
@@ -1071,7 +1079,7 @@ class ZipPrecheckTests(SafeError):
         self.assert_rejected_before_zipfile(lying_eocd_sample())
 
     def test_comment_pseudo_eocd_rejected_before_zipfile(self):
-        root = base_dir()
+        root = base_dir(self)
         path = os.path.join(root, 'Comment.opk')
         comment_pseudo_eocd_sample(path)
         self.assert_rejected_before_zipfile(read_bytes(path))
@@ -1092,7 +1100,7 @@ class ZipPrecheckTests(SafeError):
             self.assertEqual(fs.package_manifest(prefix + buffer.getvalue()), manifest_bytes())
 
     def test_normal_package_still_parses_below_limit(self):
-        root = base_dir()
+        root = base_dir(self)
         path = os.path.join(root, 'Good.opk')
         make_opk(path)
         self.assertEqual(fs.package_manifest(read_bytes(path)), manifest_bytes())
@@ -1100,7 +1108,7 @@ class ZipPrecheckTests(SafeError):
 
 class DescriptorTests(SafeError):
     def setUp(self):
-        self.root = base_dir()
+        self.root = base_dir(self)
         os.makedirs(os.path.join(self.root, 'data'))
         touch(os.path.join(self.root, 'data', 'x'), b'ok')
 
@@ -1141,7 +1149,7 @@ class DescriptorTests(SafeError):
 
 class PluginBudgetTests(SafeError):
     def setUp(self):
-        self.root = base_dir()
+        self.root = base_dir(self)
         self.app = os.path.join(self.root, 'plugin/app')
         os.makedirs(self.app)
 
@@ -1265,7 +1273,7 @@ class PrimitiveTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'posix', 'POSIX os.open dir_fd race injection')
     def test_leaf_swapped_to_symlink_is_rejected(self):
-        root = base_dir()
+        root = base_dir(self)
         os.makedirs(os.path.join(root, 'data'))
         touch(os.path.join(root, 'data', 'x'), b'ok')
         outside = os.path.join(root, 'outside')

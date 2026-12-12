@@ -19,7 +19,7 @@
 ```
 
 3. `queued: true` 只证明已入队，`processing` 恒为 `"unknown"`。若有 `test_id`，原样传给证据查询；`entered_loader` 与 `loader_returned` 可确认有限处理边界，但不保证回调成功或回复。ID被脱敏改写、观察未就绪或证据失效时保留未知，不猜ID。可按任务授权看之后的日志/事件，但不把无关联新日志当作本次输入的确定回复；不自行拆分命令反复注入。
-4. 队列满、代次变化、账号切换/失效（开始与提交前都复核对象身份/hash/平台/enable/ID/当前选择）、API 缺失或 SDK 异常返回结构化 `isError`，按原因处理，不重放。
+4. 队列满、代次变化、账号切换/失效、API 缺失或 SDK 异常返回 `isError`，不自动重放。构造期间终端选择失效，即使同一账号恢复启用，也须等监督器重新选中；用 `cockpit_status` 核对 `debug_terminal.selected`。
 
 ## 入站拦截与改写（仅 Full）
 

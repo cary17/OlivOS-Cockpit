@@ -1512,7 +1512,7 @@ def start_managed(context, manager, tools=TOOLS):
 def apply_config(context, manager, snapshot=None, tools=TOOLS):
     """配置监督线程调用：按最新快照启动或重绑；不阻塞、不重建线程池。
 
-    返回 False 表示依赖不可用、启动失败或启动位暂未释放。
+    返回 False 表示依赖不可用或启动位暂未释放；起线程失败记录日志并返回 None。
     """
     global _ACTIVE
     if web is None:
@@ -1527,6 +1527,9 @@ def apply_config(context, manager, snapshot=None, tools=TOOLS):
             # 绝不因别处的旧回调停掉当前 owner 的实例。
             if _manager_stopped(service.manager):
                 service.request_stop()
+            return False
+        # 同一 owner 也可能正在退出；_kick 不再处理已关闭实例的通知。
+        if service._closed:
             return False
         service.schedule_reconcile()
         return True
@@ -1546,7 +1549,7 @@ def apply_config(context, manager, snapshot=None, tools=TOOLS):
         ).start()
     except BaseException:
         _host_log(context, 'service.thread_start_failed: Could not start the MCP service thread.', 4)
-        return False
+        return None
     # 只等初始化完成，不等待服务结束；超时也不阻塞监督线程。
     started.wait(5)
     # 发布门可能拒绝了并发启动或已有服务接管：对当前活跃服务再补一次调度，

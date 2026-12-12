@@ -52,8 +52,8 @@ def _validate(ctx, account):
     if type(projected.get('server')) is dict:
         projected['server'] = {key: projected['server'][key] for key in _SERVER_FIELDS if key in projected['server']}
     projected = account_tools._copy(projected)
-    errors = host.safe(lambda: ctx.olivos.accountAPI._validate_account_config(projected))
-    if type(errors) is not list:
+    errors = host.account_errors(ctx, projected)
+    if errors is None:
         raise ToolError('Native pure account validator unavailable or failed safely')
     if errors:
         raise ToolError('Updated account failed native validation; configuration was not written')

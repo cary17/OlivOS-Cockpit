@@ -6,7 +6,7 @@
 
 | 工具 | 参数 | 行为与边界 |
 |---|---|---|
-| `cockpit_data` | namespace 必填；可选 mode（list/read）、path、cursor | 列目录或读相对路径文件；只读文本/目录，不接受任意 offset。自动返回全文或首个安全分页；`paged: true` 且有顶层 `next_cursor` 时保持同一 namespace/path/mode 原样传回游标按顺序续读，不从正文提取同名字段、不自行生成、不并行跳页。每次源读取与响应有预算，超出返回截断标记 |
+| `cockpit_data` | namespace 必填；可选 mode（list/read）、path、cursor | 列目录或读相对路径文件；只读文本/目录，不接受任意 offset。自动返回全文或首个安全分页；`paged: true` 且有顶层 `next_cursor` 时保持同一 namespace/path/mode 原样传回游标按顺序续读，不从正文提取同名字段、不自行生成、不并行跳页。清洗安全预算超限时返回错误而非可续读页；即使 JSONL 文件小于 1 MiB 也可能发生。停止续读，请维护者离线按完整记录拆分，不尝试关闭脱敏 |
 
 ```json
 {"name":"cockpit_data","arguments":{"namespace":"target_plugin","mode":"read","path":"config.json","cursor":"<上一页返回的next_cursor原值>"}}

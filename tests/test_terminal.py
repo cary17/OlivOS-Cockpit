@@ -96,6 +96,9 @@ class PrepareTests(unittest.TestCase):
         bot = Bot('t', id_=4242)
         ctx, proc, _ = make({'t': bot})
         state = terminal.prepare(ctx)
+        self.assertIs(terminal.prepare(ctx), state)
+        terminal.tick(ctx)
+        self.assertIs(ctx.terminal, state)
         self.assertNotIn('error', state)
         self.assertEqual(state['hash'], 't')
         self.assertIs(state['bot'], bot)
@@ -287,12 +290,6 @@ class PrepareTests(unittest.TestCase):
                 self.assertFalse(terminal.status(ctx)['selected'])
                 self.assertLessEqual(len(calls), 3)
 
-    def test_repeated_prepare_is_stable(self):
-        ctx, _, _ = make({'t': Bot('t')})
-        state = terminal.prepare(ctx)
-        self.assertIs(terminal.prepare(ctx), state)
-        self.assertIs(terminal.tick(ctx) or state, state)
-
     def test_dict_swap_between_scan_and_publish_is_bounded(self):
         first, second, third = {'a': Bot('a')}, {'b': Bot('b')}, {'c': Bot('c')}
         fetches = []
@@ -437,15 +434,17 @@ class InputTests(unittest.TestCase):
         data.pop(digest)
         self.assertTrue(self.spec.handler(ctx, dict(ARGS)).is_error)
 
-    def test_replacement_during_sdk_construction_is_not_queued(self):
+    def test_selection_invalidated_during_construction_is_not_queued(self):
         ctx, proc, h = self.prepared()
-        digest = ctx.terminal['hash']
+        bot = ctx.terminal['bot']
 
-        def replace_bot(event):
-            proc.Proc_data['bot_info_dict'][digest] = Bot(digest)
+        def invalidate(event):
+            bot.enable = False
+            terminal.tick(ctx)
+            bot.enable = True  # 同一对象恢复，但监督器还没有重新选中它。
             return ('rx', event)
 
-        h.pluginAPI.shallow.rx_packet = staticmethod(replace_bot)
+        h.pluginAPI.shallow.rx_packet = staticmethod(invalidate)
         self.assertTrue(self.spec.handler(ctx, dict(ARGS)).is_error)
         self.assertEqual(proc.Proc_info.rx_queue.items, [])
 

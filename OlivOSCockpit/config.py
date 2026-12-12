@@ -39,6 +39,8 @@ DEFAULT_HOST = '127.0.0.1'
 DEFAULT_PORT = 8767
 KEY_PREFIX = 'OlivOS-'
 POLL_INTERVAL = 1.0
+# 同一指纹的写回失败后，约每 10 个轮询周期自动重试一次，避免每次轮询都重试和刷日志。
+REWRITE_RETRY_POLLS = 10
 
 VERIFYING = 'Configuration changed; verifying'
 NOT_LOADED = 'Configuration not loaded'
@@ -331,6 +333,9 @@ def _upgrade_config(data):
         reduced = _merge_opk_permissions(data, 'full_')
         return _group_config(data), reduced
     if type(data['version']) is int and data['version'] == 2:
+        if 'enabled' in data:
+            # v2 没有顶层 enabled；迁移前拒绝，不静默当作 v3 字段接受。嵌套 enabled 不受影响。
+            raise ConfigError('Unknown ' + CONFIG_NAME + ' field')
         data['version'] = CONFIG_VERSION
         write = data
         for group in ('permissions', 'full', 'real_account_write'):
@@ -389,7 +394,8 @@ def _encode_config(data):
 
 def _too_large(name, limit):
     size = '64 KiB' if limit == MAX_FILE else '64 KiB + 256 bytes'
-    return ConfigError(name + ' exceeds the ' + size + ' limit', 'file_too_large')
+    return ConfigError(name + ' exceeds the ' + size + ' limit; reduce configured entries',
+                       'file_too_large')
 
 
 def _config_document(raw):
@@ -603,6 +609,7 @@ class ConfigManager:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._pending = None
+        self._rewrite_retry_in = 0
         self._seeded = False
         self._generation = 0
         self._notify_cb = None
@@ -755,15 +762,18 @@ class ConfigManager:
         self._published_key = key
         return snapshot
 
-    def _fail(self, message, category):
+    def _fail(self, message, category, *, rewrite_fingerprint=None):
         with self._lock:
-            self._pending = None
-            published = self._commit_locked(Snapshot(valid=False, error=message))
+            if self._stop.is_set():
+                return
+            self._pending = rewrite_fingerprint
+            self._rewrite_retry_in = REWRITE_RETRY_POLLS if rewrite_fingerprint else 0
+            published = self._commit_locked(Snapshot(valid=False, error=message, fingerprint=rewrite_fingerprint))
         if published is not None:
             self._log('config.%s: %s' % (category, message), 3)
         self._notify(published)
 
-    def _observe(self, fingerprint, values, legacy=False):
+    def _observe(self, fingerprint, values, rewrite=False):
         with self._lock:
             if self._stop.is_set():
                 return
@@ -772,13 +782,17 @@ class ConfigManager:
                 self._pending = None
                 return
             if self._pending == fingerprint:
+                if self._rewrite_retry_in:
+                    self._rewrite_retry_in -= 1
+                    return
                 self._pending = None
-                if legacy:
+                if rewrite:
                     # 仅在两次稳定读取后重写旧格式或补写 key/enabled，且不先授权。
                     return True
                 published = self._commit_locked(
                     Snapshot(valid=True, error=None, fingerprint=fingerprint, **values))
             else:
+                self._rewrite_retry_in = 0
                 self._pending = fingerprint
                 if (current.valid is False and current.error == VERIFYING
                         and current.fingerprint == fingerprint):
@@ -959,16 +973,20 @@ class ConfigManager:
                 values['enabled'] = False
             rewrite = legacy or enabled_missing or values['api_key'] == ''
             fingerprint = _fingerprint(((CONFIG_NAME, *config_file), (REDACTION_NAME, *redaction_file)))
-            if self._observe(fingerprint, values, legacy=rewrite):
-                # 重写前再次确认仍是同一配置/规则，且未停止或取消。
-                if values['api_key'] == '':
-                    data.setdefault('server', {})['api_key'] = _new_api_key()
-                    data['enabled'] = False
-                elif 'enabled' not in data:
-                    data['enabled'] = values['enabled']
-                encoded = _encode_config(data)
-                identity = _replace_file(dir_fd, CONFIG_NAME, encoded, config_file[1],
-                                         lambda: self._current_pair(dir_fd, config_file, redaction_file))
+            if self._observe(fingerprint, values, rewrite=rewrite):
+                try:
+                    # 重写前再次确认仍是同一配置/规则，且未停止或取消。
+                    if values['api_key'] == '':
+                        data.setdefault('server', {})['api_key'] = _new_api_key()
+                        data['enabled'] = False
+                    elif 'enabled' not in data:
+                        data['enabled'] = values['enabled']
+                    encoded = _encode_config(data)
+                    identity = _replace_file(dir_fd, CONFIG_NAME, encoded, config_file[1],
+                                             lambda: self._current_pair(dir_fd, config_file, redaction_file))
+                except ConfigError as exc:
+                    self._fail(str(exc), exc.category, rewrite_fingerprint=fingerprint)
+                    return
                 if identity is not None and not self._stop.is_set() and legacy:
                     self._log('config.migrated: Upgraded config.json to version 3.', 2)
                     if reduced:

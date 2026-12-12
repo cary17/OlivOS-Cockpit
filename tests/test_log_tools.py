@@ -146,6 +146,13 @@ class LogSearchTests(unittest.TestCase):
         with self.assertRaises(ToolError):
             self.search()
 
+    def test_oversized_line_is_rejected_before_any_page_is_returned(self):
+        # 100 matches fit the first page; the later long line must still fail the
+        # first call instead of surfacing only on continuation.
+        self.write('Demo\n' * 100 + 'x' * (64 * 1024 + 1) + '\nDemo tail\n')
+        with self.assertRaisesRegex(ToolError, '64 KiB'):
+            self.search(query='Demo', limit=100)
+
     def test_output_budget_has_continuation_without_empty_progress(self):
         self.write(('Demo ' + '☃' * 20000 + '\n') * 5)
         result = self.search(query='Demo', context_lines=0)

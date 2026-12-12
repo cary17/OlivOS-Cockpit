@@ -277,8 +277,8 @@ def _validate_account(ctx, args):
     account = host.safe(lambda: _JSONCopy(truncate_lists=False).value(args['account']))
     if account is host.MISSING:
         return failure('Account input is not bounded native JSON')
-    errors = host.safe(lambda: ctx.olivos.accountAPI._validate_account_config(account))
-    if type(errors) is not list:
+    errors = host.account_errors(ctx, account)
+    if errors is None:
         return failure('Pure account validator unavailable or failed safely')
     rows = []
     for row in islice(errors, MAX_ENTRIES):

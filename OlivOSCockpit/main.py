@@ -5,6 +5,7 @@ import threading
 
 from . import config, raw, registry, service, terminal
 from .contracts import MODE_FULL, MODE_LITE, Context, ToolError
+from .service import _manager_stopped as _stopped
 
 try:
     import OlivOS
@@ -35,24 +36,6 @@ def _unique(items):
         if item is not None and not any(item is seen for seen in result):
             result.append(item)
     return result
-
-
-def _stopped(manager):
-    """探测管理器是否已停止；缺失属性视为未停止，探测失败按停止处理。"""
-    if manager is None:
-        return True
-    try:
-        state = manager.stopped
-    except AttributeError:
-        return False
-    except BaseException:
-        return True
-    if callable(state):
-        try:
-            state = state()
-        except BaseException:
-            return True
-    return state is True
 
 
 def _teardown(proc, managers, contexts):
@@ -147,14 +130,6 @@ def _install_raw(context):
         _log(context.proc, 'host.raw_observer_unavailable: Could not attach the raw event observer; other tools remain available.')
 
 
-def _clear_terminal(context):
-    """停用或关闭时清除终端选择与错误；重新就绪后由 prepare 再做有界发现。"""
-    state = context.terminal
-    if type(state) is not dict:
-        return
-    state.clear()
-
-
 def _activate(context):
     """就绪时准备终端并幂等安装观察器与拦截规则。"""
     try:
@@ -177,7 +152,7 @@ def _deactivate(context):
         (service.request_stop, 'stop the MCP service'),
         (lambda: raw.uninstall(context), 'uninstall the raw event observer'),
         (lambda: detach(context) if callable(detach) else None, 'detach inbound interception rules'),
-        (lambda: _clear_terminal(context), 'clear the debug terminal selection'),
+        (lambda: terminal.clear(context), 'clear the debug terminal selection'),
     )
     for action, stage in attempts:
         try:
@@ -230,7 +205,7 @@ def _retry_start(context, manager):
     try:
         snapshot = manager.peek_snapshot()
         result = service.apply_config(context, manager, snapshot, tools=registry.TOOLS)
-        if result is False and service.web is not None and not _can_start():
+        if snapshot.ready and result is False and service.web is not None:
             with _lock:
                 if _current(context, manager) and not _stopped(manager) and _pending is None:
                     _pending = pending
@@ -306,18 +281,19 @@ def _on_config(context, manager, snapshot):
     _tool_tick(context, manager)
     if snapshot.ready:
         _activate(context)
-    else:
+    elif snapshot.valid:
         _deactivate(context)
+    # 验证中或配置损坏只撤权并让服务停监听，不销毁等待端口写回的 loop 和池。
     try:
         result = service.apply_config(context, manager, snapshot, tools=registry.TOOLS)
     except BaseException:
         _log(context.proc, 'service.config_callback_failed: Unexpected error applying a configuration update.', 4)
         return
-    # 无 HTTP 依赖不是暂态；只有旧实例占位才登记一次性接替。
-    if result is False and service.web is not None and not _can_start():
-        with _lock:
-            if _current(context, manager) and not _stopped(manager):
-                _pending = (context, manager)
+    # 旧实例可能刚刚让位，不能再用 can_start() 的瞬时结果丢弃接替请求。
+    with _lock:
+        if _current(context, manager) and not _stopped(manager):
+            blocked = snapshot.ready and result is False and service.web is not None
+            _pending = (context, manager) if blocked else None
 
 
 def _apply_context(proc, context, manager):

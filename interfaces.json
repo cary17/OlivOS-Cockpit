@@ -79580,7 +79580,7 @@
     "cockpit_bots": {
       "handler": "OlivOSCockpit.host._bots",
       "handler_file": "OlivOSCockpit/host.py",
-      "handler_line": 323,
+      "handler_line": 329,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80051,7 +80051,7 @@
     "cockpit_log_search": {
       "handler": "OlivOSCockpit.log_tools.cockpit_log_search",
       "handler_file": "OlivOSCockpit/log_tools.py",
-      "handler_line": 159,
+      "handler_line": 160,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80155,7 +80155,7 @@
     "cockpit_plugin_config_set": {
       "handler": "OlivOSCockpit.full_only._plugin_config_set",
       "handler_file": "OlivOSCockpit/full_only.py",
-      "handler_line": 351,
+      "handler_line": 359,
       "required_permission": "real_account_write",
       "read_only": false,
       "profiles": [
@@ -80304,7 +80304,7 @@
     "cockpit_proc_get": {
       "handler": "OlivOSCockpit.full_only._proc_get",
       "handler_file": "OlivOSCockpit/full_only.py",
-      "handler_line": 306,
+      "handler_line": 314,
       "required_permission": "low_level_access",
       "read_only": true,
       "profiles": [
@@ -80566,7 +80566,7 @@
     "cockpit_reload": {
       "handler": "OlivOSCockpit.full_only._reload",
       "handler_file": "OlivOSCockpit/full_only.py",
-      "handler_line": 255,
+      "handler_line": 263,
       "required_permission": "real_account_write",
       "read_only": false,
       "profiles": [
@@ -80597,7 +80597,7 @@
     "cockpit_send": {
       "handler": "OlivOSCockpit.full_only._send",
       "handler_file": "OlivOSCockpit/full_only.py",
-      "handler_line": 217,
+      "handler_line": 229,
       "required_permission": "real_account_write",
       "read_only": false,
       "profiles": [
@@ -80628,7 +80628,7 @@
     "cockpit_status": {
       "handler": "OlivOSCockpit.host._status",
       "handler_file": "OlivOSCockpit/host.py",
-      "handler_line": 290,
+      "handler_line": 296,
       "required_permission": null,
       "read_only": true,
       "profiles": [
@@ -80685,7 +80685,7 @@
     "cockpit_terminal_input": {
       "handler": "OlivOSCockpit.terminal._input",
       "handler_file": "OlivOSCockpit/terminal.py",
-      "handler_line": 196,
+      "handler_line": 202,
       "required_permission": null,
       "read_only": false,
       "profiles": [

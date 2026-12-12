@@ -145,6 +145,12 @@ def bot_info_dict(proc):
     return data if type(data) is dict else None
 
 
+def account_errors(ctx, account):
+    """调用宿主纯账号校验器；不可用或返回类型不符时返回 None。"""
+    errors = safe(lambda: ctx.olivos.accountAPI._validate_account_config(account))
+    return errors if type(errors) is list else None
+
+
 def bot_list(data):
     """有界提取配置账号，字段白名单，不含凭据；账号均来自宿主配置。"""
     items = list(islice(iter(data.items()), MAX_ENTRIES + 1))

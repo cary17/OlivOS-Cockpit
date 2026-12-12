@@ -53,6 +53,9 @@ class Reject(Exception):
         self.headers = tuple(headers)
 
 
+_SAFETY_BUDGET = 'Content exceeds the redaction safety budget; split the file offline before reading'
+
+
 class _PageInvalid(Exception):
     """A paged file view no longer matches its signed continuation."""
 
@@ -585,7 +588,11 @@ def _encode_data_page(body, modern, status, headers, known, policy, page, server
     cleaner = redaction.Cleaner(known, policy)
     jsonl = page.jsonl
     if jsonl is None:
-        jsonl = cleaner.detect_jsonl(raw_text, eof=page.eof)
+        try:
+            jsonl = cleaner.detect_jsonl(raw_text, eof=page.eof)
+        except OverflowError:
+            # 清洗安全预算耗尽属于源内容问题，不是响应过大，不能降级成截断提示。
+            raise _PageInvalid(_SAFETY_BUDGET) from None
     if type(jsonl) is not bool or (state is not None and state.get('jsonl') is not jsonl):
         raise _PageInvalid('Invalid read cursor format')
 
@@ -605,26 +612,15 @@ def _encode_data_page(body, modern, status, headers, known, policy, page, server
     clean_source = dict(source)
     clean_source['content'] = raw_text[:cut]
     clean_source['size'] = block_end - page.source_start
-    clean_data = cleaner.value(clean_source, text_formats={'content': jsonl})
+    try:
+        clean_data = cleaner.value(clean_source, text_formats={'content': jsonl})
+    except OverflowError:
+        raise _PageInvalid(_SAFETY_BUDGET) from None
     clean_text = clean_data.get('content')
     if type(clean_text) is not str:
         raise _PageInvalid('Invalid cleaned text')
     if len(clean_text) > redaction.MAX_TEXT:
         raise _PageInvalid('Redacted record exceeds the safe page limit')
-
-    if state is not None:
-        if (state['block_end'] > state['block_start']
-                and state.get('view_tag') != page.view_tag(clean_text)):
-            raise _PageInvalid('Read cursor no longer matches cleaned content')
-        view_offset = state['view_offset']
-    else:
-        view_offset = 0
-    if view_offset > len(clean_text) or (
-            state is not None and state['block_end'] > state['block_start']
-            and view_offset == len(clean_text)):
-        raise _PageInvalid('Invalid read cursor position')
-    if jsonl and view_offset and clean_text[view_offset - 1] != '\n':
-        raise _PageInvalid('Invalid read cursor position')
 
     ident = body.get('id')
     if page.complete_file and state is None:
@@ -640,14 +636,23 @@ def _encode_data_page(body, modern, status, headers, known, policy, page, server
                 headers = tuple(headers) + (('MCP-Protocol-Version', MODERN_VERSION),)
             return Reply(status, full_text.encode('ascii'), tuple(headers), modern)
 
-    start = view_offset
+    # 校验续读与二分选页复用本次清洗视图的摘要，不跨请求缓存。
+    clean_view_tag = page.view_tag(clean_text)
+    same_block = state is not None and state['block_end'] > state['block_start']
+    if same_block and state.get('view_tag') != clean_view_tag:
+        raise _PageInvalid('Read cursor no longer matches cleaned content')
+    start = state['view_offset'] if state is not None else 0
     remaining = len(clean_text) - start
-    if remaining < 0:
+    if remaining < 0 or (same_block and not remaining):
         raise _PageInvalid('Invalid read cursor position')
-    page_metadata = cleaner.value({
-        'file_size': page.file_size,
-        'paged': True,
-    })
+    if jsonl and start and clean_text[start - 1] != '\n':
+        raise _PageInvalid('Invalid read cursor position')
+    try:
+        page_metadata = cleaner.value({'file_size': page.file_size, 'paged': True})
+        if jsonl:
+            cleaner._spend(len(clean_text))
+    except OverflowError:
+        raise _PageInvalid(_SAFETY_BUDGET) from None
 
     def candidate(end):
         more_view = end < len(clean_text)
@@ -655,7 +660,7 @@ def _encode_data_page(body, modern, status, headers, known, policy, page, server
         token = None
         if more_view:
             token = page.issue_cursor(page.source_start, block_end, end,
-                                      page.view_tag(clean_text), context_tag, jsonl=jsonl)
+                                      clean_view_tag, context_tag, jsonl=jsonl)
         elif more_source:
             token = page.issue_cursor(block_end, block_end, 0, '', context_tag, jsonl=jsonl)
         data = dict(clean_data)
@@ -675,7 +680,6 @@ def _encode_data_page(body, modern, status, headers, known, policy, page, server
         return token, dumps(reply_body)
 
     if jsonl:
-        cleaner._spend(len(clean_text))
         line_ends = []
         position = 0
         while True:

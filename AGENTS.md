@@ -14,7 +14,7 @@ OlivOS 的 MCP 调试工具。以 OPK 插件形态运行在 OlivOS 插件加载�
 
 **增量源码核查**：2026-12-06 按 §8.0 核实最新公开版为 **1.0.7-beta.1**，固定 commit [`fcea31802e3d`](https://github.com/OlivOS-Team/OlivOS/tree/fcea31802e3d12444769561b5f0b9c9ee1456ba5)。本次按该源码核对发送路由、加载来源、调度与重载接缝；这不代表新版全部接口审阅或真实宿主验收，历史台账的 `source` 不重标。
 
-**增量源码核查（2026-12-12）**：按 §8.0 核实最新公开版为 **1.0.8-beta.1**，固定 commit [`0001a88bd884`](https://github.com/OlivOS-Team/OlivOS/tree/0001a88bd8843bfd0d569a1b28d8dbb87cfe2174)。本次按该源码核对 QQ 兼容门面、Markdown 图片尺寸与生命周期接缝；这不代表实机验收，历史台账的 `source` 不重标。
+**增量源码核查（2026-12-12）**：按 §8.0 核实最新公开版为 **1.0.8-beta.1**，固定 commit [`0001a88bd884`](https://github.com/OlivOS-Team/OlivOS/tree/0001a88bd8843bfd0d569a1b28d8dbb87cfe2174)。本次按该源码核对 QQ 兼容门面、Markdown 图片尺寸、账号校验器、虚拟终端事件绑定与生命周期接缝；这不代表实机验收，历史台账的 `source` 不重标。
 
 **发布版本约定**：Full / Lite 两个 OPK 与配套 skill 使用同一发布版本；`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。任何插件能力、工具 schema、权限或失败语义变更，必须在同一变更中同步 skill 的功能路由与使用指引（`skills/olivos-cockpit/`），并保持现有构建/测试中的版本一致性与 Lite 物理剔除校验。
 
@@ -179,7 +179,8 @@ Origin 校验      存在时必须与 server.listen_host 一致，否则 403（D
                  新建 config.json 同样生成 key 但 enabled false，维护者设为 true 才启用
                  补写前两次稳定有效读取，原子落盘后再次稳定才发布；不改 redaction / 其他权限，
                  不记 key、不备份密钥
-                 有效旧平铺配置与 v2 嵌套配置经两次稳定读取后原子迁移到 version: 3，保留设置与缺省语义；
+                 旧平铺与 v2 禁止顶层 enabled；有效配置两次稳定读取后原子迁移到 version: 3；
+                 迁移/补写同指纹失败时保持撤权，间隔 10 次轮询重试，不反复发布同一错误；
                  新版两次读取一致后才发布，不改 redaction.json，不自动另存密钥副本
                  端口回退真实绑定成功后只回写 server.listen_port；其余由维护者编辑
 热更新          1 秒轮询；指纹变化先撤权（verifying），连续两次一致后发布
@@ -238,7 +239,7 @@ Lite 另一写入口      cockpit_terminal_input（虚拟终端输入）、cockp
 
 - init 在第一个可能失败的操作前捕获旧 context/manager/thread；init 失败与 save 共用逐步拆除序列（manager 撤权停止 → 服务停止 → raw 卸载 → registry.detach 清规则），每步独立兜底并按对象身份去重。失败清 `_context/_manager/_target/_pending`；活 `_thread` 引用保留，由线程退出边缘按身份释放监督归属，不能清引用后补开另一个监督器。
 - `Context` 保持冻结。同 Proc、root/data_root、OlivOS 引用及同一未停止 manager 全部相同才复用原 Context；来源变化走新 owner 并撤销旧 manager，不原地刷新路径字段。`_target` 只保留最新监督目标，旧循环返回后在同一把锁内决定接替或退出；旧 owner 的回调不能发布新状态。`ConfigManager.stop()` 清 pending、发布无 key 的失效快照并递增 generation，拒绝迟到发布。
-- `_pending` 仅保存资源占位造成的待接替目标；健康 tick 只读检查终端，不反复 apply/reconcile。旧 refresh/SDK 阻塞时不承诺接替时延。服务在建池前保留唯一 `_STARTING` 启动位，旧池 `drained` 前不建新池；关闭的池拒绝新任务，不能把清 `_ACTIVE` 当成 worker 已退出。
+- 验证中或配置失效时撤权、停监听而不拆池；显式停用才关闭服务。`_pending` 仅保存资源占位造成的待接替目标（包括同 owner 已关闭但尚未退出的服务）；健康 tick 只读检查终端，不反复 apply/reconcile。旧 refresh/SDK 阻塞时不承诺接替时延。服务在建池前保留唯一 `_STARTING` 启动位，旧池 `drained` 前不建新池；关闭的池拒绝新任务，不能把清 `_ACTIVE` 当成 worker 已退出。
 - 托管发布前重查 manager 停止/快照失效；`request_stop` 先记住关闭再通知 loop。`_run_loop` 在 runner.setup 后才发布 loop，已停则不监听；首轮与后续轮次统一走 `_kick → _job`，不直接 reconcile。
 
 **路径以宿主实际 I/O 上下文为准，不以部署形态或程序安装位置推断。** 优先复用经核实存在且语义匹配的 OlivOS 路径接口或资源配置，各类资源可有不同的允许根。宿主提供绝对路径时直接使用；相对路径才按其运行数据基准解析。仅在已确认宿主按 cwd 解析相对路径时，才在插件初始化阶段保存当时的 cwd 作为解析基准；不要求它等于源码目录或可执行文件目录。
@@ -390,7 +391,7 @@ OlivOS 框架已有接口覆盖所需语义时直接复用，不另写同功能�
 
 `cockpit_bots` 从 `Proc.Proc_data['bot_info_dict']` 读取加载器账号，而不是执行在线探测；没有可靠适配器状态时 `connection` 取 `"unknown"`，不把字典成员报告为已连接。
 
-**调试终端账号（2026-11-08 契约变更：由使用者预置，本插件零突变）**：Cockpit **从不在运行期或 init 期对宿主 `bot_info_dict` 做键级增删**（不 setdefault、不 pop、不建内存账号；BUG-16 的突变路径由此消除）。调试终端账号由使用者在宿主账号配置中自行创建（三元组严格 `terminal_link / terminal / default`，`enable` 未禁用，ID 为真整数；postapi/ff14 等模型不被选中），重启宿主后由原生启动流程创建。Cockpit 只读发现：init、配置发布边缘与每秒监督 tick 都会验证当前选择（活映射成员身份、键与 hash 一致、三元组、整数 ID），失效则有界重选（每次至多 2×500 项，状态最后一次性发布）；多个合格账号按 hash 确定性选择。没有任何合格账号时明确停用（`debug_terminal` 返回可操作的固定错误），只读工具不受影响，tick 持续重试，账号出现后自动发现。配置中**没有** `terminal_bot_id` 字段（2026-11-08 移除；旧配置残留该字段会被按未知字段拒绝，需手动删除）。
+**调试终端账号（2026-11-08 契约变更：由使用者预置，本插件零突变）**：Cockpit **从不在运行期或 init 期对宿主 `bot_info_dict` 做键级增删**（不 setdefault、不 pop、不建内存账号；BUG-16 的突变路径由此消除）。调试终端账号由使用者在宿主账号配置中自行创建（三元组严格 `terminal_link / terminal / default`，`enable` 未禁用，ID 为真整数；postapi/ff14 等模型不被选中），重启宿主后由原生启动流程创建。Cockpit 只读发现：仅在配置就绪时，init、配置发布边缘与每秒监督 tick 才验证当前选择（活映射成员身份、键与 hash 一致、三元组、整数 ID），失效则有界重选（每次至多 2×500 项，状态最后一次性发布）；多个合格账号按 hash 确定性选择。没有任何合格账号时明确停用（`debug_terminal` 返回可操作的固定错误），只读工具不受影响，tick 持续重试，账号出现后自动发现。配置中**没有** `terminal_bot_id` 字段（2026-11-08 移除；旧配置残留该字段会被按未知字段拒绝，需手动删除）。
 
 变更终端注册策略前，读取[启动注册安全验证](docs/startup-account-safety.md)，按其中的实测范围与重新评估条件判断，不仅凭启动回调名称认定安全。
 

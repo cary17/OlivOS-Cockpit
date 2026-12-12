@@ -41,7 +41,8 @@ class PluginDeleteTests(unittest.TestCase):
         self.record = self.nested / 'record.txt'
         self.record.write_bytes(b'plugin data')
         self.file = self.app / 'Demo.opk'
-        self.file.write_bytes(opk())
+        self.opk_bytes = opk()
+        self.file.write_bytes(self.opk_bytes)
         self.priority = root / 'conf/plugin_priority.json'
         self.priority.parent.mkdir()
         self.snapshot = config.Snapshot(api_key='test-key', valid=True, enabled=True, generation=1,
@@ -59,13 +60,6 @@ class PluginDeleteTests(unittest.TestCase):
     def delete(self, **updates):
         return plugin_delete.cockpit_plugin_delete(self.ctx, dict(self.args, **updates))
 
-    def test_opk_fixture_is_byte_stable_across_clock_ticks(self):
-        with patch('zipfile.time.localtime', return_value=(2025, 1, 1, 0, 0, 0)) as clock:
-            first = opk()
-            clock.return_value = (2025, 1, 1, 0, 0, 2)
-            second = opk()
-        self.assertEqual(first, second)
-
     def test_package_only_keeps_data_and_does_not_unload(self):
         result = self.delete()
         self.assertFalse(result.is_error, result.data)
@@ -80,7 +74,7 @@ class PluginDeleteTests(unittest.TestCase):
         for args, raw in (({}, b'{"plugins":{"Demo":5}}'),
                           ({'reset_priority': False}, b'damaged JSON')):
             with self.subTest(args=args):
-                self.file.write_bytes(opk())
+                self.file.write_bytes(self.opk_bytes)
                 self.priority.write_bytes(raw)
                 result = self.delete(**args)
                 self.assertFalse(result.is_error, result.data)
@@ -90,7 +84,7 @@ class PluginDeleteTests(unittest.TestCase):
     def test_priority_cleanup_preserves_other_entries_and_can_keep_plugin_data(self):
         for entry in (6, {'priority': 6, 'source': 'desktop'}):
             with self.subTest(entry=entry):
-                self.file.write_bytes(opk())
+                self.file.write_bytes(self.opk_bytes)
                 document = {'version': 1, 'unknown': 'stay', 'plugins': {'Demo': entry, 'Other': 8}}
                 self.priority.write_text(json.dumps(document), encoding='utf-8')
                 result = self.delete(reset_priority=True)

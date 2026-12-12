@@ -146,6 +146,12 @@ def prepare(ctx):
         return state
 
 
+def clear(ctx):
+    with _COMMIT_LOCK:
+        if type(ctx.terminal) is dict:
+            ctx.terminal.clear()
+
+
 def tick(ctx):
     """监督循环每秒的只读接缝：验证或重选，不发布配置、不清会话、不改代次。"""
     try:
@@ -198,10 +204,9 @@ def _input(ctx, args):
     user_id = _string(args, 'user_id', required=False) or DEFAULT_USER_ID
     group_id = _string(args, 'group_id', required=False)
     state = ctx.terminal
-    if type(state) is not dict or not state.get('checked') or state.get('error') or type(
-            state.get('hash')) is not str:
+    digest = state.get('hash') if type(state) is dict else None
+    if type(digest) is not str or not state.get('checked') or state.get('error'):
         return failure('Debug terminal account unavailable')
-    digest = state['hash']
     data = host.bot_info_dict(ctx.proc)
     if data is None:
         return failure('Configured account list unavailable')
@@ -250,7 +255,8 @@ def _input(ctx, args):
                 return failure('Configuration changed before message submission')
             final_fields = _fields(bot)
             current_id = final_fields.get('id') if final_fields is not None else None
-            if (host.bot_info_dict(proc) is not data
+            if (not state.get('checked') or state.get('error') or state.get('hash') != digest
+                    or host.bot_info_dict(proc) is not data
                     or state.get('bot') is not bot or not _qualified(data, digest, bot)
                     or type(current_id) is not int or current_id != target_id):
                 return failure('Debug terminal account is no longer available')

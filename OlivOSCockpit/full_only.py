@@ -83,6 +83,18 @@ def _identity(bot):
     return digest, bot_id, triple
 
 
+def _lookup_account(ctx, bot_hash):
+    """按 hash 查当前配置账号；返回 (bot, identity, 失败 Outcome)；不触发 property。"""
+    data = host.bot_info_dict(ctx.proc)
+    if data is None:
+        return None, None, failure('Configured account list unavailable')
+    bot = safe(lambda: data.get(bot_hash))
+    identity = _identity(bot)
+    if identity is None or identity[0] != bot_hash:
+        return None, None, failure('Unknown bot_hash')
+    return bot, identity, None
+
+
 def _bound(event, bot, identity):
     """提交前复核原生事件确实绑定到当前账号对象与同一平台三元组。"""
     platform = safe(lambda: event.platform)
@@ -229,13 +241,9 @@ def _send(ctx, args):
             raise ToolError('target_type must be qq_group, guild_channel or qq_private')
     target = _string(args, 'target_id')
     message = _string(args, 'message', limit=MAX_MESSAGE, max_bytes=MAX_MESSAGE)
-    data = host.bot_info_dict(ctx.proc)
-    if data is None:
-        return failure('Configured account list unavailable')
-    bot = safe(lambda: data.get(hash_))
-    identity = _identity(bot)
-    if identity is None or identity[0] != hash_:
-        return failure('Unknown bot_hash')
+    bot, identity, failed = _lookup_account(ctx, hash_)
+    if failed is not None:
+        return failed
     if target_type is not None:
         if target_type == 'qq_private':
             if send_type != 'private' or identity[2][0] != 'qqGuildv2_link':
