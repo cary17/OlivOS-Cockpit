@@ -3,7 +3,7 @@
 import os
 import threading
 
-from . import config, raw, registry, service, terminal
+from . import config, raw, registry, service, terminal, webui_bridge
 from .contracts import MODE_FULL, MODE_LITE, Context, ToolError
 from .service import _manager_stopped as _stopped
 
@@ -391,6 +391,14 @@ class Event:
                 _thread.start()
         except BaseException:
             _log(Proc, 'config.thread_start_failed: Could not start the configuration supervisor thread.', 4)
+
+    def menu(plugin_event, Proc):
+        try:
+            context = _context
+            if context is not None and context.proc is Proc and _current(context, context.config):
+                webui_bridge.handle(plugin_event, context, _current)
+        except BaseException:
+            _log(Proc, 'webui.request_failed: Could not process the WebUI event.', 4)
 
     def save(plugin_event, Proc):
         # 每步独立兜底；观察器先于内部拦截器还原，某步失败不妨碍后续清理。

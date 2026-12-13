@@ -16,7 +16,8 @@ COMMON = (
     'fs.py', '_winfs.py', 'files.py', 'host.py', 'terminal.py', 'redaction.py', 'raw.py',
     'raw_tools.py', 'read_tools.py', 'account_tools.py', 'self_update.py',
     'atomic_write.py', 'plugin_priority.py', 'config_read.py', 'event_trace.py',
-    'log_tools.py', 'plugin_diagnostics.py', 'schedule_tools.py', 'qqguild_read.py', 'qqguild_media.py',
+    'log_tools.py', 'plugin_diagnostics.py', 'schedule_tools.py', 'qqguild_read.py',
+    'qqguild_media.py', 'activity.py', 'webui_bridge.py',
 )
 
 
@@ -105,6 +106,11 @@ def build(output, root=None):
     if manifest['namespace'] != 'OlivOSCockpit':
         raise ValueError('Unexpected namespace')
     common = {name: (source / name).read_bytes() for name in COMMON}
+    # 宿主会公开入口所在目录，不要把未列入清单的本地文件一起发布。
+    page = source / 'webui' / 'index.html'
+    if page.parent.is_symlink() or page.is_symlink() or not page.is_file():
+        raise ValueError('Expected a local WebUI entry file')
+    common['webui/index.html'] = page.read_bytes()
     output.mkdir(parents=True, exist_ok=True)
     paths = []
     for lite in (False, True):

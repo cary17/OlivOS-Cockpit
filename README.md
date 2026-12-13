@@ -14,7 +14,7 @@
 ## 快速开始
 
 1. 从 GitHub Releases 下载一个 OPK，放到宿主实际使用的插件包目录（默认 `<宿主运行目录>/plugin/app/`），按宿主常规方式加载。两版 namespace 相同，**只能装一个**。需要 Python 3.11 和宿主环境可导入的 `aiohttp`，不依赖其他 OPK。
-2. 首次启动会自动创建 `<插件数据根>/OlivOSCockpit/control/config.json`，生成随机 `server.api_key`（`OlivOS-` 加 48 位字母数字）并默认 `enabled: false`，不会自行监听。已有配置中的空或缺失 key 会自动补随机 key 并保持 `enabled: false`；有效 key 保留，但缺 `enabled` 同样默认为 `false`。旧配置请先等自动迁移到 `version: 3`，再在本地把顶层 `enabled` 设为 `true`；日常开停也用这个开关。下载的 [config.json 模板](docs/examples/config.example.json) 含 `enabled: false` 和空 key，直接使用会补 key 并保持停用，需本地启用，不要覆盖已有配置。参见[配置指南](docs/configuration.md)了解密钥格式、`enabled`、权限依赖、目录屏蔽、字段脱敏与旧版迁移，以及 [redaction.json 模板](docs/examples/redaction.example.json)。
+2. 首次启动会自动创建 `<插件数据根>/OlivOSCockpit/control/config.json`，生成随机 `server.api_key`（`OlivOS-` 加 48 位字母数字）并默认 `enabled: false`，不会自行监听。已有配置中的空或缺失 key 会自动补随机 key 并保持 `enabled: false`；有效 key 保留，但缺 `enabled` 同样默认为 `false`。旧配置请先等自动迁移到 `version: 3`，再在本地把顶层 `enabled` 设为 `true`；日常开停也用这个开关，或经下文可选的 WebUI 管理页。下载的 [config.json 模板](docs/examples/config.example.json) 含 `enabled: false` 和空 key，直接使用会补 key 并保持停用，需本地启用，不要覆盖已有配置。参见[配置指南](docs/configuration.md)了解密钥格式、`enabled`、权限依赖、目录屏蔽、字段脱敏与旧版迁移，以及 [redaction.json 模板](docs/examples/redaction.example.json)。
 3. 从本地 `control/config.json` 取得 key，只放进客户端私密配置，不要粘贴到对话或日志。把 `enabled` 设为 `true` 后看宿主日志中的 `Service listening on …`，用实际监听端点连接客户端。以下示例使用同机默认端点 `http://127.0.0.1:8767/mcp`。若发生端口回退，以日志为准；`<api_key>` 替换为本地配置中的密钥。
 
 | 产物 | 工具数 | 适用场景 |
@@ -23,6 +23,16 @@
 | `OlivOSCockpitLite.opk` | 48 | Lite：默认关闭真实账号读，不含 Full 专用写模块；支持虚拟终端和自身优先级覆盖 |
 
 两版均可显式自更新。OPK 不分 CPU 架构；Linux、Windows、macOS 的 CI 结果不等同于实际宿主发行包或容器的运行验收。
+
+## WebUI 控制台页面（可选）
+
+同时安装 Cockpit 和 [OlivaDiceWebUI 官方接入版 OPK](https://github.com/OlivOS-Team/OlivaDiceWebUI/releases)，确认两者由同一加载器加载，然后登录 **OlivOS WebUI → 插件页面 → OlivOS Cockpit**。只安装独立服务版 `OlivaDiceWebUIStandalone`、解包源码或直接打开 HTML 都不能使用控制台。入口可能仍在，但页面会提示不可用。无需另开端口；不装 WebUI 也能独立使用 MCP。
+
+- **服务概览**：启停 Cockpit、修改监听 IP 和端口、核对实际监听端点。两版都可控制输出脱敏；Full 可管理真实写入、插件管理和底层访问，Lite 可控制真实账号读取。
+- **访问密钥**：不能查看现有密钥。确认重置后，旧密钥失效，新密钥只显示 **15 秒**。关闭弹窗或离开页面也会清除显示。请及时更新客户端；错过展示时可在宿主本地配置中查找。
+- **插件活动**：查看最近 256 条 Cockpit 活动，按来源、类别和结果筛选。只显示操作摘要，不含参数、IP、密钥或响应原文；加载器重启后清空。
+
+**请将宿主 WebUI 登录权限视为 Cockpit 管理权限。** 即使 MCP 已停用，已登录的管理者仍能修改有效配置、开启写入或重置密钥。插件加载信息不是签名，同进程插件之间没有隔离。一次性展示不能保护明文传输或清空剪贴板，请使用受保护的连接。详见[管理入口与安全边界](docs/configuration.md#webui-管理入口)。
 
 ## 客户端接入（Streamable HTTP）
 

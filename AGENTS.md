@@ -16,7 +16,7 @@ OlivOS 的 MCP 调试工具。以 OPK 插件形态运行在 OlivOS 插件加载�
 
 **增量源码核查（2026-12-12）**：按 §8.0 核实最新公开版为 **1.0.8-beta.1**，固定 commit [`0001a88bd884`](https://github.com/OlivOS-Team/OlivOS/tree/0001a88bd8843bfd0d569a1b28d8dbb87cfe2174)。本次按该源码核对 QQ 兼容门面、Markdown 图片尺寸、账号校验器、虚拟终端事件绑定与生命周期接缝；这不代表实机验收，历史台账的 `source` 不重标。
 
-**增量源码核查（2026-12-13）**：按 §8.0 核实最新公开版 **1.0.8-beta.7**，固定 commit [`f53a901f66e4`](https://github.com/OlivOS-Team/OlivOS/tree/f53a901f66e450bec1472772f51c1821734878bb)。核对 OPK 校验、初始化与调度、Milky 查询、回调日志和配置缓存；不代表实机验收，历史台账的 `source` 不重标。
+**增量源码核查（2026-12-13）**：按 §8.0 核实最新公开版 **1.0.8-beta.7**，固定 commit [`f53a901f66e4`](https://github.com/OlivOS-Team/OlivOS/tree/f53a901f66e450bec1472772f51c1821734878bb)。其中 Python 包与 `webUI/static/app.js` 按 Git blob 比对，核对 OPK 校验、初始化与调度、Milky 查询、回调日志、WebUI 插件页面消息桥和配置缓存；不代表实机验收，历史台账的 `source` 不重标。
 
 **发布版本约定**：Full / Lite 两个 OPK 与配套 skill 使用同一发布版本；`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。任何插件能力、工具 schema、权限或失败语义变更，必须在同一变更中同步 skill 的功能路由与使用指引（`skills/olivos-cockpit/`），并保持现有构建/测试中的版本一致性与 Lite 物理剔除校验。
 
@@ -26,7 +26,7 @@ OlivOS 的 MCP 调试工具。以 OPK 插件形态运行在 OlivOS 插件加载�
 - 兼容性以实测为准：只宣称已在指定 OlivOS 版本 / SVN 或 commit 上验证的结论；版本范围未验收前不声明最小支持版本。
 - 代码兼容性优先于美观；优先使用已核实的稳定 API，非稳定属性做能力探测，缺失能力保留工具并安全失败；对上游未来版本尽力兼容，不做无限承诺。
 - MCP 开发严格按规范标准实现，复用宿主框架现有组件，尽量减少额外依赖。
-- 本插件不依赖任何其他 OlivOS 插件；依赖边界见 §3.3。
+- 插件启动与 MCP 不依赖其他 OPK；仅可选 WebUI 页面要求检查官方接入版 OPK 加载记录（§3.2、§3.3）。
 - 权限开关最小化：新增工具或能力时，优先沿用与所需授权语义实质相同的既有权限开关，不默认增设子开关；确需新增开关时，说明该授权为何实质上不同于被复用的开关（如不可逆性、不同副作用面），禁止静默放宽任何既有权限的语义。
 - 交付形态：`OlivOSCockpit.opk` / `OlivOSCockpitLite.opk`，另有同版本 `olivos-cockpit-skill.zip`；发布归档文件名不带版本号。数量由静态注册表导出并由构建与测试核对。工具清单与行为细节见 registry 导出与 docs/reference.md；本文件不复述。
 
@@ -131,6 +131,8 @@ QQ 图片传输              上传 / 下载各 ≤ 512 KiB（Base64 ≤699052 �
 脱敏匹配工作预算         ≤ 67108864 字符单位（扫描计数，不是耗时保证）
 已知凭据快照             ≤ 500 账号、256 条非空唯一字符串
 凭据单条 / 总量          ≤ 4096 / 65536 字符，逐次快照、不缓存历史值
+WebUI 活动记录            ≤ 256 条、仅内存、仅本插件、非持久审计
+WebUI 新密钥展示          仅一次、15 秒；掩码展示不等于传输加密
 ```
 
 先做有界读与内容截断，再对待发送副本脱敏并序列化；最终响应超限时裁剪工具内容、标记截断并重新序列化，保留完整 JSON-RPC 信封，不能截断已编码的 JSON 字节。`cockpit_data` 在最终边界清洗完整有界源内容后，按完整响应预算分页其干净视图；不能安全确认记录边界时拒绝，不按裸字节独立脱敏。脱敏预算按单次清理遍历/凭据快照计，文本由同一份干净的结构化结果生成。会话只保存协商与到期处理所需的有限元数据，不保存请求或响应全文；数据续读无服务端页面缓存。
@@ -206,6 +208,8 @@ Lite 另一写入口      cockpit_terminal_input（虚拟终端输入）、cockp
                      与 cockpit_plugin_priority_update（严格限定自身 namespace），不受上述开关约束
 ```
 
+**WebUI 管理入口（独立于 MCP）**：宿主已认证 WebUI 的插件页面可打开 Cockpit 管理页，另加同一加载器已加载官方接入版 OPK `OlivaDiceWebUI` 的条件；解包源码、`OlivaDiceWebUIStandalone` 不满足，登记与 OPK 元数据不证明签名。条件不满足时页面声明可能存在，但只显示不可用，不读取配置、活动或密钥。已认证管理者可在有效稳定配置上修改 `enabled`、监听地址/端口、脱敏与当前档位权限（Full 写/插件管理/底层，或 Lite 真实读），即使 MCP `enabled: false` 也可用；不能切换档位、不能开启另一档开关、不能读回既有 key。写入经 manager 白名单原子修改并由配置监督稳定发布，不提供外部并发 CAS，报错/断线不自动重试；key 只能经确认后重置，新 key 仅展示一次 15 秒，旧 key 立即失效。
+
 发送（含受限 QQ 富文本）、QQ 单成员管理/逐条审批、重载、插件配置/配置文件更新、账号存档更新与插件优先级覆盖更新绑定 `real_account_write`；插件安装与插件删除共用同一独立开关 `permissions.full.real_account_write.plugin_manage`（缺省 `false`；v2 的 `plugin_install` / `plugin_delete` 与平铺 `full_plugin_install` / `full_plugin_delete` 按迁移说明合并，单侧开启迁移为关闭并记安全警告），不与底层开关合并。插件优先级覆盖不新增独立开关：Full 直接使用既有 `permissions.full.real_account_write.enabled` 且接受任一已加载 namespace；Lite 是第三个窄写入口，无额外开关与真实读要求，严格限定自身 `OlivOSCockpit`。`cockpit_proc_get` 与 `cockpit_intercept_rules` 绑定 `low_level_access`，同时要求 Full 写与底层开关。敏感 handler 内与提交前均复核权限/请求代次，不将 `readOnlyHint` 当授权。`cockpit_terminal_input` 不使用真实写开关。虚拟终端不是沙箱：被触发插件仍可能写真实文件/数据库、访问网络或产生其他副作用。两版共用 `cockpit_release_info`（只读发行查询）和 `cockpit_self_update`（显式 `confirm: true`，只有明确指定不同的 `target_profile` 才允许跨档）；连接、查询和生命周期回调不触发更新。
 
 控制目录、`privacy.denied_paths`、OlivOS 运行数据范围之外的路径及宿主源码写入属于最高禁令。普通文件读取限于日志、插件包元数据与其他插件数据 namespace；Full 文件更新另限已有非执行文本配置，账号存档另从磁盘启动配置解析。宿主源码与本插件控制数据始终不可写；普通文件工具也不写插件包。Full 专用的两个窄例外是 `cockpit_plugin_install`（安装新包或替换**同 namespace** 的现有包）和 `cockpit_plugin_delete`（删除顶层 OPK，可选清理 `数据根/<清单 namespace>`）。均拒绝路径外目标、控制数据与 Cockpit 自身包。Full 的第三个窄例外是 `cockpit_plugin_priority_update` 与删除的 opt-in 覆盖清理（`reset_priority: true`）：只写宿主运行目录下 `conf/plugin_priority.json` 的单目标覆盖（原生 `version: 1, plugins: {...}` 文档），无客户端路径，读兼容旧式裸整数；损坏或未知版本拒绝，不整文档覆盖，仅在真正缺失时首次创建。两版的 `cockpit_self_update` 是仅写自身现有 OPK 的独立窄例外，固定 GitHub 仓库、目标档位附件和宿主包根，保留唯一现有 OPK 文件名，不接受上传字节或客户端路径；只在已验证落盘、完整回执且授权仍有效后尝试重载。数据根与插件包根只来自受信任宿主上下文，MCP 请求不能扩根。写入格式、提交后核验与运行生效边界见 [受限写入与入站规则](docs/reference.md#4-受限写入与入站规则)。
@@ -236,6 +240,8 @@ Lite 另一写入口      cockpit_terminal_input（虚拟终端输入）、cockp
 ```
 
 插件在 `init_after` 里起配置监督线程；配置首次有效后，由同一个监督线程启动服务线程。线程均为 daemon，随加载器进程退出，不单独增加停服机制。加载器重启会结束本服务，重载范围见 §3.2，客户端恢复规则见 §3.4。
+
+可选 WebUI 管理页复用 OlivOS 宿主的已认证 WebUI 插件页面消息桥，由浏览器打开同一加载器中的本插件页面；它不是独立进程、独立 HTTP 服务或 MCP 工具，条件与边界见 §3.2。
 
 生命周期闭合要求：
 
@@ -375,6 +381,26 @@ namespace 只允许单个目录名；拒绝绝对路径、"."、".."、路径分
 属性读取             白名单路径（cockpit_proc_get）
 ```
 
+**WebUI 管理页（可选，非 MCP）** — 只经 OlivOS 宿主已认证 WebUI 的插件页面/消息桥提供，与 MCP、插件加载及静态工具表独立：
+
+```
+条件         宿主 WebUI 消息桥可用 ∧ 同一加载器已加载官方接入版 OPK OlivaDiceWebUI
+             解包源码、OlivaDiceWebUIStandalone 不满足；登记/元数据不证明签名
+失败         页面声明可能仍被投影，但只显示不可用，不读取配置、活动或密钥
+授权         已认证 WebUI 管理者独立于 MCP enabled；有效稳定配置可改 enabled、
+             监听地址/端口、脱敏、当前档 Full 写/插件管理/底层或 Lite 真实读；
+             不跨档、不能开启另一档开关、不能读回既有 api_key
+写入         manager 白名单原子修改 → 监督两次稳定读取后发布；无外部并发 CAS，
+             报错或断线不自动重试；不新增配置字段
+密钥         确认后重置，旧 key 立即失效；新 key 仅一次展示 15 秒，临时随机掩码
+             与 XOR 拆分独立请求/回包避免明文进入宿主缓存；不等于加密传输，
+             不能清除剪贴板、抓包或宿主缓存副本，丢失回执从本地配置找回
+活动         最近 256 条仅内存、仅本插件；客户端动作/WebUI 更改/本地配置/自动；
+             不含参数、IP、key、响应原文；随加载器重启清空，不是持久审计
+安全         无 TLS；非回环监听明文暴露 key 与数据；宿主校验 WebUI 会话；
+             同加载器插件不是隔离边界，不得把同进程或元数据当互信/签名
+```
+
 OlivOS 框架已有接口覆盖所需语义时直接复用，不另写同功能实现。`Proc.get_plugin_list()` 只提供已加载插件的 namespace，不能替代已安装 OPK 的元数据、历史日志或任意插件文件读取；这些未被接口覆盖的内容仍按文件层约束有界读取。
 
 `cockpit_raw_events` 只包装当前 `Proc` 实例的 `run_plugin`：先复制已核实字段，再恰好调用原方法一次；观察失败不会改变宿主调用结果，也不消费队列、不改 Event、不建线程。无法用当前账号字典唯一确认归属的事件直接丢弃；持有账号字典超过 500 项按专门 `bot_limit` 原因丢弃。
@@ -410,7 +436,7 @@ OlivOS 框架已有接口覆盖所需语义时直接复用，不另写同功能�
 编码      JSON（不实现 SSE）
 ```
 
-**插件独立性是硬约束。** 运行依赖仅限 OlivOS 框架本身、标准库及宿主发行环境本身提供的 `aiohttp`。各工具不得导入或调用其他 OPK 的模块、API 或辅助服务，不能依靠其他插件的加载顺序、初始化副作用或其捆绑的依赖；插件清单也不得声明其他 OPK 为必需依赖。其他插件仅作为调试对象，不是实现依赖；经宿主 API 查询或重载它们不构成对其代码的依赖。其缺失、禁用或卸载不得影响 Cockpit 启动及静态工具注册；目标不存在时只返回对应的结构化结果或错误。本项目也不依赖 OlivOS-Docker 或任何容器入口脚本。
+**插件独立性是硬约束。** 运行依赖仅限 OlivOS 框架本身、标准库及宿主发行环境本身提供的 `aiohttp`。各工具不得导入或调用其他 OPK 的模块、API 或辅助服务，不能依靠其他插件的加载顺序、初始化副作用或其捆绑的依赖；插件清单也不得声明其他 OPK 为必需依赖。其他插件可作为调试对象或 WebUI 入口的加载条件，不是代码依赖；经宿主 API 查询或重载它们不构成对其代码的依赖。其缺失、禁用或卸载不得影响 Cockpit 启动及静态工具注册；目标不存在时只返回对应的结构化结果或错误。本项目也不依赖 OlivOS-Docker 或任何容器入口脚本。
 
 **不引入官方 SDK。** 官方 `mcp` 2.3.0 会带入一批额外强依赖，与插件"挂上即用"的目标冲突。不新增依赖，源码与二进制发行版均须独立核验依赖可用性；缺少 `aiohttp` 时仅禁用 Cockpit 服务并记录安全错误，不自动安装依赖，也不借助其他插件补齐。
 
@@ -476,7 +502,7 @@ SSE / MRTR            调试场景无需求，纯 POST 足够
 OAuth / JWT           单 key + 可配置监听地址，不提供多用户认证
 resources / prompts   无需求
 sampling / elicitation 无需求
-WebUI 页面            AI 不需要浏览器
+独立 WebUI 服务       不另设 HTTP、不接管登录；仅允许 §3.2 的宿主插件页
 HTTP+SSE 传输         仅在 Streamable HTTP 上支持两代版本
 TLS 终止              本项目不做；需要时由外部反向代理承担
 ```
@@ -485,7 +511,7 @@ TLS 终止              本项目不做；需要时由外部反向代理承担
 
 ## 4. 工具集契约
 
-开发诊断的新增边界：包目录可只读递归发现和用 `package_path` 精确取清单，安装／删除仍限定顶层；加载登记不等于 `init` 健康；仅匹配运行记录的 `schedule_init_failed is True` 可判初始化失败，否则未知。路由、菜单与 WebUI 只解释声明。配置读取仅查有界原生缓存标量，不用无界数据库读取或 pickle；能力预检不发网络请求。终端测试证据仅为自身提交的加载器进出，逐插件异常与输出归属未安全绑定，不猜测；原生调度只读投影已注册任务与运行状态，沿用真实读权限，不触发任务或写时区，缺能力安全失败。日志检索必须完整源先清洗再选片，游标绑定修订、配置与清洗上下文。service 状态只报自身有界计数；随机 operation_id 只关联结果／响应／after_send 阶段，不证明送达或运行生效。行为说明与调用路由分别以 reference 和 skill 为准。
+开发诊断的新增边界：包目录可只读递归发现和用 `package_path` 精确取清单，安装／删除仍限定顶层；加载登记不等于 `init` 健康；仅匹配运行记录的 `schedule_init_failed is True` 可判初始化失败，否则未知。插件声明的路由、菜单与 WebUI 资源只解释声明；Cockpit 自己的可选管理页见 §3.2，不是工具。配置读取仅查有界原生缓存标量，不用无界数据库读取或 pickle；能力预检不发网络请求。终端测试证据仅为自身提交的加载器进出，逐插件异常与输出归属未安全绑定，不猜测；原生调度只读投影已注册任务与运行状态，沿用真实读权限，不触发任务或写时区，缺能力安全失败。日志检索必须完整源先清洗再选片，游标绑定修订、配置与清洗上下文。service 状态只报自身有界计数；随机 operation_id 只关联结果／响应／after_send 阶段，不证明送达或运行生效。行为说明与调用路由分别以 reference 和 skill 为准。
 
 完整工具清单、参数与权限元数据以 `OlivOSCockpit/registry.py`（Full）/ `profiles/lite_registry.py`（Lite）导出和 `tools/list` 静态 schema 为准；逐工具行为细节见 docs/reference.md。要点：
 
@@ -559,6 +585,8 @@ https://github.com/OlivOS-Team/OlivOSDoc
 - infoAPI 版本与路径常量：`OlivOS/core/info/infoAPI.py`（`OlivOS_plugin_data_path='./plugin/data'`，`OlivOS_SVN=300` / `OlivOS_SVN_Compatible=190`）
 - 插件路径与默认布局：`OlivOS/core/core/pluginAPI.py`
 - 日志默认路径：`OlivOS/core/core/diagnoseAPI.py`（`./logfile/`）
+- WebUI 插件页面与消息桥：`OlivOS/webUI/static/app.js`（iframe、`olivos:plugin_event` / `plugin_reply` / `plugin_auth_required`）、`OlivOS/webUI/pageAPI.py`（插件页声明与静态资源）
+- 可选管理页还要求加载器内加载官方接入版 OPK `OlivaDiceWebUI`；它不在 OlivOS 仓库内，独立服务版 `OlivaDiceWebUIStandalone` 不是同一条件
 - 接口台账：仓库根目录 `interfaces.json`（docs/reference.md §1）
 
 插件开发需对照上游 `docs/DevPlugin/`（template/event/api/message/webui）。
@@ -597,6 +625,8 @@ C 扩展死循环占满 GIL            → 加载器进程卡死
 协议侧风险：现代时代仍在演进，客户端实现可能超前或滞后于规范文本。分派必须依赖判据而非版本号，也不能假定客户端会主动调用 `server/discover`。
 
 配置侧风险：配置文件是可编辑的本地状态，写错端口/地址会让服务停止监听；改为非回环地址会以明文 HTTP 暴露 key 与数据；关闭脱敏会返回未清理的应用值，未知业务秘密仍无法识别。
+
+WebUI 侧风险：管理页的信任来自宿主已认证 WebUI 会话与已加载的 `OlivaDiceWebUI`，不验证 OPK 签名；同一加载器内插件不是隔离边界。页面同等暴露敏感配置能力；非回环监听仍为明文 HTTP。一次性 key 展示无法清除剪贴板、抓包或宿主缓存副本，丢失回执需从本地配置找回。
 
 ---
 
@@ -681,6 +711,14 @@ Cockpit 自更新 两代连接元数据公开档位；cockpit_status 区分 Cock
                插件删除需要 permissions.full.real_account_write.enabled + permissions.full.real_account_write.plugin_manage 同时开启；Lite 无实现
                Lite 真实账号读默认关闭，开启 permissions.lite.real_account_read 后才可读
                cockpit_terminal_input 在 Lite 可用；虚拟终端非沙箱已文档化
+WebUI 管理页   条件为宿主已认证 WebUI 消息桥 ∧ 同一加载器官方接入版 OlivaDiceWebUI；
+               解包源码、Standalone 或替身只显示不可用且不读取配置、活动、密钥
+               MCP enabled=false 时仍可管理有效稳定配置；不能跨档、不能读回既有 key
+               写入经 manager 白名单原子修改并稳定发布；无外部 CAS，报错/断线不自动重试
+               新 key 仅一次展示 15 秒、旧 key 失效；明文不入宿主缓存回包，但不等于加密传输
+               活动仅本插件最近 256 条内存记录；无参数/IP/key/响应原文，不是持久审计
+               不新增工具数、不改变 MCP/加载/工具表独立性；无 TLS 与非回环风险已披露
+               宿主校验 WebUI 会话；同加载器插件非隔离，OPK 元数据不证明签名
 终端账号       运行期与 init 期对宿主账号字典零增删；无合格账号明确停用并可操作
                用户预置账号（任意 ID）被发现并复用；多个按 hash 确定性选择
                扫描超限、选择失效有界重选（≤2×500 项）；status 失效写回并可自愈
@@ -771,6 +809,8 @@ gh api "repos/OlivOS-Team/OlivOS/commits/$upstream_tag" --jq '{sha, html_url}'
 改协议              protocol.py 纯值层 → service.py 分派/边界 → test_protocol / test_service
                     → 两时代回归 + AGENTS §3.4 与 reference 同步
 改生命周期          main.py → config.py → service.py → test_entry / test_config_service / test_service_core
+改 WebUI 管理页     宿主消息桥/条件探测 → 页面资源与活动缓存 → manager 白名单写入
+                    → 定点测试 → reference + configuration + README + skill 使用指引
 ```
 
 ### 8.2 本地定点检查与 CI 全量

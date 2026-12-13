@@ -16,7 +16,7 @@ import string
 import threading
 from dataclasses import dataclass, field, replace
 
-from . import fs
+from . import activity, fs
 from .contracts import MODE_FULL, MODE_LITE, check_json_budget
 
 CONFIG_NAME = 'config.json'
@@ -82,6 +82,19 @@ _CONFIG_LAYOUT = {
             'plugin_manage': 'full_plugin_manage',
         }},
     },
+}
+
+# WebUI 单次只接受一个开关、一组监听端点或密钥重置；字段名与 Snapshot 同名。
+WEBUI_SWITCHES_FULL = frozenset((
+    'enabled', 'redaction_enabled',
+    'full_real_account_write', 'full_low_level_access', 'full_plugin_manage',
+))
+WEBUI_SWITCHES_LITE = frozenset(('enabled', 'redaction_enabled', 'lite_real_account_read'))
+WEBUI_ENDPOINT_KEYS = frozenset(('listen_host', 'listen_port'))
+# 子开关开启时总控必须已开启；这里只校验目标值，不改写总控。
+WEBUI_MASTER_SWITCHES = {
+    'full_low_level_access': 'full_real_account_write',
+    'full_plugin_manage': 'full_real_account_write',
 }
 
 
@@ -294,6 +307,82 @@ def _new_api_key():
         except ConfigError:
             pass
     raise ConfigError('api_key could not be generated', 'key_generation_failed')
+
+
+def _webui_allowed(target, mode, values):
+    """按档位与总控复核规范化目标；参数在入队和提交前各校验一次。"""
+    if mode not in (MODE_FULL, MODE_LITE):
+        return False
+    if target[0] == 'switch':
+        name, value = target[1], target[2]
+        allowed = WEBUI_SWITCHES_LITE if mode == MODE_LITE else WEBUI_SWITCHES_FULL
+        if name not in allowed:
+            return False
+        master = WEBUI_MASTER_SWITCHES.get(name)
+        if master and value:
+            return (values[master] if type(values) is dict else getattr(values, master)) is True
+        return True
+    return target[0] in ('endpoint', 'reset_key')
+
+
+def _webui_target(changes, mode, values):
+    """规范化 WebUI 目标；非法形状、档位或总控状态返回 None，不做 I/O。"""
+    if mode not in (MODE_FULL, MODE_LITE) or type(changes) is not dict or not 1 <= len(changes) <= 2:
+        return None
+    keys = set(changes)
+    if keys == {'reset_key'}:
+        # 只有独立的密钥重置操作可携带 reset_key；update 混入该项按非法形状拒绝。
+        return ('reset_key',) if changes['reset_key'] is True else None
+    if keys == WEBUI_ENDPOINT_KEYS:
+        try:
+            host = _host(changes['listen_host'])
+            port = _port(changes['listen_port'])
+        except ConfigError:
+            return None
+        # 文件配置可保留原生 IPv6 zone ID；WebUI 提交不允许 '%'（避免作用域注入）。
+        return None if '%' in host else ('endpoint', host, port)
+    if len(changes) == 1:
+        name, value = next(iter(changes.items()))
+        if type(value) is not bool:
+            return None
+        target = ('switch', name, value)
+        return target if _webui_allowed(target, mode, values) else None
+    return None
+
+
+def _webui_guard(request):
+    """提交前复核 owner/官方 OPK；guard 不得调用 manager.snapshot。异常按拒绝处理。"""
+    try:
+        return bool(request['guard']())
+    except BaseException:
+        return False
+
+
+def _webui_noop(target, snapshot):
+    if target[0] == 'switch':
+        return getattr(snapshot, target[1]) == target[2]
+    if target[0] == 'endpoint':
+        return (snapshot.listen_host == target[1] and snapshot.listen_port == target[2])
+    return False
+
+
+def _apply_webui_target(data, target):
+    """只改目标字段；server 组缺失时创建，其他组与两档字段原样保留。"""
+    if target[0] == 'switch':
+        # 复用 v3 布局，只合入目标叶子，保留用户省略的其他字段。
+        patch = _nest_config({target[1]: target[2]})
+        while True:
+            name, value = next(iter(patch.items()))
+            if type(value) is not dict:
+                data[name] = value
+                return
+            data, patch = data.setdefault(name, {}), value
+    server = data.setdefault('server', {})
+    if target[0] == 'endpoint':
+        server['listen_host'] = target[1]
+        server['listen_port'] = target[2]
+    else:
+        server['api_key'] = _new_api_key()
 
 
 def _flatten_config(data, layout, label):
@@ -619,6 +708,11 @@ class ConfigManager:
         self._published_key = (False, NOT_LOADED, None)
         # 至多一个服务启动端口写回请求；由监督线程执行 I/O 并确认发布。
         self._write_request = None
+        # 至多一个 WebUI 写入请求；与端口写回分开排队，仍由同一监督线程执行。
+        self._webui_request = None
+        # 本插件自动迁移/补写产生的指纹；下次稳定发布归因给 system。
+        self._system_fingerprint = None
+        self.activity = activity.Activity(mode)
 
     def prepare(self):
         """初始化阶段只记录默认快照，不做 I/O。"""
@@ -675,6 +769,36 @@ class ConfigManager:
             }
         return future
 
+    def request_webui(self, changes, generation, guard):
+        """排队一次 WebUI 配置写入；返回一次性 Future，或 None。
+
+        只接受已稳定发布的有效快照（enabled 可为 false），并与入队代次一致。
+        每次至多一个待写请求；任何 I/O、校验与最终发布都在监督线程内完成。
+        Future 成功时为稳定发布的新 Snapshot，失败或停止为 None。
+        """
+        if type(generation) is not int or not callable(guard):
+            return None
+        future = concurrent.futures.Future()
+        with self._lock:
+            if self._stop.is_set() or self._webui_request is not None:
+                return None
+            current = self._snapshot
+            if not current.valid or current.generation != generation:
+                return None
+            target = _webui_target(changes, self.mode, current)
+            if target is None:
+                return None
+            self._webui_request = {
+                'target': target,
+                'generation': generation,
+                'expected': current.fingerprint,
+                'guard': guard,
+                'future': future,
+                'state': 'pending',
+                'fingerprint': None,
+            }
+        return future
+
     def stop(self):
         """非阻塞撤权并停止：清 pending、快照失效且无 key、递增 generation。
 
@@ -690,8 +814,12 @@ class ConfigManager:
             self._published_key = (False, STOPPED, None)
             request = self._write_request
             self._write_request = None
+            webui = self._webui_request
+            self._webui_request = None
         if request is not None:
             self._resolve(request, False)
+        if webui is not None:
+            self._resolve_webui(webui, None)
 
     def refresh(self):
         """在调用线程执行一次有界轮询；监督线程也使用它。"""
@@ -723,6 +851,7 @@ class ConfigManager:
         while not self._stop.is_set():
             run(self.refresh, 'config.poll_failed: Unexpected error while polling control files.')
             run(self._process_write_request, 'config.writeback_failed: Unexpected error while processing port write-back.')
+            run(self._process_webui_request, 'config.webui_failed: Unexpected error while processing a WebUI update.')
             tick = self._tick_cb
             if tick is not None and not self._stop.is_set():
                 run(tick, 'config.tick_failed: Unexpected error in the supervision callback.')
@@ -749,7 +878,7 @@ class ConfigManager:
         except BaseException:
             pass
 
-    def _commit_locked(self, snapshot):
+    def _commit_locked(self, snapshot, source='file'):
         if self._stop.is_set():
             # 已停止：迟到轮询不得重新发布或恢复授权；stop 自身更新在加锁内直接写入。
             return None
@@ -760,7 +889,29 @@ class ConfigManager:
         snapshot = replace(snapshot, generation=self._generation)
         self._snapshot = snapshot
         self._published_key = key
+        self._record_activity(snapshot, source)
         return snapshot
+
+    def _record_activity(self, snapshot, source):
+        """活动归因只接收已发布快照；验证中与异常不得打断配置监督。"""
+        if snapshot is None or snapshot.error == VERIFYING:
+            return
+        try:
+            self.activity.config(snapshot, source)
+        except BaseException:
+            pass
+
+    def _observation_source(self, fingerprint):
+        """在 _observe 的锁内判定本次稳定发布的来源。"""
+        request = self._webui_request
+        if (request is not None and request['state'] == 'written'
+                and request['fingerprint'] == fingerprint):
+            return 'web'
+        request = self._write_request
+        if (request is not None and request['state'] == 'written'
+                and request['fingerprint'] == fingerprint):
+            return 'system'
+        return 'system' if self._system_fingerprint == fingerprint else 'file'
 
     def _fail(self, message, category, *, rewrite_fingerprint=None):
         with self._lock:
@@ -790,7 +941,8 @@ class ConfigManager:
                     # 仅在两次稳定读取后重写旧格式或补写 key/enabled，且不先授权。
                     return True
                 published = self._commit_locked(
-                    Snapshot(valid=True, error=None, fingerprint=fingerprint, **values))
+                    Snapshot(valid=True, error=None, fingerprint=fingerprint, **values),
+                    source=self._observation_source(fingerprint))
             else:
                 self._rewrite_retry_in = 0
                 self._pending = fingerprint
@@ -900,6 +1052,122 @@ class ConfigManager:
             return
         self._finish_write(request, False)
 
+    def _process_webui_request(self):
+        """监督线程的 WebUI 写入接缝：先 refresh 观测，再处理至多一个请求。"""
+        with self._lock:
+            request = self._webui_request
+            if request is None:
+                return
+            if request['future'].done():
+                self._webui_request = None
+                return
+            state = request['state']
+            snapshot = self._snapshot
+        if self._stop.is_set():
+            self._finish_webui(request, None)
+            return
+        try:
+            if state == 'pending':
+                self._apply_webui(request, snapshot)
+            else:
+                self._confirm_webui(request, snapshot)
+        except BaseException:
+            self._finish_webui(request, None)
+
+    def _apply_webui(self, request, snapshot):
+        """提交前复核代次/指纹/档位/总控与 guard；只改目标字段。"""
+        target = request['target']
+        if (not snapshot.valid or snapshot.generation != request['generation']
+                or snapshot.fingerprint != request['expected']):
+            self._finish_webui(request, None)
+            return
+        if _webui_noop(target, snapshot):
+            self._finish_webui(request, snapshot if _webui_guard(request) else None)
+            return
+        try:
+            dir_fd = self._control_fd(create=False)
+        except ConfigError:
+            self._finish_webui(request, None)
+            return
+        try:
+            config_file = _read_file(dir_fd, CONFIG_NAME)
+            redaction_file = _read_file(dir_fd, REDACTION_NAME)
+            current = _fingerprint(((CONFIG_NAME, *config_file), (REDACTION_NAME, *redaction_file)))
+            if current != request['expected']:
+                self._finish_webui(request, None)
+                return
+            data = _config_document(config_file[0])
+            if not _webui_allowed(target, self.mode, _config_values(data)):
+                # 入队后总控或其他字段可能已被本地编辑改动，按目标状态重验。
+                self._finish_webui(request, None)
+                return
+            _apply_webui_target(data, target)
+            encoded = _encode_config(data)
+            identity = _replace_file(
+                dir_fd, CONFIG_NAME, encoded, config_file[1],
+                lambda: (_webui_guard(request) and not request['future'].done()
+                         and self._current_pair(dir_fd, config_file, redaction_file)))
+            if identity is None:
+                self._finish_webui(request, None)
+                return
+            fingerprint = _fingerprint(
+                ((CONFIG_NAME, encoded, identity), (REDACTION_NAME, *redaction_file)))
+            with self._lock:
+                if self._webui_request is not request or request['future'].done():
+                    return
+                request['state'] = 'written'
+                request['fingerprint'] = fingerprint
+            # 替换已核验，立即触发首次观测撤权，不让旧密钥继续有效一整个轮询周期。
+            self.refresh()
+        except ConfigError:
+            self._finish_webui(request, None)
+        finally:
+            try:
+                fs.close(dir_fd)
+            except OSError:
+                pass
+
+    def _confirm_webui(self, request, snapshot):
+        if self._stop.is_set():
+            self._finish_webui(request, None)
+            return
+        if snapshot.valid and snapshot.fingerprint == request['fingerprint']:
+            # 预期指纹绑定本次编码的完整内容和替换后的文件身份；再核验两份文件，
+            # 不把其他写入者的密钥当作本次结果，也不在请求槽缓存密钥或文档。
+            dir_fd = self._control_fd(create=False)
+            try:
+                current = _fingerprint(((CONFIG_NAME, *_read_file(dir_fd, CONFIG_NAME)),
+                                        (REDACTION_NAME, *_read_file(dir_fd, REDACTION_NAME))))
+            finally:
+                fs.close(dir_fd)
+            if current != request['fingerprint'] or not _webui_guard(request):
+                self._finish_webui(request, None)
+                return
+            self._finish_webui(request, snapshot)
+            return
+        if (not snapshot.valid and snapshot.error == VERIFYING
+                and snapshot.fingerprint == request['fingerprint']):
+            # 第一次观测已撤权；等待第二次一致观测。
+            return
+        self._finish_webui(request, None)
+
+    def _finish_webui(self, request, result):
+        with self._lock:
+            if self._webui_request is request:
+                self._webui_request = None
+        # Future 回调在锁外执行，不得让等待方持有或等待监督器锁。
+        self._resolve_webui(request, result)
+
+    def _resolve_webui(self, request, result):
+        future = request.get('future') if type(request) is dict else None
+        if future is None:
+            return
+        try:
+            if not future.done():
+                future.set_result(result)
+        except BaseException:
+            pass
+
     def _control_fd(self, create):
         try:
             root_fd = fs.open_root(self.data_root)
@@ -987,6 +1255,12 @@ class ConfigManager:
                 except ConfigError as exc:
                     self._fail(str(exc), exc.category, rewrite_fingerprint=fingerprint)
                     return
+                if identity is not None and not self._stop.is_set():
+                    # 自动迁移/补写：下一次稳定发布归因给 system，而不是本地 file。
+                    with self._lock:
+                        if not self._stop.is_set():
+                            self._system_fingerprint = _fingerprint(
+                                ((CONFIG_NAME, encoded, identity), (REDACTION_NAME, *redaction_file)))
                 if identity is not None and not self._stop.is_set() and legacy:
                     self._log('config.migrated: Upgraded config.json to version 3.', 2)
                     if reduced:

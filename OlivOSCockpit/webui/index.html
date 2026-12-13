@@ -1,0 +1,1519 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OlivOS Cockpit</title>
+<style>
+:root {
+  --accent: #00a0e9;
+  --radius: 6px;
+
+  --bg: #f4f7fb;
+  --bg-glow: color-mix(in srgb, var(--accent) 12%, transparent);
+  --card: #ffffff;
+  --bar: #f7f9fb;
+  --fg: #172b40;
+  --muted: #516479;
+  --faint: #617285;
+  --border: #dfe5eb;
+  --border-strong: #cbd5dd;
+  --accent-ink: color-mix(in srgb,var(--accent) 64%,#00324e);
+  --accent-soft: color-mix(in srgb, var(--accent) 9%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 28%, transparent);
+  --ok: #2b7a52;
+  --ok-bg: #e9f5ee;
+  --warn: #9a6109;
+  --warn-bg: #fdf3e0;
+  --danger: #b02a33;
+  --danger-bg: #fbeaec;
+  --shadow: 0 2px 5px #25405f06,0 4px 12px #25405f03;
+  --shadow-lg: 0 28px 70px rgba(10, 18, 26, 0.3);
+  --font: "Inter", "SF Pro Text", "Segoe UI", "Noto Sans SC", "PingFang SC", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --ring: 0 0 0 3px var(--accent-line);
+  --gap: 20px;
+  --pad: 24px;
+  --line: calc(var(--radius) + 6px);
+}
+
+html[data-theme="dark"] {
+  --bg: #14171a;
+  --bg-glow: color-mix(in srgb, var(--accent) 14%, transparent);
+  --card: #1d2125;
+  --bar: #22272b;
+  --fg: #e7ecef;
+  --muted: #9aa6b1;
+  --faint: #74808b;
+  --border: #30363c;
+  --border-strong: #3d454d;
+  --accent-ink: #7fd4ff;
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 42%, transparent);
+  --ok: #79c99c;
+  --ok-bg: #173326;
+  --warn: #e2b05e;
+  --warn-bg: #362a15;
+  --danger: #ef8b93;
+  --danger-bg: #3b2025;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 10px 28px rgba(0, 0, 0, 0.28);
+  --shadow-lg: 0 30px 80px rgba(0, 0, 0, 0.6);
+  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+html[data-theme=dark]{color-scheme:dark;--faint:#acbac9}
+
+* {box-sizing:border-box}
+[hidden]{display:none!important}
+body,h1,h2,p{margin:0}
+body{background:var(--bg);color:var(--fg);font:14px/1.55 var(--font);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button, a, .switch, label[for]{cursor:pointer}
+button{padding:0;border:0;background:none}
+button:disabled{cursor:not-allowed;opacity:.56}
+a{color:var(--accent-ink);text-decoration:none}
+code,time{font:13px/1.6 var(--mono)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.ico{width:18px;height:18px;flex:none;vertical-align:middle}
+.ico--sm{width:15px;height:15px}
+.ico-slot{display:inline-flex;align-items:center;flex:none}
+.topbar,.brand,.topnav,.tools,.tools>span,.topnav a,.page-head,.sync,h1,h2,.hero,.master,.hero-line,.endpoint,.panel-head,.panel-head>span,.setting,.actions,.key-line,.mask,.actual,.dialog-heading,.timer>div,.key-reveal,.btn,.notice{display:flex;align-items:center;gap:10px}
+.topbar{position:sticky;z-index:5;top:0;background:var(--card);border-bottom:1px solid var(--border);padding:0 clamp(22px,4.2vw,86px);gap:clamp(24px,4.5vw,90px);min-height:68px}
+.brand{font-size:18px;font-weight:710;letter-spacing:-.6px;white-space:nowrap}
+.brand svg{width:34px;height:34px}
+.topnav{gap:24px}
+.topnav a{height:67px;color:var(--muted);position:relative;font-weight:520;padding:0 4px;gap:8px;white-space:nowrap}
+.topnav a[aria-current],.topnav a:hover,.panel-head a:hover{color:var(--accent-ink)}
+.topnav a[aria-current]{font-weight:650}
+.topnav a[aria-current]::after{content:'';position:absolute;inset:auto 0 -1px;height:3px;background:var(--accent);border-radius:3px 3px 0 0}
+.tools{margin-left:auto;gap:20px;color:var(--muted);white-space:nowrap;font-size:13px}
+.tools>span{gap:6px}.tools>span svg{color:var(--ok)}
+.icon-btn{display:inline-grid;place-items:center;width:34px;height:34px;color:var(--muted);border-radius:var(--radius);border:1px solid var(--border);background:var(--card);flex:none}
+.icon-btn:hover,.btn:not(:disabled):hover{background:var(--accent-soft);color:var(--accent-ink)}
+.content{max-width:1244px;margin:auto;padding:28px 32px 36px}
+.page-head,.panel-head,.actual,.setting,.timer>div{justify-content:space-between}
+.page-head,.hero{margin-bottom:var(--gap)}
+h1{font-weight:700;letter-spacing:-.5px;font-size:26px;gap:12px}
+.edition{letter-spacing:0;font:600 13px/23px var(--font);color:var(--accent-ink);background:var(--accent-soft);border:1px solid var(--accent-line);border-radius:5px;padding:0 9px}
+.sync{color:var(--faint);font-size:13px;gap:12px}
+.sync .ico{width:16px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--line);box-shadow:var(--shadow);min-width:0;scroll-margin-top:90px}
+.card:focus{outline:none}
+.hero{position:relative;isolation:isolate;overflow:hidden;padding:24px 30px;gap:22px;min-height:137px;background:linear-gradient(104deg,var(--card) 30%,color-mix(in srgb,var(--card),var(--accent) 8%));border-color:var(--accent-line)}
+.hero:before{content:'';position:absolute;inset:0;z-index:-1;background:radial-gradient(circle at center,var(--accent-line) 1px,transparent 1.15px) center/13px 13px;mask-image:linear-gradient(90deg,transparent 34%,black 66%,transparent 86%);opacity:.7}
+.radar{flex:none;display:grid;place-items:center;width:82px;color:var(--accent);border-radius:50%;background:var(--accent-soft)}
+.radar svg{width:100%}
+.hero h2{font-size:20px}.hero-line{gap:14px}
+.pill{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:620;color:var(--ok);background:var(--ok-bg);padding:3px 10px;border-radius:20px}
+.pill::before{content:'';width:7px;height:7px;background:currentColor;border-radius:50%}
+.pill--warn{color:var(--warn);background:var(--warn-bg)}
+.pill--muted{color:var(--muted);background:var(--bar)}
+.off{background:var(--card);border-color:var(--border)}.off .radar,.off .pill{color:var(--muted);background:var(--bar)}
+.endpoint{margin-top:7px;color:var(--muted);overflow-wrap:anywhere}.endpoint code{font-size:15px}.endpoint .icon-btn{width:27px;height:27px;background:transparent;border:0;color:var(--accent-ink)}.endpoint .ico{width:16px}
+.master{margin-left:auto;font-weight:600;gap:16px;white-space:nowrap}
+.switch{display:inline-block;flex:none;position:relative;width:40px;height:23px;vertical-align:middle}
+.switch input{position:absolute;opacity:0;inset:0;margin:0;width:100%;height:100%;cursor:pointer;z-index:1}
+.switch span{display:block;background:#92a4b7;border-radius:30px;height:100%;padding:3px;transition:background .15s}
+.switch span:before{content:'';display:block;border-radius:50%;width:17px;height:17px;background:white;box-shadow:0 1px 4px #20354630;transition:transform .15s}
+.switch input:checked+span{background:var(--accent)}.switch input:checked+span:before{transform:translateX(17px)}
+.switch input:focus-visible+span{outline:3px solid var(--accent);outline-offset:3px}
+.switch input:disabled{cursor:not-allowed}.switch input:disabled+span{opacity:.38}
+.master .switch{width:50px;height:28px}.master .switch span:before{width:22px;height:22px}.master .switch input:checked+span:before{transform:translateX(22px)}
+.columns{display:grid;grid-template-columns:1.16fr 1fr;gap:var(--gap)}
+.stack{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
+.panel-head{padding:0 var(--pad);height:59px;border-bottom:1px solid var(--border)}
+.panel-head>span,.panel-head>a{font-size:13px;gap:6px}.panel-head>span{color:var(--muted)}.panel-head a:hover{text-decoration:underline}
+.panel-head>span .ico{width:16px}
+h2{font-size:16px;font-weight:650}
+h2 .ico{color:var(--accent-ink);width:20px;height:20px}
+#network-card,.permissions{flex:1;display:flex;flex-direction:column}
+#network{display:flex;flex-direction:column;flex:1;padding:20px var(--pad)}
+.fields{display:grid;grid-template-columns:2fr 1fr;gap:16px;font-weight:550}
+.fields input{display:block;min-width:0;width:100%;height:42px;padding:0 12px;border:1px solid var(--border-strong);border-radius:var(--radius);font:15px var(--mono);margin-top:7px;background:var(--card)}
+.fields input:focus{outline:0;border-color:var(--accent);box-shadow:var(--ring)}
+.net-note,.lite-note{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--muted);margin:14px 0 20px}
+.net-note .ico,.lite-note .ico{width:16px;height:16px;margin-top:2px}
+#net-error{color:var(--danger);margin-top:6px}.net-note.warn{color:var(--warn)}
+.actual{color:var(--muted);background:var(--bar);border:1px solid var(--border);border-radius:var(--radius);padding:12px 14px;font-size:13px;margin-bottom:20px}
+.actual code{font-size:14px;color:var(--fg);font-weight:600;overflow-wrap:anywhere;text-align:right}.actual span{white-space:nowrap}
+.actions{margin-top:auto;justify-content:flex-end}
+.btn{height:38px;padding:0 15px;justify-content:center;border-radius:var(--radius);border:1px solid var(--border-strong);font-size:14px;font-weight:550;white-space:nowrap;gap:7px;background:var(--card)}.btn .ico{width:16px;height:16px}
+.btn--sm{height:32px;padding:0 11px;font-size:13px}
+.btn--outline{color:var(--muted);border-color:var(--border-strong)}
+.ghost{background:transparent;color:var(--muted);border-color:transparent}
+.btn.primary{color:white;background:var(--accent-ink);border-color:transparent}
+.btn.primary:hover,.btn.danger:hover{background:color-mix(in srgb,var(--accent-ink),black 15%);color:white}
+.btn.outline{color:var(--danger);border-color:color-mix(in srgb,var(--danger),transparent 62%)}.btn.outline:hover{background:var(--danger-bg);color:var(--danger)}
+.btn.danger,.btn.danger:hover{color:white;background:#b02a33;border-color:transparent}
+html[data-theme=dark] .btn.primary{color:#082133}
+.key-body{padding:20px var(--pad)}.key-body p{font-size:13px;color:var(--muted);margin-top:12px}
+.key-line{gap:14px}.mask{flex:1;min-width:0;overflow:hidden;color:var(--faint);background:var(--bar);padding:0 12px;height:39px;border-radius:var(--radius);border:1px solid var(--border)}
+.mask span{letter-spacing:2px;white-space:nowrap;overflow:hidden}.mask svg{width:16px}
+#settings{padding:0 var(--pad);display:flex;flex-direction:column;flex:1}
+.setting{padding:14px 0;gap:14px;flex:1}.setting label[for]{font-weight:600}.setting p,.lite-note p{font-size:13px;color:var(--muted);margin-top:3px}
+.dependent{position:relative;padding-left:24px;flex:2;display:flex;flex-direction:column}
+.dependent::before{content:'';position:absolute;top:0;left:6px;height:calc(50% + 24px);border-left:1px solid var(--border-strong)}
+.dependent .setting{position:relative;padding:10px 0}
+.dependent .setting:before{content:'';position:absolute;left:-18px;top:23px;width:12px;border-bottom:1px solid var(--border-strong)}
+.setting:has(input:disabled) label[for]{color:var(--muted);cursor:not-allowed}
+#settings>.setting:last-child{border-top:1px solid var(--border);margin-top:8px}
+.lite-note{background:var(--bar);border-radius:var(--radius);padding:12px 14px;margin:0 0 12px}.lite-note p{margin:0}
+#recent{padding:9px var(--pad)}.recent-row{display:flex;align-items:center;gap:12px;min-height:47px;font-size:14px}.recent-row+.recent-row{border-top:1px solid var(--border)}.recent-row time{color:var(--faint);flex:none}.recent-row b{font-size:13px;margin-left:auto;color:var(--muted);font-weight:550;white-space:nowrap;flex:none}.recent-row .source{min-height:20px;padding:1px 7px;font-size:11px}.recent-event{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#recent .recent-empty{padding:18px 0;color:var(--faint);font-size:13px}
+.source{display:inline-flex;align-items:center;justify-content:center;min-height:22px;padding:1px 8px;border:1px solid var(--border);border-radius:999px;background:var(--bar);color:var(--muted);font-size:12px;font-weight:600;line-height:1.5;white-space:nowrap}
+.source-client{color:var(--accent-ink);background:var(--accent-soft);border-color:var(--accent-line)}
+.source-web{color:#6b4ec9;background:color-mix(in srgb,#6b4ec9 10%,transparent);border-color:color-mix(in srgb,#6b4ec9 30%,transparent)}
+.source-file{color:var(--warn);background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn) 30%,transparent)}
+.source-system{color:var(--ok);background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 30%,transparent)}
+.source-unknown{color:var(--muted);background:var(--bar);border-color:var(--border)}
+html[data-theme="dark"] .source-web{color:#b9abf7;background:color-mix(in srgb,#b9abf7 12%,transparent);border-color:color-mix(in srgb,#b9abf7 32%,transparent)}
+.restricted{max-width:520px;margin:clamp(30px,16vh,170px) auto 0;text-align:center;padding:48px 28px 32px}
+.restricted h1{justify-content:center;font-size:23px;margin:18px 0 12px}.restricted p{color:var(--muted);line-height:1.9}.restricted>div:last-child{margin-top:28px;padding-top:20px;border-top:1px solid var(--border);color:var(--faint);font-size:13px}
+.seal{display:grid;place-items:center;width:44px;height:44px;color:var(--accent-ink);background:var(--accent-soft);border-radius:50%}.seal svg{width:22px;height:22px}.restricted .seal{width:66px;height:66px;margin:auto}.restricted .seal svg{width:30px;height:30px}.warn.seal{background:var(--warn-bg);color:var(--warn)}
+.banner{display:flex;gap:8px;align-items:flex-start;padding:12px 14px;margin:0 0 var(--gap);background:var(--warn-bg);color:var(--warn);border:1px solid color-mix(in srgb,var(--warn) 32%,transparent);border-radius:var(--radius);font-size:13px}
+.banner .ico{width:16px;height:16px;margin-top:2px}
+dialog{width:min(500px,calc(100% - 28px));padding:0;color:var(--fg);background:var(--card);border-radius:calc(var(--line) + 2px);border:1px solid var(--border);box-shadow:var(--shadow-lg)}
+dialog::backdrop{background:#10243866;backdrop-filter:blur(3px)}
+.modal-main{padding:var(--pad)}.dialog-heading{gap:14px}.dialog-heading h2{font-size:20px}
+#modal-desc{margin:18px 0;color:var(--muted)}.notice{font-size:14px;padding:13px;background:var(--bar);border-radius:var(--radius)}.notice .ico{color:var(--accent-ink)}
+dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialog .actions span{font-size:13px;margin-right:auto;color:var(--faint)}
+.key-reveal{padding:12px;background:var(--bar);border:1px solid var(--border);border-radius:var(--radius);gap:16px}
+#new-key{font-size:15px;word-break:break-all;user-select:all}.timer{font-size:13px;color:var(--muted);margin-top:20px;--timer-color:var(--accent-ink)}.timer strong{font-weight:550;color:var(--timer-color)}.timer b{font:700 17px var(--mono)}.timer.urgent{--timer-color:var(--danger)}.meter{height:5px;margin-top:8px;border-radius:5px;overflow:hidden;background:var(--border)}.meter i{display:block;height:100%;background:var(--timer-color);border-radius:5px;transition:width .12s linear}
+#toasts:not(:empty){position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--fg);color:var(--card);box-shadow:var(--shadow);padding:12px 20px;border-radius:var(--radius);width:max-content;max-width:92vw;z-index:20}
+@media(max-width:1050px){.topbar{gap:26px;padding:0 22px}.topnav{gap:12px}.tools{gap:10px}.topnav svg{display:none}.content{padding:24px}.columns{grid-template-columns:1fr 1fr}:root{--pad:18px;--gap:16px}}
+@media(max-width:860px){.columns{grid-template-columns:1fr}.topbar{gap:16px}.tools>span{display:none}.hero{padding:20px}.radar{width:68px}.stack{display:contents}#network-card{order:1}#key-card{order:2}.permissions{order:3}#recent-card{order:4}.setting{flex:auto}.dependent{flex:auto}}
+@media(max-width:690px){
+  :root{--pad:16px;--gap:14px}.topbar{flex-wrap:wrap;gap:0;padding:0 16px}.brand{height:56px;font-size:16px;gap:8px}.brand svg{width:29px;height:29px}
+  .tools>span{display:flex;font-size:12px}.tools .ico{width:15px}.topnav{order:3;width:100%;gap:0;justify-content:space-between}.topnav a{font-size:14px;justify-content:center;padding:0 3px;height:43px}
+  .content{padding:16px 14px 28px}.page-head h1{font-size:21px;gap:8px}.edition{font-size:12px;line-height:19px;padding:0 6px}.sync{gap:5px}.sync,.sync time{font-size:11px}.sync .icon-btn{border:none;background:none;width:28px}
+  .hero{padding:16px;gap:14px;flex-wrap:wrap;min-height:0}.radar{display:none}.master{width:100%;padding-top:12px;border-top:1px solid var(--border);justify-content:space-between}.hero h2{font-size:17px}.endpoint code{font-size:13px}.endpoint{gap:5px}.panel-head{height:50px}.fields{grid-template-columns:1.8fr 1fr;gap:12px}.card{scroll-margin-top:114px}
+  #network,.key-body{padding:16px}.net-note{margin:10px 0 14px}.actual{margin-bottom:14px;padding:10px}.btn{padding:0 11px;font-size:13px}.recent-row{gap:9px;font-size:13px}.recent-row time{font-size:12px}.key-line{gap:8px}.mask span{letter-spacing:1px}.timer>div{flex-wrap:wrap}.key-reveal{flex-wrap:wrap}.key-reveal .btn{width:100%}
+}
+@media(max-width:365px){.tools>span,.sync span{display:none}.topnav a{font-size:13px}.actual{flex-wrap:wrap}.actions{gap:4px}.btn{padding:0 8px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+
+#activity{color:var(--fg);font-size:14px}
+#activity .act-head{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin-bottom:12px}
+#activity .act-head p{margin:6px 0 8px;color:var(--muted);font-size:14px}
+@media(max-width:690px){#activity h1{font-size:21px}#activity .act-head p{font-size:13px}}
+#activity .act-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:18px}
+#activity .act-cats{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#activity .act-cat-btn{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 11px;border:1px solid var(--border);border-radius:999px;background:var(--card);color:var(--muted);font-size:13px;font-weight:600;transition:background 120ms ease, border-color 120ms ease, color 120ms ease}
+#activity .act-cat-btn:hover{background:var(--bar);color:var(--fg)}
+#activity .act-cat-btn.is-active{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-ink);font-weight:650}
+#activity .act-cat-count{min-width:20px;padding:0 5px;border-radius:999px;background:var(--bar);color:var(--faint);font-family:var(--mono);font-size:13px;font-weight:600;line-height:19px;text-align:center}
+#activity .act-cat-btn.is-active .act-cat-count{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent-ink)}
+#activity .act-filter{display:flex;align-items:center;gap:7px}
+#activity .act-filter-label{color:var(--faint);font-size:13px;font-weight:600}
+#activity .act-select{position:relative;display:inline-flex}
+#activity .act-select select{appearance:none;-webkit-appearance:none;height:36px;padding:0 28px 0 10px;border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--card);color:var(--fg);font-family:var(--font);font-size:12px;font-weight:550;cursor:pointer}
+#activity .act-select select:hover{border-color:var(--muted)}
+#activity .act-select::after{content:"";position:absolute;top:50%;right:12px;width:6px;height:6px;margin-top:-4px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(45deg);pointer-events:none}
+#activity .act-card{overflow:hidden;border:1px solid var(--border);border-radius:calc(var(--radius) + 4px);background:var(--card);box-shadow:var(--shadow)}
+#activity .act-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px var(--pad);border-bottom:1px solid var(--border);background:linear-gradient(180deg,var(--bar),color-mix(in srgb,var(--bar) 55%,var(--card)))}
+#activity .act-card-head h2{margin:0;font-size:16px;font-weight:650;letter-spacing:-0.01em}
+#activity .act-summary{color:var(--faint);font-size:13px;font-weight:550}
+#activity .act-table-wrap{overflow-x:auto}
+#activity .act-table{width:100%;border-collapse:collapse;font-size:14px}
+#activity .act-caption{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+#activity .act-table th{padding:10px var(--pad);border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--bar) 60%,var(--card));color:var(--faint);font-size:13px;font-weight:700;letter-spacing:0.08em;text-align:left;text-transform:uppercase;white-space:nowrap}
+#activity .act-table th:first-child{padding-left:var(--pad)}
+#activity .act-table th:last-child{padding-right:var(--pad);text-align:right}
+#activity .act-table td{padding:14px var(--pad);border-bottom:1px solid var(--border);vertical-align:middle}
+#activity .act-table td:first-child{padding-left:var(--pad)}
+#activity .act-table td:last-child{padding-right:var(--pad);text-align:right}
+#activity .act-table tbody tr:hover{background:color-mix(in srgb,var(--bar) 65%,transparent)}
+#activity .act-table tbody tr:last-child td{border-bottom:0}
+#activity .act-time{color:var(--faint);font-family:var(--mono);font-size:13px;white-space:nowrap}
+#activity .act-event{color:var(--fg);font-weight:550}
+#activity .act-cat{display:inline-flex;align-items:center;min-height:22px;padding:1px 8px;border:1px solid var(--border);border-radius:5px;background:var(--bar);color:var(--muted);font-size:13px;font-weight:600;white-space:nowrap}
+#activity .act-status{display:inline-flex;align-items:center;gap:6px;min-height:22px;padding:1px 8px;border-radius:999px;font-size:13px;font-weight:650;white-space:nowrap}
+#activity .act-status .dot{width:6px;height:6px;border-radius:50%}
+#activity .act-status--ok{background:var(--ok-bg);color:var(--ok)}
+#activity .act-status--ok .dot{background:var(--ok)}
+#activity .act-status--warn{background:var(--warn-bg);color:var(--warn)}
+#activity .act-status--warn .dot{background:var(--warn)}
+#activity .act-status--error{background:var(--danger-bg);color:var(--danger)}
+#activity .act-status--error .dot{background:var(--danger)}
+#activity .act-empty-cell{padding:26px 16px !important;color:var(--faint);text-align:center !important}
+#activity .act-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:14px var(--pad);border-top:1px solid var(--border);background:color-mix(in srgb,var(--bar) 55%,var(--card))}
+#activity .act-page-info{color:var(--faint);font-size:13px;font-weight:550}
+#activity .act-pager{display:flex;align-items:center;gap:7px}
+@media (max-width:760px){
+  #activity .act-head{display:block}
+  #activity .act-toolbar{align-items:stretch}
+  #activity .act-cats{width:100%}
+  #activity .act-filter{width:100%;justify-content:space-between}
+  #activity .act-select{flex:1}
+  #activity .act-select select{width:100%}
+  #activity .act-table-wrap{overflow:visible}
+  #activity .act-table{display:block}
+  #activity .act-table thead{display:none}
+  #activity .act-table tbody{display:block}
+  #activity .act-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"event status" "time cat";gap:4px 10px;padding:11px 13px;border-bottom:1px solid var(--border)}
+  #activity .act-table tbody tr:hover{background:transparent}
+  #activity .act-table td{display:block;padding:0;border:0;text-align:left}
+  #activity .act-table td:first-child,#activity .act-table td:last-child{padding:0}
+  #activity .act-time{grid-area:time;font-size:13px}
+  #activity .act-kind{grid-area:cat;text-align:right}
+  #activity .act-event{grid-area:event}
+  #activity .act-result{grid-area:status;text-align:right}
+  #activity .act-table tr > .act-empty-cell{grid-area:auto;grid-column:1/-1;padding:22px 0 !important;text-align:center !important}
+  #activity .act-foot{padding:10px 13px}
+}
+@media (max-width:520px){
+  #activity .act-foot{flex-direction:column;align-items:stretch}
+  #activity .act-pager{justify-content:space-between}
+  #activity .act-pager .btn{flex:1}
+  #activity .act-cat-btn{padding-inline:8px;gap:4px}
+  .recent-row .recent-event{white-space:normal;overflow-wrap:anywhere}
+}
+#activity .act-filter{flex-wrap:wrap;gap:7px 10px}
+#activity .act-filter label{flex:none}
+#activity .act-filter .act-select{min-width:0}
+@media (min-width:761px){#activity .act-table td{padding-top:12px;padding-bottom:12px}}
+#activity .act-source{white-space:nowrap}
+#activity .act-source .source{min-height:21px}
+#activity .act-event{min-width:0;overflow-wrap:anywhere}
+#activity .act-select select,#activity .act-select select option{background:var(--card);color:var(--fg)}
+@media (max-width:760px){
+  #activity .act-filter{justify-content:flex-start;align-items:center}
+  #activity .act-filter-label{font-size:12px}
+  #activity .act-select{flex:1 1 120px}
+  #activity .act-table tr{grid-template-areas:"time status" "event event" "source cat";gap:6px 10px}
+  #activity .act-time{grid-area:time}
+  #activity .act-result{grid-area:status;align-self:start}
+  #activity .act-event{grid-area:event;white-space:normal}
+  #activity .act-source{grid-area:source}
+  #activity .act-source .source{min-height:20px}
+  #activity .act-kind{grid-area:cat;align-self:center}
+}
+@media (max-width:390px){
+  #activity .act-filter{gap:6px 8px}
+  #activity .act-select{flex:1 1 108px}
+  #activity .act-select select{padding-right:24px}
+  .recent-row .source{padding:1px 6px;font-size:10.5px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" role="img" aria-label="OlivOS Cockpit">
+        <defs><linearGradient id="cockpit-logo" x1="0" y1="0" x2="32" y2="32"><stop stop-color="#2ebdf7"/><stop offset="1" stop-color="#0077b6"/></linearGradient></defs>
+        <rect width="32" height="32" rx="9" fill="url(#cockpit-logo)"/>
+        <circle cx="16" cy="16" r="7.2" fill="none" stroke="#fff" stroke-opacity=".92" stroke-width="1.6"/>
+        <circle cx="16" cy="16" r="2.4" fill="#fff"/>
+        <path d="M16 4.6v3.2M16 24.2v3.2M4.6 16h3.2M24.2 16h3.2" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-opacity=".9"/>
+        <path d="m18.6 13.4 4.2-4.2" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-opacity=".75"/>
+      </svg>
+      <span>OlivOS Cockpit</span>
+    </div>
+    <nav class="topnav" id="topnav" aria-label="主导航" hidden></nav>
+    <div class="tools">
+      <span id="official" hidden><span class="ico-slot" data-icon="shield"></span>官方接入版</span>
+      <button class="icon-btn" id="theme" type="button" aria-label="切换主题" title="切换主题"></button>
+    </div>
+  </header>
+  <main class="content">
+    <section id="loading" class="restricted card" role="status" hidden>
+      <div class="seal"><span class="ico-slot" data-icon="radar"></span></div>
+      <h1>正在连接 Cockpit</h1>
+      <p>正在通过宿主消息桥读取运行状态。</p>
+    </section>
+    <section id="unavailable" class="restricted card" hidden>
+      <div class="seal" id="unavailable-icon"></div>
+      <h1 id="unavailable-title">Cockpit 控制台不可用</h1>
+      <p id="unavailable-detail"></p>
+      <div><span class="ico-slot" data-icon="shield"></span>未展示任何配置、活动记录或密钥</div>
+    </section>
+    <div id="console" hidden>
+      <div class="page-head">
+        <h1>服务控制台 <span class="edition" id="profile-badge">—</span></h1>
+        <div class="sync">
+          <span>更新于 <time id="synced">—</time></span>
+          <button class="icon-btn" id="refresh" type="button" aria-label="刷新运行状态" title="刷新运行状态"><span class="ico-slot" data-icon="refresh"></span></button>
+        </div>
+      </div>
+      <section id="status-card" class="hero card">
+        <div class="radar" aria-hidden="true">
+          <svg viewBox="0 0 84 84" fill="none" stroke="currentColor"><circle cx="42" cy="42" r="40" opacity=".26"/><circle cx="42" cy="42" r="34" opacity=".8"/><circle cx="42" cy="42" r="23" opacity=".48"/><circle cx="42" cy="42" r="12" opacity=".48"/><path d="M42 4v76M4 42h76" opacity=".32"/><path fill="currentColor" stroke="none" opacity=".15" d="M42 42V8a34 34 0 0 1 29 16Z"/><path stroke-width="2" d="M42 42 71 24"/><g fill="currentColor" stroke="none"><circle cx="42" cy="42" r="3.4"/><circle cx="58" cy="26" r="3"/><circle cx="25" cy="52" r="2.7"/><circle cx="51" cy="62" r="2"/></g></svg>
+        </div>
+        <div class="summary">
+          <div class="hero-line"><h2>MCP 服务</h2><span class="pill" id="status-pill" role="status">—</span></div>
+          <div class="endpoint"><code id="address">—</code><button class="icon-btn" id="copy-endpoint" type="button" aria-label="复制 MCP 端点" title="复制 MCP 端点"><span class="ico-slot" data-icon="copy"></span></button></div>
+        </div>
+        <div class="master"><label for="service">启用 Cockpit</label><label class="switch"><input type="checkbox" role="switch" id="service" aria-label="启用 Cockpit"><span></span></label></div>
+      </section>
+      <p id="listen-warning" class="banner" role="status" hidden><span class="ico-slot" data-icon="alert"></span><span id="listen-warning-text"></span></p>
+      <div class="columns">
+        <div class="stack">
+          <section class="card" id="network-card" tabindex="-1">
+            <div class="panel-head"><h2><span class="ico-slot" data-icon="network"></span>网络监听</h2><span id="scope"></span></div>
+            <form id="network" novalidate>
+              <div class="fields">
+                <label for="listen-host">IP 地址<input id="listen-host" maxlength="45" autocomplete="off" spellcheck="false" aria-describedby="net-error"></label>
+                <label for="listen-port">端口<input id="listen-port" inputmode="numeric" maxlength="5" autocomplete="off" aria-describedby="net-error"></label>
+              </div>
+              <p id="net-error" role="alert" hidden></p>
+              <p class="net-note" id="net-note"><span class="ico-slot" data-icon="info"></span><span id="hint"></span></p>
+              <div class="actual"><span>当前实际监听</span><code id="listen"></code></div>
+              <div class="actions">
+                <button class="btn ghost" type="button" id="restore">恢复当前值</button>
+                <button class="btn primary" type="submit" id="save-network"><span class="ico-slot" data-icon="save"></span><span id="save-text">保存设置</span></button>
+              </div>
+            </form>
+          </section>
+          <section class="card" id="key-card" data-nav-target tabindex="-1">
+            <div class="panel-head"><h2><span class="ico-slot" data-icon="key"></span>访问密钥</h2><span><span class="ico-slot" data-icon="eyeoff"></span>不可查看</span></div>
+            <div class="key-body">
+              <div class="key-line">
+                <div class="mask"><span class="ico-slot" data-icon="lock"></span><span>•••• •••• •••• ••••</span></div>
+                <button class="btn outline" id="reset-key" type="button"><span class="ico-slot" data-icon="refresh"></span>重置密钥</button>
+              </div>
+              <p>旧密钥将立即失效。新密钥仅显示 <strong>15 秒</strong>，关闭、隐藏或离开页面时立即清除。</p>
+            </div>
+          </section>
+        </div>
+        <div class="stack">
+          <section class="card permissions">
+            <div class="panel-head"><h2><span class="ico-slot" data-icon="shield"></span>功能权限</h2><span id="permission-scope"></span></div>
+            <div id="settings"></div>
+          </section>
+          <section class="card" id="recent-card">
+            <div class="panel-head"><h2><span class="ico-slot" data-icon="activity"></span>最近活动</h2><a href="#activity" data-nav="activity">查看全部 <span aria-hidden="true">→</span></a></div>
+            <div id="recent"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+    <section id="activity" hidden role="region" aria-labelledby="activity-title">
+      <div class="act-head">
+        <div class="act-head-main">
+          <h1 id="activity-title">插件活动 <span class="edition" id="activity-badge">—</span></h1>
+          <p>仅显示 Cockpit 最近 256 条活动，不包含账号、IP、密钥、请求参数或响应内容。</p>
+        </div>
+      </div>
+      <div class="act-toolbar">
+        <div class="act-cats" id="act-cats" role="group" aria-label="按类别筛选活动"></div>
+        <div class="act-filter">
+          <label class="act-filter-label" for="act-source">来源</label>
+          <span class="act-select"><select id="act-source" aria-label="按来源筛选活动"></select></span>
+          <label class="act-filter-label" for="act-result">结果</label>
+          <span class="act-select"><select id="act-result" aria-label="按结果筛选活动"></select></span>
+        </div>
+      </div>
+      <div class="act-card">
+        <div class="act-card-head"><h2>活动记录</h2><span class="act-summary" id="act-summary" aria-live="polite">共 0 条记录</span></div>
+        <div class="act-table-wrap">
+          <table class="act-table">
+            <caption class="act-caption">仅 Cockpit 活动，按本地时间倒序</caption>
+            <thead><tr><th scope="col">本地时间</th><th scope="col">来源</th><th scope="col">类别</th><th scope="col">操作摘要</th><th scope="col">结果</th></tr></thead>
+            <tbody id="act-body"></tbody>
+          </table>
+        </div>
+        <div class="act-foot">
+          <span class="act-page-info" id="act-page-info"></span>
+          <div class="act-pager">
+            <button type="button" class="btn btn--outline btn--sm" id="act-prev" aria-label="上一页" disabled>← 上一页</button>
+            <button type="button" class="btn btn--outline btn--sm" id="act-next" aria-label="下一页">下一页 →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="modal-root"></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script>
+(function () {
+  'use strict';
+
+  var EVENT_NAME = 'cockpit.control';
+  var SYNC_INTERVAL = 5000;
+  var REQUEST_TIMEOUT = 10000;
+  var REVEAL_SECONDS = 15;
+  var PAGE_SIZE = 8;
+  var MAX_ACTIVITIES = 256;
+
+  var SOURCES = {client:'MCP 客户端', web:'WebUI', file:'本地配置', system:'Cockpit', unknown:'来源未知'};
+  var CATS = {service:'服务', listen:'监听', config:'配置与权限', session:'会话', tool:'工具读写', key:'密钥'};
+  var RESULTS = {ok:'成功', applied:'已生效', saved:'已保存', denied:'已拒绝', error:'失败', warn:'注意', uncertain:'结果未知'};
+  var SOURCE_KEYS = Object.keys(SOURCES);
+  var RESULT_KEYS = Object.keys(RESULTS);
+  var CAT_KEYS = ['all'].concat(Object.keys(CATS));
+
+  var ICONS = {
+    radar: '<path d="M19.07 4.93A10 10 0 1 1 4.93 19.07"/><path d="M15.54 8.46A5 5 0 1 1 8.46 15.54"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><path d="M12 12 19 5"/>',
+    network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
+    key: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>',
+    shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+    copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+    refresh: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+    save: '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>',
+    eyeoff: '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
+    alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><path d="M12 2v10"/>',
+    activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+    server: '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01M6 18h.01"/>'
+  };
+
+  function icon(name) {
+    return '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
+  }
+  function paintIcons() {
+    document.querySelectorAll('[data-icon]').forEach(function (node) {
+      var name = node.getAttribute('data-icon');
+      if (ICONS[name]) {
+        node.innerHTML = icon(name);
+        node.removeAttribute('data-icon');
+      }
+    });
+  }
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+  function own(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
+
+  var pending = null;
+  var embedded = false;
+  try { embedded = !!window.parent && window.parent !== window; } catch (e) { embedded = false; }
+  var model = null;
+  var busy = false;
+  var hostVisible = true;
+  var docVisible = !document.hidden;
+  var resetPendingHidden = false;
+  function pageVisible() { return hostVisible && docVisible; }
+  var currentScreen = 'loading';
+  var currentNav = 'overview';
+  var renderedProfile = null;
+  var actCat = 'all';
+  var actPage = 1;
+  var toastTimer = null;
+  var dialog = null;
+  var revealActive = false;
+  var revealDeadline = 0;
+  var revealTimer = null;
+
+  function randomId() {
+    var bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    var out = '';
+    for (var i = 0; i < bytes.length; i += 1) out += ('0' + bytes[i].toString(16)).slice(-2);
+    return out;
+  }
+
+  function request(op, payload, timeoutMs) {
+    return new Promise(function (resolve) {
+      if (pending) { resolve({busy: true, op: op}); return; }
+      var id = randomId();
+      var timer = setTimeout(function () {
+        if (!pending || pending.id !== id) return;
+        pending = null;
+        resolve({timeout: true, op: op});
+      }, timeoutMs || REQUEST_TIMEOUT);
+      pending = {id: id, op: op, timer: timer, resolve: resolve};
+      try {
+        window.parent.postMessage({
+          type: 'olivos:plugin_event',
+          event: EVENT_NAME,
+          request_id: id,
+          payload: payload
+        }, '*');
+      } catch (error) {
+        clearTimeout(timer);
+        pending = null;
+        resolve({transport: true, op: op});
+      }
+    });
+  }
+
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent) return;
+    var data = event.data;
+    if (!data || data.type !== 'olivos:plugin_reply') return;
+    if (!pending || data.request_id !== pending.id) return;
+    var held = pending;
+    pending = null;
+    clearTimeout(held.timer);
+    held.resolve({op: held.op, reply: data});
+  });
+
+  function normalizeHost(value) {
+    var text = String(value || '').trim();
+    if (text === 'localhost') return text;
+    if (text.charAt(0) === '[' && text.charAt(text.length - 1) === ']') text = text.slice(1, -1);
+    if (text.indexOf(':') >= 0) {
+      if (text.indexOf('%') >= 0 || !/^[0-9a-f:.]+$/i.test(text)) return '';
+      try { new URL('http://[' + text + ']'); return text; } catch (e) { return ''; }
+    }
+    var parts = text.split('.');
+    if (parts.length !== 4) return '';
+    for (var i = 0; i < parts.length; i += 1) {
+      if (!/^(0|[1-9]\d{0,2})$/.test(parts[i]) || Number(parts[i]) > 255) return '';
+    }
+    return text;
+  }
+  function isLocal(host) {
+    return host === 'localhost' || host === '::1' || /^127\./.test(host);
+  }
+  function isWildcard(host) { return host === '0.0.0.0' || host === '::'; }
+  function hostPort(host, port) {
+    return (host.indexOf(':') >= 0 ? '[' + host + ']' : host) + ':' + port;
+  }
+
+  function normalizeState(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    if (raw.profile !== 'full' && raw.profile !== 'lite') return null;
+    if (!Number.isInteger(raw.generation) || raw.generation < 0) return null;
+    if (typeof raw.enabled !== 'boolean' || typeof raw.redaction_enabled !== 'boolean') return null;
+    if (typeof raw.listen_host !== 'string' || raw.listen_host.length > 255) return null;
+    if (!Number.isInteger(raw.listen_port) || raw.listen_port < 1 || raw.listen_port > 65535) return null;
+    var bound = null;
+    if (raw.bound !== null && raw.bound !== undefined) {
+      var item = raw.bound;
+      if (!item || typeof item !== 'object' || typeof item.host !== 'string' || !item.host || item.host.length > 255 ||
+          !Number.isInteger(item.port) || item.port < 1 || item.port > 65535) return null;
+      bound = {host: item.host, port: item.port};
+    }
+    var profile = raw.profile;
+    var required = profile === 'full'
+      ? ['full_real_account_write', 'full_plugin_manage', 'full_low_level_access']
+      : ['lite_real_account_read'];
+    for (var r = 0; r < required.length; r += 1) {
+      if (typeof raw[required[r]] !== 'boolean') return null;
+    }
+    if (!Array.isArray(raw.activities)) return null;
+    var activities = [];
+    for (var i = 0; i < raw.activities.length && i < MAX_ACTIVITIES; i += 1) {
+      var item2 = raw.activities[i];
+      if (!item2 || typeof item2 !== 'object') continue;
+      if (!Number.isInteger(item2.id)) continue;
+      if (typeof item2.time !== 'number' || !isFinite(item2.time)) continue;
+      if (!own(SOURCES, item2.source)) continue;
+      if (!own(CATS, item2.cat)) continue;
+      if (typeof item2.event !== 'string') continue;
+      if (!own(RESULTS, item2.status)) continue;
+      activities.push({
+        id: item2.id,
+        time: item2.time,
+        source: item2.source,
+        cat: item2.cat,
+        event: item2.event.slice(0, 160),
+        status: item2.status
+      });
+    }
+    return {
+      profile: profile,
+      generation: raw.generation,
+      enabled: raw.enabled,
+      redaction_enabled: raw.redaction_enabled,
+      listen_host: raw.listen_host,
+      listen_port: raw.listen_port,
+      bound: bound,
+      full_real_account_write: profile === 'full' ? raw.full_real_account_write : false,
+      full_plugin_manage: profile === 'full' ? raw.full_plugin_manage : false,
+      full_low_level_access: profile === 'full' ? raw.full_low_level_access : false,
+      lite_real_account_read: profile === 'lite' ? raw.lite_real_account_read : false,
+      activities: activities
+    };
+  }
+
+  function pad2(value) { return value < 10 ? '0' + value : String(value); }
+  function formatClock(ms) {
+    var date = new Date(ms);
+    if (!isFinite(date.getTime())) return '—';
+    return pad2(date.getHours()) + ':' + pad2(date.getMinutes()) + ':' + pad2(date.getSeconds());
+  }
+  function formatTime(ms) {
+    var date = new Date(ms);
+    if (!isFinite(date.getTime())) return '—';
+    return pad2(date.getMonth() + 1) + '-' + pad2(date.getDate()) + ' ' + formatClock(ms);
+  }
+  function resultLabel(status) { return RESULTS[status] || '结果未知'; }
+  function toneOf(status) {
+    if (status === 'error' || status === 'denied') return 'error';
+    if (status === 'warn' || status === 'uncertain') return 'warn';
+    return 'ok';
+  }
+  function sourceBadge(source) {
+    var key = own(SOURCES, source) ? source : 'unknown';
+    return el('span', 'source source-' + key, SOURCES[key]);
+  }
+  function statusBadge(status) {
+    var tone = toneOf(status);
+    var badge = el('span', 'act-status act-status--' + tone);
+    var dot = el('span', 'dot');
+    dot.setAttribute('aria-hidden', 'true');
+    badge.appendChild(dot);
+    badge.appendChild(document.createTextNode(resultLabel(status)));
+    return badge;
+  }
+
+  function toast(message) {
+    clearTimeout(toastTimer);
+    var root = $('toasts');
+    root.textContent = message;
+    toastTimer = setTimeout(function () { root.textContent = ''; }, 3600);
+  }
+
+  function updateSynced() {
+    $('synced').textContent = new Date().toTimeString().slice(0, 8);
+  }
+
+  function setNavCurrent(id) {
+    document.querySelectorAll('#topnav a[data-nav]').forEach(function (link) {
+      if (link.dataset.nav === id) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+  }
+
+  function showScreen(name) {
+    currentScreen = name;
+    var blocked = name === 'loading' || name === 'unavailable';
+    $('loading').hidden = name !== 'loading';
+    $('unavailable').hidden = name !== 'unavailable';
+    $('console').hidden = name !== 'console';
+    $('activity').hidden = name !== 'activity';
+    $('topnav').hidden = blocked || !model;
+    $('official').hidden = blocked || !model;
+    if (!blocked) setNavCurrent(currentNav);
+  }
+
+  function setUnavailable(reason) {
+    model = null;
+    busy = false;
+    clearDraft();
+    destroyReveal(false);
+    closeDialog();
+    currentScreen = 'unavailable';
+    $('console').hidden = true;
+    $('activity').hidden = true;
+    $('loading').hidden = true;
+    $('unavailable').hidden = false;
+    $('topnav').hidden = true;
+    $('official').hidden = true;
+    $('listen-warning-text').textContent = '';
+    $('listen-warning').hidden = true;
+    $('recent').replaceChildren();
+    $('act-body').replaceChildren();
+    $('act-summary').textContent = '共 0 条记录';
+    $('act-page-info').textContent = '';
+    $('address').textContent = '—';
+    $('listen').textContent = '—';
+    $('service').checked = false;
+    $('listen-host').value = '';
+    $('listen-port').value = '';
+    ['redaction', 'write', 'manage', 'low', 'read'].forEach(function (id) {
+      var input = $(id);
+      if (input) input.checked = false;
+    });
+    var copy = {
+      standalone: ['仅限 WebUI 内使用', '本页只能从 OlivOS WebUI 的「插件页面」打开。独立打开无法建立宿主消息桥。'],
+      unavailable: ['Cockpit 控制台不可用', '未加载官方 WebUI 接入组件（OlivaDiceWebUI），或当前宿主未授权本页面。'],
+      timeout: ['无法连接 Cockpit', '宿主消息桥未在限定时间内回包。请确认已登录 OlivOS WebUI，并从侧栏重新打开本页。'],
+      verifying: ['正在核验本地配置', '配置正在更新，验证通过后将自动刷新。'],
+      invalid_config: ['本地配置无效', 'Cockpit 已停止服务以保护本地配置。请在宿主机上修复本地控制配置后重新打开本页。'],
+      rejected: ['无法认证宿主', '宿主拒绝了本页面的请求。请重新登录 OlivOS WebUI 后从侧栏打开本页。'],
+      unknown: ['Cockpit 控制台不可用', '宿主返回了无法识别的结果。请稍后重新打开本页。']
+    };
+    var text = copy[reason] || copy.unknown;
+    $('unavailable-title').textContent = text[0];
+    $('unavailable-detail').textContent = text[1];
+    $('unavailable-icon').innerHTML = icon(reason === 'standalone' || reason === 'rejected' ? 'lock' : 'alert');
+  }
+
+  function syncNow(manual) {
+    if (!embedded || busy || pending || !pageVisible()) return;
+    var payload = {op: 'status'};
+    if (manual) payload.manual = true;
+    request('status', payload, REQUEST_TIMEOUT).then(function (res) {
+      if (res.busy) return;
+      if (res.timeout || res.transport) { setUnavailable('timeout'); return; }
+      var reply = res.reply;
+      if (typeof reply.error === 'string') { setUnavailable('rejected'); return; }
+      var payload = reply.payload;
+      if (!payload || typeof payload !== 'object') { setUnavailable('unknown'); return; }
+      if (payload.ok !== true) {
+        var error = payload.error;
+        if (error === 'verifying') setUnavailable('verifying');
+        else if (error === 'unavailable') setUnavailable('unavailable');
+        else if (error === 'invalid_config') setUnavailable('invalid_config');
+        else if (error === 'rejected') setUnavailable('rejected');
+        else setUnavailable('unknown');
+        return;
+      }
+      var state = normalizeState(payload.state);
+      if (!state) { setUnavailable('unknown'); return; }
+      if (currentScreen === 'unavailable' || currentScreen === 'loading') {
+        currentNav = 'overview';
+        currentScreen = 'console';
+      }
+      model = state;
+      renderAll();
+      updateSynced();
+    });
+  }
+
+  function failureToast(error) {
+    if (error === 'verifying') { setUnavailable('verifying'); return; }
+    if (error === 'unavailable') { setUnavailable('unavailable'); return; }
+    if (error === 'invalid_config') { setUnavailable('invalid_config'); return; }
+    renderAll();
+    if (error === 'conflict') {
+      toast('状态已变化，未应用本次修改；正在刷新最新状态');
+      syncNow(false);
+    } else if (error === 'busy') {
+      toast('宿主正忙，请稍后重试');
+    } else if (error === 'rejected') {
+      toast('操作被拒绝，请重新登录或刷新页面');
+      syncNow(false);
+    } else {
+      toast('操作失败：结果未知，正在刷新状态');
+      syncNow(false);
+    }
+  }
+
+  function update(changes, doneMessage) {
+    if (!model) return;
+    if (busy || pending) { if (pending) toast('正在同步，请稍后重试'); return; }
+    busy = true;
+    updateControls();
+    request('update', {op: 'update', generation: model.generation, changes: changes}, REQUEST_TIMEOUT).then(function (res) {
+      busy = false;
+      updateControls();
+      if (res.busy) { renderAll(); toast('正在同步，请稍后重试'); return; }
+      if (res.timeout) { renderAll(); toast('等待超时，结果未知；请稍后刷新核对'); syncNow(false); return; }
+      if (res.transport) { renderAll(); toast('无法连接宿主消息桥'); return; }
+      var reply = res.reply;
+      if (typeof reply.error === 'string') { setUnavailable('rejected'); return; }
+      var payload = reply.payload;
+      if (!payload || typeof payload !== 'object') { renderAll(); toast('宿主返回了无法识别的结果'); syncNow(false); return; }
+      if (payload.ok !== true) { failureToast(payload.error); return; }
+      var state = normalizeState(payload.state);
+      if (!state) { renderAll(); toast('宿主返回了无法识别的状态'); syncNow(false); return; }
+      if (own(changes, 'listen_host') || own(changes, 'listen_port')) clearDraft();
+      model = state;
+      if (currentScreen === 'unavailable' || currentScreen === 'loading') {
+        currentNav = 'overview';
+        currentScreen = 'console';
+      }
+      renderAll();
+      updateSynced();
+      if (doneMessage) toast(doneMessage);
+    });
+  }
+
+  function buildNav() {
+    var nav = $('topnav');
+    nav.replaceChildren();
+    [
+      ['overview', 'status-card', '服务概览', 'radar'],
+      ['network', 'network-card', '网络监听', 'network'],
+      ['key', 'key-card', '访问密钥', 'key'],
+      ['activity', 'activity', '插件活动', 'activity']
+    ].forEach(function (item) {
+      var link = document.createElement('a');
+      link.href = '#' + item[1];
+      link.dataset.nav = item[0];
+      link.innerHTML = icon(item[3]) + '<span>' + item[2] + '</span>';
+      nav.appendChild(link);
+    });
+  }
+
+  function fillSelect(select, keys, labels, allLabel) {
+    select.replaceChildren();
+    var all = document.createElement('option');
+    all.value = 'all';
+    all.textContent = allLabel;
+    select.appendChild(all);
+    keys.forEach(function (key) {
+      var option = document.createElement('option');
+      option.value = key;
+      option.textContent = labels[key];
+      select.appendChild(option);
+    });
+  }
+
+  var catButtons = {};
+  function buildCats() {
+    var root = $('act-cats');
+    root.replaceChildren();
+    catButtons = {};
+    CAT_KEYS.forEach(function (key) {
+      var button = el('button', 'act-cat-btn');
+      button.type = 'button';
+      button.dataset.cat = key;
+      button.setAttribute('aria-pressed', 'false');
+      button.appendChild(document.createTextNode(key === 'all' ? '全部' : CATS[key]));
+      var count = el('span', 'act-cat-count', '0');
+      count.dataset.count = key;
+      button.appendChild(count);
+      button.addEventListener('click', function () {
+        actCat = key;
+        actPage = 1;
+        renderActivity();
+      });
+      root.appendChild(button);
+      catButtons[key] = button;
+    });
+  }
+
+  function navigate(id) {
+    if (!model) return;
+    if (id === 'activity') {
+      currentNav = 'activity';
+      showScreen('activity');
+      renderActivity();
+      window.scrollTo(0, 0);
+      return;
+    }
+    currentNav = id;
+    showScreen('console');
+    renderAll();
+    if (id === 'network' || id === 'key') {
+      var section = $(id === 'network' ? 'network-card' : 'key-card');
+      if (section) {
+        section.focus({preventScroll: true});
+        section.scrollIntoView({block: 'nearest'});
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          section.animate([{borderColor: 'var(--accent)'}, {borderColor: 'var(--border)'}], 700);
+        }
+      }
+    } else {
+      window.scrollTo(0, 0);
+    }
+  }
+
+  function settingRow(id, label, hint) {
+    var row = el('div', 'setting');
+    var text = document.createElement('div');
+    var heading = el('label', null, label);
+    heading.setAttribute('for', id);
+    var note = el('p', null, hint);
+    text.appendChild(heading);
+    text.appendChild(note);
+    var wrap = el('label', 'switch');
+    var input = document.createElement('input');
+    input.type = 'checkbox';
+    input.id = id;
+    input.setAttribute('role', 'switch');
+    input.setAttribute('aria-label', label);
+    wrap.appendChild(input);
+    wrap.appendChild(el('span'));
+    row.appendChild(text);
+    row.appendChild(wrap);
+    return row;
+  }
+
+  function ensureSettings(profile) {
+    if (renderedProfile === profile) return;
+    renderedProfile = profile;
+    var box = $('settings');
+    box.replaceChildren();
+    if (profile === 'full') {
+      box.appendChild(settingRow('write', '真实账号写入', '允许发送消息、修改配置和重载插件等操作。'));
+      var dependent = el('div', 'dependent');
+      dependent.id = 'dependent';
+      dependent.appendChild(settingRow('manage', '插件管理', '允许安装、覆盖和删除插件包。'));
+      dependent.appendChild(settingRow('low', '底层访问', '允许读取底层属性和设置入站拦截规则。'));
+      box.appendChild(dependent);
+    } else {
+      box.appendChild(settingRow('read', '真实账号读取', '允许读取真实账号信息、日志和插件数据。'));
+      var note = el('div', 'lite-note');
+      var mark = el('span', 'ico-slot');
+      mark.innerHTML = icon('info');
+      note.appendChild(mark);
+      note.appendChild(el('p', null, '虚拟终端输入、Cockpit 自更新与自身优先级调整不受读取开关控制。'));
+      box.appendChild(note);
+    }
+    box.appendChild(settingRow('redaction', '输出脱敏', '按规则清洗返回给 MCP 客户端的内容。'));
+  }
+
+  function checkedValue(id) {
+    if (!model) return false;
+    if (id === 'redaction') return model.redaction_enabled;
+    if (id === 'write') return model.full_real_account_write;
+    if (id === 'manage') return model.full_plugin_manage;
+    if (id === 'low') return model.full_low_level_access;
+    if (id === 'read') return model.lite_real_account_read;
+    return false;
+  }
+
+  function updateSettings() {
+    if (!model) return;
+    ensureSettings(model.profile);
+    ['redaction', 'write', 'manage', 'low', 'read'].forEach(function (id) {
+      var input = $(id);
+      if (input) input.checked = checkedValue(id);
+    });
+    var dependent = $('dependent');
+    if (dependent) dependent.title = model.full_real_account_write ? '' : '需先开启真实账号写入';
+    $('permission-scope').textContent = model.profile === 'full' ? '真实账号默认可读' : '按需开启读取权限';
+  }
+
+  function updateControls() {
+    var disabled = !model || busy;
+    ['service', 'redaction', 'write', 'manage', 'low', 'read', 'refresh', 'save-network', 'reset-key', 'listen-host', 'listen-port'].forEach(function (id) {
+      var node = $(id);
+      if (node) node.disabled = disabled;
+    });
+    if (model && model.profile === 'full') {
+      ['manage', 'low'].forEach(function (id) {
+        var node = $(id);
+        if (node) node.disabled = disabled || !model.full_real_account_write;
+      });
+    }
+    var restore = $('restore');
+    if (restore) restore.disabled = disabled || !(networkDirty() || dirty.host || dirty.port);
+  }
+
+  var dirty = {host: false, port: false};
+  var draftGeneration = null;
+  var draftStale = false;
+  function networkDirty() {
+    if (!model) return false;
+    return $('listen-host').value !== model.listen_host || $('listen-port').value !== String(model.listen_port);
+  }
+  function clearDraft() {
+    dirty.host = false;
+    dirty.port = false;
+    draftGeneration = null;
+    draftStale = false;
+  }
+  function markDirty(which) {
+    if (!model) return;
+    if (!dirty.host && !dirty.port) {
+      draftGeneration = model.generation;
+      draftStale = false;
+    }
+    dirty[which] = true;
+    if (draftGeneration !== null && draftGeneration !== model.generation) draftStale = true;
+    draft();
+  }
+
+  function setNetError(message) {
+    var node = $('net-error');
+    node.textContent = message || '';
+    node.hidden = !message;
+  }
+
+  function draft() {
+    if (!model) return;
+    setNetError('');
+    if (draftStale) {
+      $('net-note').classList.add('warn');
+      $('hint').textContent = 'Cockpit 状态已在别处变化，当前草稿不会提交。请点击「恢复当前值」核对后再编辑。';
+      $('save-text').textContent = model.enabled ? '保存并重新监听' : '保存设置';
+      $('restore').disabled = busy || !(networkDirty() || dirty.host || dirty.port);
+      return;
+    }
+    var typed = normalizeHost($('listen-host').value);
+    var warn = typed && !isLocal(typed);
+    $('net-note').classList.toggle('warn', !!warn);
+    $('hint').textContent = warn
+      ? '非回环地址使用明文 HTTP，Bearer 密钥和数据可能泄露给网络路径上的节点。建议仅监听回环地址或使用 SSH 隧道。'
+      : '默认仅本机可访问。端口被占用时会尝试后续端口，请以实际监听为准。';
+    $('save-text').textContent = model.enabled ? '保存并重新监听' : '保存设置';
+    $('restore').disabled = busy || !(networkDirty() || dirty.host || dirty.port);
+  }
+
+  function updateNetwork() {
+    if (!model) return;
+    if ((dirty.host || dirty.port) && draftGeneration !== null && draftGeneration !== model.generation) draftStale = true;
+    if (!dirty.host) $('listen-host').value = model.listen_host;
+    if (!dirty.port) $('listen-port').value = String(model.listen_port);
+    $('listen').textContent = !model.enabled
+      ? '未监听'
+      : model.bound ? hostPort(model.bound.host, model.bound.port) : '未监听（请稍后刷新或检查宿主日志）';
+    $('scope').textContent = !model.enabled
+      ? '未监听'
+      : model.bound ? (isLocal(model.bound.host) ? '仅本机' : '非回环监听') : '未监听';
+    var warning = model.enabled && model.bound && !isLocal(model.bound.host);
+    $('listen-warning').hidden = !warning;
+    if (warning) {
+      $('listen-warning-text').textContent = '当前实际监听 ' + hostPort(model.bound.host, model.bound.port) +
+        ' 为非回环地址；Bearer 密钥与数据以明文 HTTP 传输。请确认网络边界，推荐使用 SSH 隧道。';
+    }
+    draft();
+  }
+
+  function updateStatus() {
+    if (!model) return;
+    $('profile-badge').textContent = model.profile === 'full' ? 'Full' : 'Lite';
+    $('activity-badge').textContent = model.profile === 'full' ? 'Full' : 'Lite';
+    var pill = $('status-pill');
+    if (!model.enabled) {
+      pill.textContent = '已停用';
+      pill.className = 'pill pill--muted';
+    } else if (model.bound) {
+      pill.textContent = '运行中';
+      pill.className = 'pill';
+    } else {
+      pill.textContent = '未监听';
+      pill.className = 'pill pill--warn';
+    }
+    $('status-card').classList.toggle('off', !model.enabled);
+    var address = $('address');
+    var copy = $('copy-endpoint');
+    if (!model.enabled) {
+      address.textContent = '已停止监听，现有会话已撤销';
+      copy.hidden = true;
+    } else if (!model.bound) {
+      address.textContent = '已启用，但当前未监听；会话与工具均不可用';
+      copy.hidden = true;
+    } else if (isWildcard(model.bound.host)) {
+      address.textContent = '监听所有接口，请使用实际主机 IP 连接';
+      copy.hidden = true;
+    } else {
+      address.textContent = 'http://' + hostPort(model.bound.host, model.bound.port) + '/mcp';
+      copy.hidden = false;
+    }
+    $('service').checked = model.enabled;
+  }
+
+  function recentRows() {
+    var list = model && model.activities ? model.activities.slice(0, 2) : [];
+    var root = $('recent');
+    root.replaceChildren();
+    if (!list.length) {
+      root.appendChild(el('p', 'recent-empty', '暂无活动。'));
+      return;
+    }
+    list.forEach(function (item) {
+      var row = el('div', 'recent-row');
+      row.appendChild(el('time', null, formatClock(item.time)));
+      row.appendChild(sourceBadge(item.source));
+      row.appendChild(el('span', 'recent-event', item.event));
+      row.appendChild(el('b', null, resultLabel(item.status)));
+      root.appendChild(row);
+    });
+  }
+
+  function renderActivity() {
+    if (!model) return;
+    var all = model.activities;
+    var source = $('act-source').value || 'all';
+    var result = $('act-result').value || 'all';
+    var matching = all.filter(function (item) {
+      return (source === 'all' || item.source === source) && (result === 'all' || item.status === result);
+    });
+    var list = actCat === 'all' ? matching : matching.filter(function (item) { return item.cat === actCat; });
+    var pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+    if (!isFinite(actPage) || actPage < 1) actPage = 1;
+    if (actPage > pages) actPage = pages;
+
+    CAT_KEYS.forEach(function (key) {
+      var button = catButtons[key];
+      if (!button) return;
+      var active = key === actCat;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+      var count = button.querySelector('.act-cat-count');
+      if (count) count.textContent = String(key === 'all' ? matching.length : matching.filter(function (item) { return item.cat === key; }).length);
+    });
+
+    var body = $('act-body');
+    body.replaceChildren();
+    var pageItems = list.slice((actPage - 1) * PAGE_SIZE, actPage * PAGE_SIZE);
+    if (!pageItems.length) {
+      var emptyRow = document.createElement('tr');
+      var emptyCell = el('td', 'act-empty-cell', '当前筛选下暂无活动。');
+      emptyCell.colSpan = 5;
+      emptyRow.appendChild(emptyCell);
+      body.appendChild(emptyRow);
+    } else {
+      pageItems.forEach(function (item) {
+        var row = document.createElement('tr');
+        row.appendChild(el('td', 'act-time', formatTime(item.time)));
+        var sourceCell = el('td', 'act-source');
+        sourceCell.appendChild(sourceBadge(item.source));
+        row.appendChild(sourceCell);
+        var kindCell = el('td', 'act-kind');
+        kindCell.appendChild(el('span', 'act-cat', CATS[item.cat] || '未知类别'));
+        row.appendChild(kindCell);
+        row.appendChild(el('td', 'act-event', item.event));
+        var resultCell = el('td', 'act-result');
+        resultCell.appendChild(statusBadge(item.status));
+        row.appendChild(resultCell);
+        body.appendChild(row);
+      });
+    }
+    $('act-summary').textContent = '共 ' + list.length + ' 条记录';
+    $('act-page-info').textContent = '第 ' + actPage + ' / ' + pages + ' 页 · 每页 ' + PAGE_SIZE + ' 条';
+    $('act-prev').disabled = actPage <= 1;
+    $('act-next').disabled = actPage >= pages;
+  }
+
+  function renderAll() {
+    if (!model) return;
+    if (currentScreen !== 'activity') currentScreen = 'console';
+    showScreen(currentScreen);
+    updateStatus();
+    updateNetwork();
+    updateSettings();
+    recentRows();
+    renderActivity();
+    updateControls();
+  }
+
+  function closeDialog() {
+    if (dialog && dialog.open) dialog.close();
+    if (dialog) dialog.replaceChildren();
+  }
+
+  function destroyReveal(expired) {
+    var wasActive = revealActive;
+    revealActive = false;
+    revealDeadline = 0;
+    if (revealTimer) { clearTimeout(revealTimer); revealTimer = null; }
+    var node = $('new-key');
+    if (node) node.textContent = '';
+    closeDialog();
+    if (expired && wasActive) toast('展示已结束，新密钥仍然有效。');
+  }
+
+  function tickReveal() {
+    if (!revealActive) return;
+    if (revealTimer) clearTimeout(revealTimer);
+    var left = revealDeadline - Date.now();
+    if (left <= 0) { destroyReveal(true); return; }
+    var seconds = Math.ceil(left / 1000);
+    var count = $('reveal-seconds');
+    if (count) count.textContent = String(seconds);
+    var timer = $('reveal-timer');
+    if (timer) timer.classList.toggle('urgent', seconds <= 5);
+    var meter = $('reveal-meter');
+    if (meter) meter.style.width = (left / (REVEAL_SECONDS * 1000) * 100) + '%';
+    revealTimer = setTimeout(tickReveal, Math.min(left, 125));
+  }
+
+  function fallbackSelect(node) {
+    if (!node || !node.isConnected) return;
+    var range = document.createRange();
+    range.selectNodeContents(node);
+    var selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    toast('已选中，请手动复制');
+  }
+
+  function copyText(text, node, button, doneLabel) {
+    var fallback = function () { fallbackSelect(node); };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          if (button && button.isConnected && doneLabel) button.textContent = doneLabel;
+          else toast('已复制');
+        }).catch(fallback);
+        return;
+      }
+    } catch (error) { /* 无法访问剪贴板时回退到选择文本。 */ }
+    fallback();
+  }
+
+  function showReveal(key) {
+    revealActive = true;
+    revealDeadline = Date.now() + REVEAL_SECONDS * 1000;
+    dialog.innerHTML =
+      '<div class="modal-main">' +
+        '<div class="dialog-heading"><span class="seal">' + icon('check') + '</span><h2 id="modal-title">新密钥已生成</h2></div>' +
+        '<p id="modal-desc">请立即复制并妥善保存。关闭、隐藏或离开页面后无法再次查看。</p>' +
+        '<div class="key-reveal"><code id="new-key"></code><button class="btn primary" id="copy-key" type="button">' +
+        icon('copy') + '复制</button></div>' +
+        '<div class="timer" id="reveal-timer"><div><span role="status" id="copy-status">仅本次可见</span>' +
+        '<strong role="timer"><b id="reveal-seconds">' + REVEAL_SECONDS + '</b> 秒后清除</strong></div>' +
+        '<div class="meter"><i id="reveal-meter"></i></div></div>' +
+      '</div>' +
+      '<div class="actions"><span>倒计时不会使密钥失效</span><button class="btn" id="modal-done" type="button">立即关闭</button></div>';
+    $('new-key').textContent = key;
+    if (!dialog.open) dialog.showModal();
+    $('copy-key').addEventListener('click', function (event) {
+      if (!revealActive || Date.now() >= revealDeadline) { destroyReveal(true); return; }
+      copyText($('new-key').textContent, $('new-key'), event.currentTarget, '已复制');
+    });
+    $('modal-done').addEventListener('click', function () { destroyReveal(false); });
+    $('copy-key').focus();
+    tickReveal();
+  }
+
+  function openConfirm() {
+    if (!model || busy || pending) return;
+    dialog.innerHTML =
+      '<div class="modal-main">' +
+        '<div class="dialog-heading"><span class="seal warn">' + icon('key') + '</span><h2 id="modal-title">重置访问密钥？</h2></div>' +
+        '<p id="modal-desc">旧密钥将立即失效。所有 MCP 客户端都需要更新密钥后重新连接。</p>' +
+        '<div class="notice">' + icon('info') + ' 新密钥只显示一次，请在 ' + REVEAL_SECONDS +
+        ' 秒内复制；关闭、隐藏或离开页面会立即清除。</div>' +
+      '</div>' +
+      '<div class="actions"><button class="btn" id="modal-cancel" type="button">取消</button>' +
+      '<button class="btn danger" id="modal-confirm" type="button">重置并生成新密钥</button></div>';
+    $('modal-cancel').addEventListener('click', function () { closeDialog(); });
+    $('modal-confirm').addEventListener('click', function (event) {
+      if (busy || pending) return;
+      event.currentTarget.disabled = true;
+      startReset();
+    });
+    if (!dialog.open) dialog.showModal();
+    $('modal-cancel').focus();
+  }
+
+  function bytesToBase64(bytes) {
+    var binary = '';
+    for (var i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+    return btoa(binary);
+  }
+  function base64ToBytes(text) {
+    var binary = atob(String(text));
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+  function decodeMasked(masked, pad) {
+    if (typeof masked !== 'string' || masked.length !== 76 || !pad || pad.length !== 55) return null;
+    var raw;
+    try { raw = base64ToBytes(masked); } catch (error) { return null; }
+    if (raw.length !== 55) { raw.fill(0); return null; }
+    var out = new Uint8Array(55);
+    for (var i = 0; i < 55; i += 1) out[i] = raw[i] ^ pad[i];
+    raw.fill(0);
+    var key = null;
+    try { key = new TextDecoder('utf-8', {fatal: true}).decode(out); } catch (error) { key = null; }
+    out.fill(0);
+    return key && /^OlivOS-[A-Za-z0-9]{48}$/.test(key) ? key : null;
+  }
+
+  function startReset() {
+    if (!model || busy || pending || !pageVisible()) return;
+    var generation = model.generation;
+    var pad = new Uint8Array(55);
+    crypto.getRandomValues(pad);
+    var padBase64 = bytesToBase64(pad);
+    resetPendingHidden = !pageVisible();
+    busy = true;
+    updateControls();
+    closeDialog();
+    toast('正在重置访问密钥…');
+    request('reset', {op: 'reset', generation: generation, confirm: true, pad: padBase64}, REQUEST_TIMEOUT).then(function (res) {
+      busy = false;
+      updateControls();
+      if (res.busy) { pad.fill(0); toast('正在同步，请稍后重试'); return; }
+      if (res.timeout) { pad.fill(0); toast('等待超时，结果未知；密钥可能已重置，请稍后刷新核对'); syncNow(false); return; }
+      if (res.transport) { pad.fill(0); toast('无法连接宿主消息桥'); return; }
+      if (typeof res.reply.error === 'string') { pad.fill(0); setUnavailable('rejected'); return; }
+      var payload = res.reply.payload;
+      if (!payload || typeof payload !== 'object') {
+        pad.fill(0);
+        toast('宿主返回了无法识别的结果');
+        syncNow(false);
+        return;
+      }
+      if (payload.ok !== true) {
+        pad.fill(0);
+        failureToast(payload.error);
+        return;
+      }
+      var state = normalizeState(payload.state);
+      if (!state || state.generation <= generation || !model || model.profile !== state.profile) {
+        pad.fill(0); setUnavailable('unknown'); return;
+      }
+      model = state;
+      renderAll();
+      updateSynced();
+      var canShow = pageVisible() && !resetPendingHidden;
+      var key = canShow ? decodeMasked(payload.masked, pad) : null;
+      pad.fill(0);
+      if (!canShow) { toast('密钥已重置；页面已隐藏，新密钥不再展示'); return; }
+      if (!key) { toast('密钥可能已重置，请从宿主本地配置核对，勿重复提交'); return; }
+      showReveal(key);
+    });
+  }
+
+  function saveNetwork() {
+    if (!model || busy || pending) { if (pending) toast('正在同步，请稍后重试'); return; }
+    if (draftStale || (draftGeneration !== null && draftGeneration !== model.generation)) {
+      draftStale = true;
+      draft();
+      toast('状态已变化，旧草稿未提交；请先恢复当前值');
+      return;
+    }
+    var host = normalizeHost($('listen-host').value);
+    var portText = String($('listen-port').value || '').trim();
+    if (!host) {
+      setNetError('请输入有效的 IPv4、IPv6 地址或 localhost。');
+      $('listen-host').focus();
+      return;
+    }
+    if (!/^\d{1,5}$/.test(portText) || Number(portText) < 1 || Number(portText) > 65535) {
+      setNetError('端口应为 1 至 65535 之间的整数。');
+      $('listen-port').focus();
+      return;
+    }
+    var port = Number(portText);
+    if (host === model.listen_host && port === model.listen_port) {
+      clearDraft();
+      updateNetwork();
+      toast('监听设置没有变化');
+      return;
+    }
+    var changes = {listen_host: host, listen_port: port};
+    update(changes, model.enabled ? '监听设置已更新，请检查客户端地址' : '监听设置已保存，下次启用后生效');
+  }
+
+  function init() {
+    paintIcons();
+    buildNav();
+    buildCats();
+    fillSelect($('act-source'), SOURCE_KEYS, SOURCES, '全部来源');
+    fillSelect($('act-result'), RESULT_KEYS, RESULTS, '全部结果');
+
+    dialog = document.createElement('dialog');
+    dialog.setAttribute('aria-labelledby', 'modal-title');
+    dialog.setAttribute('aria-describedby', 'modal-desc');
+    dialog.addEventListener('cancel', function (event) {
+      event.preventDefault();
+      if (revealActive) destroyReveal(false);
+      else closeDialog();
+    });
+    dialog.addEventListener('click', function (event) {
+      if (event.target === dialog && !revealActive) closeDialog();
+    });
+    $('modal-root').appendChild(dialog);
+
+    var themeDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    function applyTheme(dark) {
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      $('theme').innerHTML = icon(dark ? 'sun' : 'moon');
+      $('theme').setAttribute('aria-label', dark ? '切换到浅色主题' : '切换到深色主题');
+      $('theme').title = dark ? '切换到浅色主题' : '切换到深色主题';
+    }
+    applyTheme(themeDark);
+    $('theme').addEventListener('click', function () {
+      themeDark = document.documentElement.dataset.theme !== 'dark';
+      applyTheme(themeDark);
+    });
+
+    document.addEventListener('click', function (event) {
+      var link = event.target.closest('[data-nav]');
+      if (!link) return;
+      event.preventDefault();
+      navigate(link.dataset.nav);
+    });
+
+    $('service').addEventListener('change', function (event) {
+      if (busy || pending) { event.target.checked = model ? model.enabled : false; if (pending) toast('正在同步，请稍后重试'); return; }
+      var next = event.target.checked;
+      update({enabled: next}, next ? 'Cockpit 已启用' : 'Cockpit 已停用，MCP 会话已撤销');
+    });
+    $('settings').addEventListener('change', function (event) {
+      var input = event.target;
+      if (!input || !input.id || !model) return;
+      var keys = {redaction: 'redaction_enabled', write: 'full_real_account_write', manage: 'full_plugin_manage', low: 'full_low_level_access', read: 'lite_real_account_read'};
+      var key = keys[input.id];
+      if (!key) return;
+      if (busy || pending) {
+        input.checked = checkedValue(input.id);
+        if (pending) toast('正在同步，请稍后重试');
+        return;
+      }
+      var next = input.checked;
+      var labels = {redaction: '输出脱敏', write: '真实账号写入', manage: '插件管理', low: '底层访问', read: '真实账号读取'};
+      var changes = {};
+      changes[key] = next;
+      update(changes, labels[input.id] + (next ? '已开启' : '已关闭'));
+    });
+
+    $('listen-host').addEventListener('input', function () { markDirty('host'); });
+    $('listen-port').addEventListener('input', function () { markDirty('port'); });
+    $('restore').addEventListener('click', function () {
+      if (!model) return;
+      clearDraft();
+      $('listen-host').value = model.listen_host;
+      $('listen-port').value = String(model.listen_port);
+      setNetError('');
+      draft();
+    });
+    $('network').addEventListener('submit', function (event) {
+      event.preventDefault();
+      saveNetwork();
+    });
+
+    $('refresh').addEventListener('click', function () {
+      if (!model || busy) return;
+      if (pending) { toast('正在同步，请稍后重试'); return; }
+      syncNow(true);
+    });
+    $('copy-endpoint').addEventListener('click', function () {
+      copyText($('address').textContent, $('address'), null, null);
+    });
+    $('reset-key').addEventListener('click', function () {
+      if (!model || busy || pending) { if (pending) toast('正在同步，请稍后重试'); return; }
+      openConfirm();
+    });
+
+    $('act-source').addEventListener('change', function () { actPage = 1; renderActivity(); });
+    $('act-result').addEventListener('change', function () { actPage = 1; renderActivity(); });
+    $('act-prev').addEventListener('click', function () {
+      if (actPage <= 1) return;
+      actPage -= 1;
+      renderActivity();
+    });
+    $('act-next').addEventListener('click', function () {
+      actPage += 1;
+      renderActivity();
+    });
+
+    function handleHidden() {
+      destroyReveal(false);
+      if (pending && pending.op === 'reset') resetPendingHidden = true;
+    }
+
+    window.addEventListener('message', function (event) {
+      if (event.source !== window.parent) return;
+      var data = event.data;
+      if (!data || data.type !== 'olivos:plugin_visibility') return;
+      var next = data.visible === true;
+      if (next === hostVisible) {
+        if (next && embedded && pageVisible()) syncNow(false);
+        return;
+      }
+      hostVisible = next;
+      if (!pageVisible()) handleHidden();
+      else if (embedded) syncNow(false);
+    });
+    document.addEventListener('visibilitychange', function () {
+      docVisible = !document.hidden;
+      if (!pageVisible()) handleHidden();
+      else if (embedded) syncNow(false);
+    });
+    window.addEventListener('pagehide', handleHidden);
+
+    if (!embedded) {
+      setUnavailable('standalone');
+      return;
+    }
+    showScreen('loading');
+    setInterval(function () {
+      if (!pageVisible()) return;
+      if (pending || busy) return;
+      syncNow(false);
+    }, SYNC_INTERVAL);
+    if (pageVisible()) syncNow(false);
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

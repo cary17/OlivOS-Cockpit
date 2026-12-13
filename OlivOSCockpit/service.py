@@ -18,7 +18,7 @@ try:
 except BaseException:
     web = None
 
-from . import host, protocol, redaction
+from . import activity, host, protocol, redaction
 from .contracts import (
     CALL_TIMEOUT,
     MAX_BODY,
@@ -110,6 +110,7 @@ class _Audit:
             else _AUDIT_UNKNOWN
 
     def emit(self, context, outcome):
+        _note(context, 'tool', outcome, tool=self.tool)
         try:
             elapsed = max(0, int((monotonic() - self.start) * 1000))
             _host_log(context, 'audit.tool_call: tool=%s; access=%s; client=%s; '
@@ -134,6 +135,14 @@ def _host_log(context, message, level):
         pass
 
 
+def _note(context, code, outcome='ok', tool=None):
+    """活动观察：只传固定枚举与静态工具名；任何失败不影响请求。"""
+    try:
+        activity.client(context, code, outcome, tool=tool)
+    except BaseException:
+        pass
+
+
 class _Sessions:
     """仅内存会话；先清过期，再淘汰最旧。owner 为 token 摘要，轮换即失效。
 
@@ -141,14 +150,18 @@ class _Sessions:
     原子生命周期建立/过期/淘汰/删除，没有独立的会话→标签映射。
     """
 
-    def __init__(self, on_end=None):
+    def __init__(self, on_end=None, context=None):
         self._items = {}
         self._lock = threading.Lock()
         self._on_end = on_end
+        self._context = context
 
     def _ended(self, reason, count):
-        if count and self._on_end is not None:
-            self._on_end('client.legacy_invalidated: %d MCP session(s); %s.' % (count, reason))
+        if count:
+            if self._context is not None:
+                _note(self._context, 'legacy_invalidated')
+            if self._on_end is not None:
+                self._on_end('client.legacy_invalidated: %d MCP session(s); %s.' % (count, reason))
 
     def create(self, version=protocol.DEFAULT_LEGACY, owner='', client=_UNKNOWN_CLIENT):
         with self._lock:
@@ -484,8 +497,11 @@ class _Pool:
                         if task.audit is not None:
                             task.audit.phase(self.context, 'after_send',
                                              'returned' if finished else 'failed')
-                    elif task.audit is not None:
-                        task.audit.phase(self.context, 'after_send', 'skipped')
+                        _note(self.context, 'after_send', 'ok' if finished else 'error')
+                    else:
+                        if task.audit is not None:
+                            task.audit.phase(self.context, 'after_send', 'skipped')
+                        _note(self.context, 'after_send', 'skipped')
             except asyncio.CancelledError:
                 _cancel(task)
             except BaseException:
@@ -558,7 +574,7 @@ class _Service:
         self.tools = tuple(tools)
         self.by_name = {tool.name: tool for tool in self.tools}
         self.timeout = timeout
-        self.sessions = _Sessions(self._log_client)
+        self.sessions = _Sessions(self._log_client, context)
         self._modern_seen = {}
         self._client_log_times = deque()
         self.manager = manager
@@ -660,6 +676,7 @@ class _Service:
             self._log_client('client.legacy_established: MCP session established; '
                              'client=%s; client_version=%s; version=%s.'
                              % (product, version, req.version))
+            _note(self.context, 'legacy_open')
             return
         # shortcut: same product shares a label; separate instances need a protocol-level identity.
         now = monotonic()
@@ -669,6 +686,7 @@ class _Service:
             self._log_client('client.modern_activity: MCP client activity observed; '
                              'client=%s; client_version=%s; version=%s.'
                              % (product, version, req.version))
+            _note(self.context, 'modern')
 
     def close(self):
         if not self._closed:
@@ -734,6 +752,8 @@ class _Service:
         self.site = None
         self.bound = None
         self._serving = True
+        if site is not None:
+            _note(self.context, 'stopped')
         await self._close_site(site)
 
     async def _reconcile(self):
@@ -796,6 +816,7 @@ class _Service:
                             self._log('service.bind_os_error: The operating system could not bind the MCP endpoint.', 4)
                     else:
                         self._log('service.bind_failed: Unexpected error starting the MCP listener.', 4)
+                    _note(self.context, 'bind_error', 'error')
                     return
                 continue
             ports = _listener_ports(self.runner)
@@ -804,6 +825,7 @@ class _Service:
                 await self._close_site(site)
                 self._serving = True
                 self._log('service.bind_inconsistent: Listener addresses did not bind the same port.', 4)
+                _note(self.context, 'bind_error', 'error')
                 return
             self.site = site
             self.bound = None
@@ -811,6 +833,7 @@ class _Service:
                 self.bound = (host_name, port)
                 self._serving = True
                 self._log('Service listening on %s:%d.' % (host_name, port), 2)
+                _note(self.context, 'listen')
                 return
             try:
                 accepted = await self._confirm_fallback(manager, snapshot, port)
@@ -824,12 +847,15 @@ class _Service:
                 self.bound = (host_name, port)
                 self._serving = True
                 self._log('Service listening on %s:%d.' % (host_name, port), 2)
+                _note(self.context, 'fallback')
                 return
             await self._stop_site()
             self._log('service.port_unconfirmed: Could not confirm port write-back; candidate listener closed.')
+            _note(self.context, 'bind_error', 'error')
             return
         self._serving = True
         self._log('service.ports_exhausted: Configured and fallback ports are in use; check listen_port.')
+        _note(self.context, 'bind_error', 'error')
 
     async def _confirm_fallback(self, manager, snapshot, port):
         """持有候选端口，等待配置管理器写回并在第二次观测后发布。"""
@@ -1040,6 +1066,7 @@ class _Service:
         negotiated, (product, version) = result
         self._log('client.legacy_closed: MCP session ended; client=%s; '
                   'client_version=%s; version=%s.' % (product, version, negotiated), 2)
+        _note(self.context, 'legacy_closed')
         return protocol.Reply(204)
 
     def _limits(self, request):
@@ -1206,24 +1233,30 @@ class _Service:
         if req.method == 'ping':
             if req.modern:
                 raise protocol.Reject(404, protocol.METHOD_NOT_FOUND, 'Method not found')
-            return self._encode(protocol.result_body(req.ident, {}), False, policy=policy,
-                                host_credentials=False), None
+            reply = self._encode(protocol.result_body(req.ident, {}), False, policy=policy,
+                                 host_credentials=False)
+            _note(self.context, 'ping')
+            return reply, None
 
         if req.method == 'server/discover':
             if not req.modern:
                 raise protocol.Reject(404, protocol.METHOD_NOT_FOUND, 'Method not found')
-            return self._encode(
+            reply = self._encode(
                 protocol.result_body(req.ident, protocol.discover_result(self._server_info()), True), True,
-                policy=policy, host_credentials=False), None
+                policy=policy, host_credentials=False)
+            _note(self.context, 'discover')
+            return reply, None
 
         if req.method == 'tools/list':
             if req.params.get('cursor') is not None:
                 raise protocol.Reject(400, protocol.INVALID_PARAMS, 'Unknown cursor')
             result = protocol.list_result(self.tools, self._server_info()) if req.modern else {
                 'tools': [tool.definition() for tool in self.tools]}
-            return self._encode(
+            reply = self._encode(
                 protocol.result_body(req.ident, result, req.modern), req.modern,
-                policy=policy, host_credentials=False), None
+                policy=policy, host_credentials=False)
+            _note(self.context, 'list')
+            return reply, None
 
         if req.method == 'tools/call':
             return await self._call(req, policy, client)
@@ -1614,6 +1647,31 @@ def can_start():
         return _ACTIVE is None and _STARTING is None and _pool_released()
 
 
+def webui_bound(manager):
+    """当前 owner 已实际绑定的监听端点；配置值、未监听或 owner 不符返回 None。"""
+    with _ACTIVE_LOCK:
+        service = _ACTIVE
+    if service is None or getattr(service, 'manager', None) is not manager:
+        return None
+    try:
+        bound = service.bound
+        site = service.site
+        serving = service._serving
+        closed = service._closed
+    except BaseException:
+        return None
+    if closed or not serving or site is None:
+        return None
+    if type(bound) is not tuple or len(bound) != 2:
+        return None
+    host_name, port = bound
+    if (type(host_name) is not str or not host_name
+            or type(port) is not int or not 1 <= port <= 65535):
+        return None
+    return bound
+
+
 __all__ = [
     'HOST', 'apply_config', 'create_app', 'request_stop', 'start', 'start_managed',
+    'webui_bound',
 ]

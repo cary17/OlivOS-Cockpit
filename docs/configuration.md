@@ -5,7 +5,7 @@
 首次启动 Cockpit 时会在 `<插件数据根>/OlivOSCockpit/control/` 创建 `config.json` 和 `redaction.json` 的缺失模板。新建的 `config.json` 自动生成随机 `server.api_key`（`OlivOS-` 加 48 位 ASCII 字母数字），顶层 `enabled` 默认 `false`，不会自行监听；需维护者在本地设为 `true` 后按正常启动流程尝试监听（端口仍可能回退）。已有配置文件的 key 保留、空 key 补写与 `enabled` 规则见[字段表](#configjson-字段)，写入与发布时机见[热更新](#热更新迁移与回退)。插件数据根由 `OlivOS.infoAPI.OlivOS_plugin_data_path` 决定：绝对路径直接使用，相对路径按 OlivOS 启动时的工作目录解析；默认是 `<宿主运行目录>/plugin/data/`，不一定在程序安装目录内。容器部署请查看容器内的实际路径及对应挂载。Full 与 Lite 使用同一 namespace，共用同一个数据根时也共用这两个文件。
 
 - 下载模板：[config.example.json](examples/config.example.json) · [redaction.example.json](examples/redaction.example.json)。在 GitHub 文件页使用 **Raw** 或 **Download raw file**。示例模板含 `enabled: false` 和空 key，不预设真实密钥；直接用作 `config.json` 时，启动会补写随机 key 并保持 `enabled: false`，需维护者在本地设为 `true` 后再用。使用旧 OPK 时，先切到与 OPK 相同的发布 tag 查看该版本的配置说明。
-- 本地文件名是 `config.json` 和 `redaction.json`，不带 `.example`。已有配置应当在原文件上修改，不要用默认模板覆盖。配置不通过环境变量或 MCP 读写；不要共享含真实密钥的文件。
+- 本地文件名是 `config.json` 和 `redaction.json`，不带 `.example`。已有配置应当在原文件上修改，不要用默认模板覆盖。配置不通过环境变量或 MCP 读写；可选的宿主 WebUI 管理页是另一本地写入口（见[下文](#webui-管理入口)）；不要共享含真实密钥的文件。
 - 两个文件都要求 UTF-8 JSON 对象，推荐无 BOM；不要写注释、尾逗号或重复键。未知字段、组不是对象、字段类型不对都会导致配置失效。旧平铺格式（无 `version`）的 `config.json` 与 `redaction.json` 限 64 KiB；v2 / v3 版本化 `config.json` 多留 256 字节给分组和端口写回。下表用点号表示对象层级，不是字面字段名；除了 `version`，可省略字段或整组并采用默认值。
 
 ## `config.json` 字段
@@ -31,6 +31,14 @@
 - 仅 `version: 2` 的嵌套配置接受上述两个嵌套旧子开关；仅无 `version` 的旧平铺配置接受平铺旧键 `full_plugin_install` / `full_plugin_delete`。
 - `version: 3` 配置写旧别名（嵌套 `plugin_install` / `plugin_delete` 或平铺 `full_plugin_*`）按未知字段拒绝，不回退兼容。
 - 两个旧开关均为 `true` 时迁移为 `plugin_manage: true`；仅一个为 `true`（另一个为 `false` 或缺省）时迁移为 `plugin_manage: false`（等效缺省，不写出该叶），并向宿主日志写入 `config.opk_permission_reduced` 安全警告，提示原授权组合不再等价，需要人工复核；两个均为 `false` 或全部缺省时不写新叶（取默认 `false`），也不告警；其他设置原样保留。
+
+## WebUI 管理入口
+
+OlivOS 宿主自带的 WebUI 可在插件页面中打开 Cockpit 的本地管理页。该页面不是 MCP，不新增工具，也不改变 MCP、插件加载或静态工具表；它不另设 HTTP 服务或接管宿主登录，与 MCP 使用同一份本地 `config.json`，经配置管理器白名单原子修改，并由配置监督按稳定读取后发布。页面只在**官方 WebUI 已认证消息桥可用**且**同一插件加载器中加载了官方接入版 OPK `OlivaDiceWebUI`**时可用；解包源码、独立服务版 `OlivaDiceWebUIStandalone` 不满足条件，清单声明与元数据也不证明签名。页面入口声明可能仍出现在插件元数据中，但条件不满足时只显示不可用，不读取配置、活动或密钥。
+
+已认证的 WebUI 管理者可在有效稳定配置上修改：顶层 `enabled`、`server.listen_host`、`server.listen_port`、`privacy.redaction_enabled`，以及当前档位的权限开关——Full 的 `permissions.full.real_account_write.enabled` / `plugin_manage` / `low_level_access`，或 Lite 的 `permissions.lite.real_account_read`。该控制权独立于 MCP 是否启用，即使 `enabled: false` 也可用；但不能切换档位或开启另一档的开关。页面不能读回既有 `server.api_key`，只能在明确确认后重置；新 key 仅展示一次 15 秒，旧 key 立即失效。若关闭展示或丢失回执，由维护者从宿主本地配置找回，不要通过 MCP 索取。
+
+页面写入不提供与外部编辑器或另一实例的并发 compare-and-swap；原子替换不等于跨进程协调，报错或断线不自动重试。非回环监听会以明文 HTTP 暴露 key 和数据，页面不改变这一风险。活动区只保留本插件最近 256 条内存记录，不含参数、IP、key 或响应原文，也不是持久审计。
 
 ## 路径屏蔽
 

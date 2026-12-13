@@ -26,7 +26,7 @@
 
 2026-12-12 的增量开发源码为 OlivOS **1.0.8-beta.1**，固定 commit [`0001a88bd884`](https://github.com/OlivOS-Team/OlivOS/tree/0001a88bd8843bfd0d569a1b28d8dbb87cfe2174)：核查 QQ 兼容门面、Markdown 图片尺寸与托管生命周期接缝。新增绑定不计入上表历史定义数，也不将历史 `source` 改标；这不代表实机验收。
 
-2026-12-13 增量核查 OlivOS **1.0.8-beta.7**，固定 commit [`f53a901f66e4`](https://github.com/OlivOS-Team/OlivOS/tree/f53a901f66e450bec1472772f51c1821734878bb)：核对 OPK 校验、插件初始化与调度、Milky 查询、原生回调日志及配置缓存。与 beta.1 相比宿主 Python 包源码未变；不重标历史台账，不代表实机验收。
+2026-12-13 增量核查 OlivOS **1.0.8-beta.7**，固定 commit [`f53a901f66e4`](https://github.com/OlivOS-Team/OlivOS/tree/f53a901f66e450bec1472772f51c1821734878bb)：其中 Python 包与 `webUI/static/app.js` 按 Git blob 比对，核对 OPK 校验、插件初始化与调度、Milky 查询、原生回调日志、WebUI 插件页面消息桥及配置缓存。与 beta.1 相比宿主 Python 包源码未变；不重标历史台账，不代表实机验收。
 
 ## 2. 工具行为细节
 
@@ -44,7 +44,7 @@
 
 已安装包发现、`cockpit_meta` 和安装冲突扫描按宿主规则忽略 `.opk` 扩展名大小写，保留实际路径大小写。安装及删除仍要求精确的顶层小写 `.opk` 后缀文件名，不把改写大小写当作同一目标。`cockpit_plugins` 按宿主分组目录布局递归发现，最多 10 层、全树 500 条目录项，仍受累计 64 MiB 源读取预算约束；超限或无法安全扫描会标记截断。清单元数据增加有界 `support`、`message_mode`、`menu_config`、`webui_config` 声明。嵌套记录提供包根内相对 `package_path`；`cockpit_meta` 的 `namespace`、顶层 `filename`、`package_path` 三选一。扫描不完整时拒绝 namespace 唯一性结论。安装和删除仍只操作顶层包，不得把嵌套路径剥成 basename 后当作同一目标。
 
-指定 `bot_hash` 时诊断按已核实的宿主分支解释 `support` 三维匹配及实际调用顺序，提醒前序插件可能阻断；匹配不证明回调成功。只读检查现存类字典的回调声明，不执行 descriptor。菜单与 WebUI 只显示声明，不证明资源齐全、认证可用或页面可运行，不提供任意菜单调用。历史台账基线没有原生调度接口；新版能力由下述独立只读工具探测，缺失时不伪造任务列表。
+指定 `bot_hash` 时诊断按已核实的宿主分支解释 `support` 三维匹配及实际调用顺序，提醒前序插件可能阻断；匹配不证明回调成功。只读检查现存类字典的回调声明，不执行 descriptor。插件声明的菜单与 WebUI 资源只按声明解释，不证明资源齐全、认证可用或页面可运行，不提供任意菜单调用；Cockpit 自己的可选管理页另见 [WebUI 控制台页面](#webui-控制台页面可选)，同样不属于 `tools/list`。历史台账基线没有原生调度接口；新版能力由下述独立只读工具探测，缺失时不伪造任务列表。
 
 `cockpit_capabilities(bot_hash?, tool?)` 只读预检当前档位工具的权限、读写属性与有限原生方法是否存在；对状态／版本和 Milky 登录查询按固定宿主适配器分支给出 `supported`、`unsupported` 或 `unknown`，`runtime_verified` 恒为 false。不构造事件、不探测网络或发送消息，也不据账号字典成员判断在线。真实查询无结果与调用异常保持原错误文案，分别补充 `no_native_result` 与 `native_call_failed` 原因；静态支持不替代运行调用。通用只读查询在构造合成 Event 后清空该事件的 `log_func`，避免宿主内部强制开启的回调日志记录查询结果；不修改全局日志，也不屏蔽构造期、适配器自身日志或 Cockpit 审计。
 
@@ -305,9 +305,21 @@ MCP 离线时无法用 `cockpit_reload` 自救：它依赖在线的服务，不�
 - 正常构造的工具结果在 `_meta["io.olivoscockpit/operationId"]` 返回同一关联值。`audit.operation` 单独记录 `response` 的 `written/not_written/revoked`（代次变化导致安全替换） 和存在回执后回调时 `after_send` 的 `attempted/returned/failed/skipped`。`returned` 只表示回调返回，不证明回调内部吞掉的 SDK 错误没有发生；这些记录不是用户身份，也不改变授权。降级响应可能没有关联值，输出字段规则仍可清洗它。
 - 审计尽力投递给宿主；宿主队列满可能丢日志，是否写盘及保留多久由宿主决定。`cockpit_log` 只能读取已落盘的有限窗口，查不到记录不等于操作未发生。
 
+### WebUI 控制台页面（可选）
+
+Cockpit 另有一个可选管理页，只经 OlivOS 宿主自带 WebUI 的已认证插件页面/消息桥打开。它不是 MCP 工具，不另设 HTTP 服务、不导入 `OlivaDiceWebUI` 代码、不接管登录。MCP、插件加载与 `tools/list` 静态工具表保持独立；页面不可用不影响服务监听或工具注册。
+
+可用条件是宿主 WebUI 的消息桥可用，并且**同一插件加载器中加载了官方接入版 OPK `OlivaDiceWebUI`**。解包源码、独立服务版 `OlivaDiceWebUIStandalone` 不满足。Cockpit 通过加载清单、OPK 来源标记、初始化失败标记与官方 iframe 声明 `webui/olivadice.html` 判断；这些元数据不证明签名或可信来源。页面声明可能仍由 `cockpit_plugins` / `cockpit_meta` 投影，但条件不满足时页面只显示不可用，不读取配置、活动或密钥。
+
+已认证的 WebUI 管理者获得独立于 MCP 的敏感控制权。即使 `enabled: false`（MCP 已停用），只要配置仍有效稳定，就可修改顶层 `enabled`、`server.listen_host` / `server.listen_port`、`privacy.redaction_enabled`，以及当前档位的权限开关：Full 的 `permissions.full.real_account_write.enabled` / `plugin_manage` / `low_level_access`，或 Lite 的 `permissions.lite.real_account_read`。页面不能切换档位、不能开启另一档的开关，也不授予任何平台自身权限。写入经配置管理器白名单原子修改，由配置监督在连续稳定读取后发布；这与本地编辑共用同一稳定发布路径，不提供与外部编辑器或另一实例的 compare-and-swap，报错或断线不自动重试。
+
+页面回报配置快照中的监听值与实际绑定端点；端口回退后仍以实际绑定为准。页面不能读回既有 `server.api_key`，只能在明确确认后重置。旧 key 立即失效，新 key 只展示一次 15 秒；一次性展示使用临时随机掩码与 XOR 拆分到独立请求/回包，避免明文进入宿主缓存回包。这不是传输加密，不能清除剪贴板、抓包或宿主缓存中的副本；关闭展示或丢失回执后，由维护者从未经 MCP 的宿主本地配置找回，Cockpit 不提供再次查看或经 MCP 重置的接口。
+
+活动区只保留本插件最近 256 条内存记录，覆盖 MCP 客户端动作、WebUI 更改、本地配置变化与自动事件，按来源、类别、操作摘要、结果和本地时间显示；不记录参数、IP、key 或响应原文，不跨插件汇总，随加载器重启清空，不是持久审计。页面与 MCP 一样不提供 TLS；非回环监听会以明文 HTTP 暴露 key 和数据。宿主 WebUI 负责校验会话与页面来源，但同一加载器内的插件不是隔离边界，不能把同进程或元数据声明当作互信或签名证据。
+
 ### 客户端接入
 
-默认端点为 `http://127.0.0.1:8767/mcp`，其中 8767 只是示例默认值；实际端点随 `server.listen_host` / `server.listen_port` 变化，端口回退后以监听成功日志中的真实绑定端口为准；使用者也可查看本地 `config.json` 的 `server.listen_port`，但不要通过 MCP 读取该控制文件。首次启动会为新建的 `config.json` 自动生成随机 `server.api_key` 并默认 `enabled: false`，需维护者在本地设为 `true` 才启用；已有空 key 会补写随机 key 并保持 `enabled: false`。顶层 `enabled: false` 时整个 Cockpit 停止，不再监听。key 只从本地 `control/config.json` 取得并放入客户端私密配置，不粘贴到对话或日志。配置细节见[配置指南](configuration.md)。通过 Streamable HTTP 的 POST 请求接入。请求头包括：
+默认端点为 `http://127.0.0.1:8767/mcp`，其中 8767 只是示例默认值；实际端点随 `server.listen_host` / `server.listen_port` 变化，端口回退后以监听成功日志中的真实绑定端口为准；使用者也可查看本地 `config.json` 的 `server.listen_port`，但不要通过 MCP 读取该控制文件。首次启动会为新建的 `config.json` 自动生成随机 `server.api_key` 并默认 `enabled: false`，需维护者在本地或通过上述管理页启用；已有空 key 会补写随机 key 并保持 `enabled: false`。顶层 `enabled: false` 时 MCP 不再监听，保留配置监督和可选的 WebUI 管理入口。既有 key 从本地 `control/config.json` 取得并放入客户端私密配置，不粘贴到对话或日志。配置细节见[配置指南](configuration.md)。通过 Streamable HTTP 的 POST 请求接入。请求头包括：
 
 ```text
 Authorization: Bearer <config.json 中的 server.api_key>
@@ -373,7 +385,7 @@ Accept: application/json, text/event-stream
 ## 9. 验收边界与测试
 
 - 无 `aiohttp` 的环境会跳过 HTTP 相关集成测试，未显式启用时也会跳过真实加载器测试；跳过不等于通过。`test_service_core.py` 的无 HTTP 库单元测试不能替代真实传输验收。
-- OPK 解包目录删除后首次调用、Full/Lite 模块物理隔离、接口台账/工具绑定与资源预算均有独立回归检查。
+- OPK 解包目录删除后首次调用、Full/Lite 模块物理隔离、接口台账/工具绑定与资源预算均有独立回归检查。WebUI 管理页的消息桥形状、条件、配置白名单、活动和密钥掩码有单元回归，但不替代真实宿主 WebUI 与 `OlivaDiceWebUI` 的页面验收；自动打开或刷新由宿主前端决定。
 - `.github/workflows/test.yml` 覆盖目标 OS/架构的 Python 3.11 单元测试与 Full/Lite 构建检查；不能由源码、stub 或 CI runner 推断任一实际 OlivOS 发行包、二进制宿主、容器或消息送达已验收。若基础文件后端不可用并影响控制文件/配置初始化，服务 fail-closed 且不监听，客户端无法取得工具列表；仅服务已就绪而个别资源或操作原语不可用时，相关工具才保留并返回结构化错误。不得做有竞态的路径降级。
 - 台账不是“所有接口均可执行”的承诺。未安全绑定的接口内部保留，已经发布的工具仍可能因权限、账号模型或运行时能力缺失而安全失败。
 

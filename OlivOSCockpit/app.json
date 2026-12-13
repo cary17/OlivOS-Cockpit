@@ -10,5 +10,8 @@
     "message_mode": "olivos_string",
     "support": [
         {"sdk": "all", "platform": "all", "model": "all"}
+    ],
+    "webui_config": [
+        {"title": "OlivOS Cockpit", "type": "iframe", "path": "webui/index.html"}
     ]
 }

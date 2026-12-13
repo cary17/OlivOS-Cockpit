@@ -13,6 +13,7 @@ RELEASE = json.loads((ROOT / 'OlivOSCockpit' / 'app.json').read_text(encoding='u
 FULL_ONLY = {'full_only.py', 'adapter_tools.py', 'file_write.py', 'account_write.py',
              'intercept.py', 'plugin_install.py', 'plugin_delete.py', 'qqguild_write.py',
              'qqguild_richtext.py', 'qqguild_media_write.py'}
+WEBUI = ROOT / 'OlivOSCockpit' / 'webui'
 _spec = importlib.util.spec_from_file_location('build_opk', ROOT / 'scripts' / 'build_opk.py')
 builder = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(builder)
@@ -33,10 +34,11 @@ class BuildTests(unittest.TestCase):
                     expected.discard('catalog_tools.py')
                     if lite:
                         expected -= FULL_ONLY
-                    expected |= {'app.json', 'LICENSE'}
+                    expected |= {'webui/index.html', 'app.json', 'LICENSE'}
                     self.assertEqual(names, expected, path.name)
+                    self.assertEqual(archive.read('webui/index.html'), (WEBUI / 'index.html').read_bytes())
+                    self.assertTrue({'activity.py', 'webui_bridge.py'} <= names)
                     self.assertEqual(archive.read('LICENSE'), (ROOT / 'LICENSE').read_bytes())
-                    self.assertTrue(all('/' not in name for name in names))
                     raw = archive.read('app.json')
                     self.assertFalse(raw.startswith(b'\xef\xbb\xbf'))
                     manifest = json.loads(raw)
@@ -45,6 +47,9 @@ class BuildTests(unittest.TestCase):
                     self.assertEqual(manifest['compatible_svn'], 190)
                     self.assertIs(type(manifest['svn']), int)
                     self.assertEqual(manifest['svn'], 2)
+                    self.assertEqual(manifest['webui_config'],
+                                     [{'title': 'OlivOS Cockpit', 'type': 'iframe',
+                                       'path': 'webui/index.html'}])
                     for name in names:
                         if name.endswith('.py'):
                             text = archive.read(name).decode('utf-8')
