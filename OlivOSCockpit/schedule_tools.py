@@ -15,7 +15,7 @@ _MAX_EPOCH_BITS = 32
 SETTINGS_BYTES = 64 * 1024
 _SETTINGS_REL = 'conf/plugin_schedule.json'
 _MAX_ZONE_CHARS = 128
-# 与宿主 _SCHEDULE_OPERATIONS 的取值一致；只投影这三个已核实操作。
+# 保留旧版 update；1.0.8-beta.8 整实例更新时，加载器收到的操作是 stop。
 _LIFECYCLE_OPERATIONS = frozenset(('restart', 'update', 'stop'))
 # 与宿主 pluginSchedule._TASK_ID 一致：1–64 个 ASCII 字母数字与 _ . -
 _TASK_ID = re.compile(r'[a-zA-Z0-9_.-]{1,64}\Z')

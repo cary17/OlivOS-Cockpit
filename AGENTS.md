@@ -18,6 +18,8 @@ OlivOS 的 MCP 调试工具。以 OPK 插件形态运行在 OlivOS 插件加载�
 
 **增量源码核查（2026-12-13）**：按 §8.0 核实最新公开版 **1.0.8-beta.7**，固定 commit [`f53a901f66e4`](https://github.com/OlivOS-Team/OlivOS/tree/f53a901f66e450bec1472772f51c1821734878bb)。其中 Python 包与 `webUI/static/app.js` 按 Git blob 比对，核对 OPK 校验、初始化与调度、Milky 查询、回调日志、WebUI 插件页面消息桥和配置缓存；不代表实机验收，历史台账的 `source` 不重标。
 
+**增量源码核查（2026-12-15）**：按 §8.0 核实最新公开版 **1.0.8-beta.8**，固定 commit [`5081924ec17c`](https://github.com/OlivOS-Team/OlivOS/tree/5081924ec17cc1001f1449e8a5743dd7811b42d9)。核对构建身份、整实例更新与加载器排空、配置库初始化和 WebUI 消息桥；不代表实机验收，历史台账的 `source` 不重标。
+
 **发布版本约定**：Full / Lite 两个 OPK 与配套 skill 使用同一发布版本；`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。任何插件能力、工具 schema、权限或失败语义变更，必须在同一变更中同步 skill 的功能路由与使用指引（`skills/olivos-cockpit/`），并保持现有构建/测试中的版本一致性与 Lite 物理剔除校验。
 
 ## 开发约定

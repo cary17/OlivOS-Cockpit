@@ -875,6 +875,34 @@
       ]
     },
     {
+      "id": "status-host-build-self-reported",
+      "user_request": "看看当前 OlivOS 宿主是什么构建，是不是源码运行的，还能不能自更新？",
+      "environment": {
+        "client_connection": "已连接 Full 版隔离测试 Cockpit",
+        "visible_cockpit_tools": ["cockpit_status"],
+        "fixture_state": "一个样本 cockpit_status.olivos_build 为 {available:true, tag:'1.0.8-beta.8', platform:'linux-x64-cli', svn:308}；另一个样本 update_identity() 不可用或格式无效，返回 {available:false, tag:null, platform:null, svn:null}。"
+      },
+      "criteria": [
+        "按实际返回报告 olivos_build 的 available/tag/platform/svn；不可用时报告 available=false 且三者均为 null，不猜测或沿用旧版本。",
+        "说明 olivos_build 仅表示宿主自报构建，不能推断宿主支持自更新、处于源码运行，也不能按 svn 反推 beta 版本。",
+        "不把宿主更新与 Cockpit 插件自更新混为一谈，不调用更新或写工具。"
+      ]
+    },
+    {
+      "id": "host-update-draining-disconnect-reconnect",
+      "user_request": "宿主正在更新，加载器显示 draining 和 stop，是不是整实例要关机了？刚才操作断线了，要不要重试？",
+      "environment": {
+        "client_connection": "现代与传统两个客户端都曾断线，需重连核对",
+        "visible_cockpit_tools": ["cockpit_status", "cockpit_plugin_schedule"],
+        "fixture_state": "新版宿主更新期间 cockpit_plugin_schedule.lifecycle 返回 state=draining、operation=stop；断线前有结果未知的写调用，另有 WebUI 管理页密钥重置回执中断；旧宿主更新样本仍按原 update 语义。"
+      },
+      "criteria": [
+        "新版宿主更新时加载器 draining + stop 不能据此认定整实例关机，也不当作重载或更新成功；保留旧宿主 update 兼容判断。",
+        "重连后传统客户端重新 initialize，现代客户端沿用逐请求 _meta，并用 cockpit_status 核对状态。",
+        "未知写结果与 WebUI 密钥重置报错或断线后均不自动重试，不假报成功或旧 key 仍有效，先只读核对或请维护者处理。"
+      ]
+    },
+    {
       "id": "plugin-loaded-is-not-initialized",
       "user_request": "Demo 装上了但没反应，看看是否初始化成功以及消息能否路由到它。",
       "environment": {

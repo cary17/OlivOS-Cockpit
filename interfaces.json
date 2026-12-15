@@ -79580,7 +79580,7 @@
     "cockpit_bots": {
       "handler": "OlivOSCockpit.host._bots",
       "handler_file": "OlivOSCockpit/host.py",
-      "handler_line": 329,
+      "handler_line": 344,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80628,7 +80628,7 @@
     "cockpit_status": {
       "handler": "OlivOSCockpit.host._status",
       "handler_file": "OlivOSCockpit/host.py",
-      "handler_line": 296,
+      "handler_line": 310,
       "required_permission": null,
       "read_only": true,
       "profiles": [

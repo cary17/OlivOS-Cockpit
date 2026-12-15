@@ -14,18 +14,19 @@
 
 4. 定时任务未运行或重载排空问题，用 `cockpit_plugin_schedule` 按 namespace 查询；保留运行状态、不可用与错误标记，不通过低层工具补猜。需要判断“事件是否进入插件加载器”时再取少量 raw；仅“排查不响应”不等于授权注入命令、发消息或重载。
 5. MCP 在宿主托管重启/更新/停止后可能保持离线：若 Cockpit 已执行插件 save、加载器随后因保存失败或超时被拒绝且未重 init，`enabled: true` 也不代表服务恢复。此时 MCP 不可用，无法用 `cockpit_reload` 自救；请维护者通过原生 UI 重新初始化/重载整个插件加载器或重启宿主，再重新接入核对 `cockpit_status`。
+6. 宿主更新或取消更新可能中断连接。传统客户端遇旧会话 404 时不带旧 ID 重新 `initialize`，现代客户端沿用逐请求 `_meta`。重连后用 `cockpit_status` 核对宿主构建，不以重连成功证明已升级。不要自动重试结果不明的写操作；WebUI 密钥重置回执丢失时请维护者按[管理页说明](webui.md)从本地配置找回。
 
 ## 工具
 
 | 工具 | 参数 | 行为与边界 |
 |---|---|---|
-| `cockpit_status` | 无 | `service` 另报 Cockpit HTTP/worker 在途、放弃等待后仍运行数、累计拒绝／超时与 uptime；计数包含自身，不是宿主全进程健康。宿主/加载器总览：`cockpit_version`、`profile`（full/lite）、Python/OlivOS 版本（`unknown` 表示拿不到）、已加载 namespace、配置账号数、`debug_terminal` 状态、初始化时的宿主运行目录（不是插件数据根）。权限不足的字段可能 unknown |
+| `cockpit_status` | 无 | `service` 另报 Cockpit HTTP/worker 在途、放弃等待后仍运行数、累计拒绝／超时与 uptime；计数包含自身，不是宿主全进程健康。宿主/加载器总览：`cockpit_version`、`profile`（full/lite）、Python/OlivOS 版本（`unknown` 表示拿不到）、`olivos_build`、已加载 namespace、配置账号数、`debug_terminal` 状态、初始化时的宿主运行目录（不是插件数据根）。权限不足的字段可能 unknown。`olivos_build.available: true` 时，按 `tag`（如 `1.0.8-beta.8`）、`platform`（构建目标）与 `svn` 报告宿主自报构建。为 `false` 时三者均为 `null`；旧插件可能缺少整个字段。不要按 SVN 反推 beta 版本，也不能据此判断源码运行或自更新能力 |
 | `cockpit_plugins` | 无 | 已安装 OPK/解包目录的安全元数据；扫描到达预算会截断，清单不证明已加载 |
 | `cockpit_meta` | namespace / 顶层 filename / package_path 三选一 | 读 `app.json`，不整体解包；精确 `.opk` 文件名查询另返回整个包的 `sha256` 和 `size`。按 namespace 不能完成完整扫描不等于未安装，改用已核实的精确 filename |
 | `cockpit_plugin_diagnose` | namespace 必填，bot_hash 可选 | 对照递归安装清单和加载记录、版本与兼容阈值；`loader_selection` 另报原生入选及被遮蔽来源，缺能力或不完整不能当作没有重复包。指定账号时解释 support 匹配、调用顺序及前序阻断可能。菜单／WebUI／回调仅声明，不执行；`init_health=failed` 表示宿主记录了 `init` 或 `init_after` 异常，查日志定位阶段；`unknown` 不是成功，登记也不是成功。需真实读权限 |
 | `cockpit_log_search` | operation=list/search；search 必填 filename | list 发现允许日志；search 对完整 ≤1 MiB 文件先清洗再按 query/namespace/level 字面检索，limit 默认100，最多2000，context_lines 0..5。行号属于干净视图，next_cursor 原样续读；文件／配置／清洗变化拒绝，游标5分钟。干净视图中任一行超过 64 KiB 即拒绝整次检索，缩小 limit 无效。超限时可改用有界尾读或请维护者离线检索，不自行分裸字节清洗 |
 | `cockpit_plugin_loaded_list` | 无 | 当前加载清单 + 可取得的插件详情；注意 `available/unknown_fields` 与独立的 `details_truncated`（详情截断不改名称清单与计数） |
-| `cockpit_plugin_schedule` | 可选 namespace | 只读原生注册任务及运行状态、调度 generation/epoch 和保存的时区文件状态。`lifecycle.state` 描述整个加载器：idle 未见操作、draining 正在处理 restart/update/stop、recovering 等待恢复、closing 正在关闭、unknown 未知；重载前后代次核对见 [opk-admin.md](opk-admin.md#整加载器重载)；两版均需真实读权限。`running: null` 表示未知，已注册或运行中都不证明成功；`settings` 不证明当前生效时区，不推断下一次运行时间。缺能力、权限拒绝或错误不是空任务列表；不触发任务或改设置 |
+| `cockpit_plugin_schedule` | 可选 namespace | 只读原生注册任务及运行状态、调度 generation/epoch 和保存的时区文件状态。`lifecycle.state` 描述整个加载器：idle 未见操作、draining 正在处理 restart/update/stop、recovering 等待恢复、closing 正在关闭、unknown 未知；1.0.8-beta.8 宿主更新期间也可能显示 `draining` + `stop`，不能据此认定整实例关机；旧宿主仍可能报告 `update`；重载前后代次核对见 [opk-admin.md](opk-admin.md#整加载器重载)；两版均需真实读权限。`running: null` 表示未知，已注册或运行中都不证明成功；`settings` 不证明当前生效时区，不推断下一次运行时间。缺能力、权限拒绝或错误不是空任务列表；不触发任务或改设置 |
 | `cockpit_log` | 可选 filename、lines、level、namespace | 只读宿主已落盘的日志，最多 2000 行；先读少量尾部，`lines` 返回按换行拼接的字符串。插件数据 namespace 内的 `.log` 用 `cockpit_data` 读。审查 MCP 行为按下节解读 |
 | `cockpit_raw_events` | 可选 limit（1–8） | 加载器 `run_plugin` 转换前的白名单字段快照；有界缓存约 5 分钟。不覆盖适配器接缝前丢弃的帧、控制面/菜单/WebUI，也不记录插件出站调用——不是网络抓包或全流量。Lite 真实读关闭时只保留选中虚拟终端范围 |
 | `cockpit_proc_get` | `path` 仅限 `plugin_names`/`bot_hashes`/`olivos_version`/`olivos_svn` | 加载器内存白名单读取；需 Full 写 + `permissions.full.real_account_write.low_level_access` 双授权。空数组要检查截断/采样，不等同于“全局没有账号” |

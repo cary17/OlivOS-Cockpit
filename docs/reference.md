@@ -28,7 +28,15 @@
 
 2026-12-13 增量核查 OlivOS **1.0.8-beta.7**，固定 commit [`f53a901f66e4`](https://github.com/OlivOS-Team/OlivOS/tree/f53a901f66e450bec1472772f51c1821734878bb)：其中 Python 包与 `webUI/static/app.js` 按 Git blob 比对，核对 OPK 校验、插件初始化与调度、Milky 查询、原生回调日志、WebUI 插件页面消息桥及配置缓存。与 beta.1 相比宿主 Python 包源码未变；不重标历史台账，不代表实机验收。
 
+2026-12-15 增量核查 OlivOS **1.0.8-beta.8**，固定 commit [`5081924ec17c`](https://github.com/OlivOS-Team/OlivOS/tree/5081924ec17cc1001f1449e8a5743dd7811b42d9)：核对构建身份、整实例更新与加载器排空、配置库初始化及 WebUI 消息桥。仅为源码核查，不重标历史台账，不代表实机验收。
+
 ## 2. 工具行为细节
+
+### 宿主构建身份
+
+`cockpit_status` 保留 `olivos_version` 和 `olivos_svn`。同一基础版本和 SVN 可能对应多个预发布版；要区分它们，查看 `olivos_build`。例如 `{"available":true,"tag":"1.0.8-beta.8","platform":"linux-x64-cli","svn":308}` 表示宿主自报的构建标签、目标平台和构建 SVN，不证明当前运行方式支持自更新。
+
+两版只调用宿主 `updateAPI.update_identity()` 读取内嵌身份，不联网、不读更新配置。接口缺失、未标记构建、读取异常或字段格式无效时，`available` 为 `false`，`tag`、`platform`、`svn` 均为 `null`；不能据此断言是源码运行，也不按版本号猜测标签。
 
 ### 插件开发诊断
 
@@ -38,7 +46,7 @@
 
 `cockpit_plugin_schedule(namespace?)` 在 Full/Lite 中同样沿用真实读权限，Lite 默认拒绝。只读投影加载器原生调度器的已注册任务 `tasks`、所选范围的 `task_count`、运行中任务 `running` 和 `generation` / `epoch` / `accepting`；注册与运行任务各最多 128 条，超限或键形状不符安全失败。`running: null` 表示该状态未知，空数组仅表示本次采样未见运行任务；注册、运行中均不证明任务成功，也不推断下次执行时间。缺原生调度能力时工具仍在静态列表中，调用结构化失败。
 
-`lifecycle` 是整个加载器的采样，即使指定 namespace 也不表示单个插件的状态。`state` 为 `idle`（未见操作）、`draining`（生命周期请求正在处理，可能仍在排空）、`recovering`（拒绝后等待调度恢复）、`closing`（已标记关闭）或 `unknown`（缺少证据或形状异常）。仅 `draining` 返回白名单 `operation`：`restart`、`update` 或 `stop`，其余为 null。不返回控制包、请求标识或截止时间。重载前后在同一宿主比较可用、未脱敏的 `generation`，变化只证明观察到不同加载器代次，不能证明由这次请求触发、整个宿主就绪或插件初始化成功。
+`lifecycle` 是整个加载器的采样，即使指定 namespace 也不表示单个插件的状态。`state` 为 `idle`（未见操作）、`draining`（生命周期请求正在处理，可能仍在排空）、`recovering`（拒绝后等待调度恢复）、`closing`（已标记关闭）或 `unknown`（缺少证据或形状异常）。仅 `draining` 返回白名单 `operation`：`restart`、`update` 或 `stop`，其余为 null。保留 `update` 以兼容旧宿主；1.0.8-beta.8 整实例更新时也通过 `plugin_stop` 排空加载器，因此 `stop` 不等于整实例关机。不返回控制包、请求标识或截止时间。重载前后在同一宿主比较可用、未脱敏的 `generation`，变化只证明观察到不同加载器代次，不能证明由这次请求触发、整个宿主就绪或插件初始化成功。
 
 调度的 `settings` 仅从固定的 `conf/plugin_schedule.json` 经安全文件层读取最多 64 KiB，返回保存的 `saved_timezone`、原始字节 SHA-256 `revision` 与 `status`（`saved` / `unavailable` / `invalid_format` / `too_large`）。`saved` 只说明文件字段可投影，不校验 IANA 名称目录，也不证明运行时采用了该时区；文件缺失或被拒绝不会推断默认时区。任务状态与保存配置是尽力读取的独立视图，不保证跨字段原子快照。该工具不触发、启停或修改任务，不写时区，不返回回调/trigger 对象。
 
@@ -286,6 +294,8 @@ Cockpit 的发现与维护全部只读：
 按 2026-12-12 核查的 OlivOS 1.0.8-beta.1 源码，托管整实例 restart/update/stop 会先保存全部插件；任一 `save` 抛异常或保存阶段超时即取消整个操作。若 Cockpit 已执行 save，而加载器随后因保存失败/超时被拒绝且未重 init，则服务此时已拆除，MCP 可能保持离线，`config.json` 的 `enabled: true` 也不代表服务恢复。
 
 MCP 离线时无法用 `cockpit_reload` 自救：它依赖在线的服务，不能替代上游重 init。该边界只适用于“已 save 后被拒绝、未重 init”的加载器；取消时其他已完整 stopped 的加载器上游会重新 init，不能泛称所有取消都失活。没有可靠的取消恢复通知，不建议引入看门狗自动复活。恢复需维护者通过原生 UI 重新初始化/重载整个插件加载器或重启宿主。以上是宿主托管生命周期的降级边界，不改变 `cockpit_reload` 的 loader 级语义。
+
+1.0.8-beta.8 的宿主更新在安装预检通过后才进入插件保存阶段。更新或取消更新都可能伴随断线和重新初始化。恢复后，传统客户端遇旧会话 404 时去掉旧 ID 重新 `initialize`，现代客户端继续逐请求携带 `_meta`；再用 `cockpit_status` 核对宿主构建，不能把重连成功当作升级成功。结果不明的写操作不要自动重试；WebUI 重置密钥时若丢失回执，由维护者从本地配置找回，不再次重置。
 
 ### 日志与客户端活动
 

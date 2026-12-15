@@ -4,6 +4,7 @@ import asyncio
 import json
 import math
 import platform
+import re
 from itertools import islice
 
 from .contracts import (
@@ -293,6 +294,19 @@ def olivos_info(ctx, key):
     return None
 
 
+def _olivos_build(ctx):
+    # 只取内嵌身份；update_settings 还会读取宿主更新配置。
+    identity = safe(lambda: ctx.olivos.updateAPI.update_identity())
+    if type(identity) is dict:
+        tag, target, svn = identity.get('tag'), identity.get('platform'), identity.get('svn')
+        if (type(tag) is str and 0 < len(tag) <= 255 and tag.isprintable() and ' ' not in tag
+                and type(target) is str and len(target) <= 64
+                and re.fullmatch(r'[a-z0-9]+-[a-z0-9]+-(?:cli|gui)', target)
+                and type(svn) is int and 0 < svn < 2**63):
+            return {'available': True, 'tag': tag, 'platform': target, 'svn': svn}
+    return {'available': False, 'tag': None, 'platform': None, 'svn': None}
+
+
 def _status(ctx, args):
     from . import terminal
 
@@ -318,6 +332,7 @@ def _status(ctx, args):
         'python': platform.python_version(),
         'olivos_version': 'unknown' if version is None else version,
         'olivos_svn': 'unknown' if svn is None else svn,
+        'olivos_build': _olivos_build(ctx),
         'plugins': plugins,
         'configured_bot_count': configured,
         'debug_terminal': terminal.status(ctx),
@@ -349,7 +364,8 @@ TOOLS = (
         name='cockpit_status',
         description=(
             'Host and plugin loader overview: running Cockpit version and edition, Python '
-            'and OlivOS versions, loaded plugin namespaces, and configured account count.'
+            'and OlivOS versions, host build tag and target platform when available, '
+            'loaded plugin namespaces, and configured account count.'
         ),
         schema=object_schema(),
         handler=_status,

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -279,6 +279,43 @@ class StatusTests(unittest.TestCase):
         out = host.TOOLS[0].handler(ctx, {})
         self.assertFalse(out.is_error)
         self.assertFalse(out.data['plugins']['available'])
+
+    def test_status_reports_olivos_build_identity(self):
+        build = {'tag': '1.0.8-beta.8', 'platform': 'linux-x64-cli', 'svn': 308}
+        for mode in ('full', 'lite'):
+            with self.subTest(mode=mode):
+                api = Mock()
+                api.update_identity.return_value = dict(build, private='not for projection')
+                ctx = Context(proc=Proc(BOTS), root='/tmp/root', data_root='/tmp/data',
+                              olivos=SimpleNamespace(updateAPI=api), config=Manager(Snapshot()),
+                              permission_mode=mode)
+                data = host.TOOLS[0].handler(ctx, {}).data
+                api.update_identity.assert_called_once_with()
+                api.update_settings.assert_not_called()
+                self.assertEqual(data['olivos_build'], dict(build, available=True))
+                self.assertEqual(data['configured_bot_count'], 2 if mode == 'full' else 'unknown')
+
+    def test_status_olivos_build_unavailable_cases(self):
+        ctx, sdk, _ = make(BOTS)
+        sdk.infoAPI = SimpleNamespace(OlivOS_Version='1.0.8', OlivOS_SVN=308)
+        unavailable = {'available': False, 'tag': None, 'platform': None, 'svn': None}
+        self.assertEqual(host.TOOLS[0].handler(ctx, {}).data['olivos_build'], unavailable)
+        build = {'tag': '1.0.8-beta.8', 'platform': 'linux-x64-cli', 'svn': 308}
+        for result in (None, [], {'svn': 308}, dict(build, tag=1), dict(build, tag='a b'),
+                       dict(build, tag='x' * 256), dict(build, platform='linux/x64'),
+                       dict(build, svn=True), dict(build, svn=-1), dict(build, svn=1 << 64),
+                       RuntimeError(), SystemExit()):
+            with self.subTest(result=result):
+                sdk.updateAPI = SimpleNamespace(update_identity=Mock(side_effect=[result]))
+                data = host.TOOLS[0].handler(ctx, {}).data
+                self.assertEqual(data['olivos_build'], unavailable)
+                self.assertEqual((data['olivos_version'], data['olivos_svn']), ('1.0.8', 308))
+
+    def test_status_olivos_build_passes_through_cancelled(self):
+        ctx, sdk, _ = make(BOTS)
+        sdk.updateAPI = SimpleNamespace(update_identity=Mock(side_effect=asyncio.CancelledError))
+        with self.assertRaises(asyncio.CancelledError):
+            host.TOOLS[0].handler(ctx, {})
 
 
 class BotsTests(unittest.TestCase):
