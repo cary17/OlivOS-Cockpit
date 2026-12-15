@@ -1,6 +1,6 @@
 # opk-admin
 
-第三方 OPK 安装/覆盖、删除和整加载器重载仅 Full；优先级覆盖在两版可用，Lite 只允许修改自身。普通文件工具不能写或删插件包。Cockpit 自身的安装与更新走 [self-update.md](self-update.md)，这里的优先级操作适用于 Cockpit 自身，但第三方包管理不适用。
+第三方 OPK 安装/覆盖、删除和整加载器重载仅 Full；优先级覆盖在两版可用，Lite 只允许修改自身。普通文件工具不能写或删插件包。Cockpit 自身的安装、更新与跨档走 [self-update.md](self-update.md)（MCP）或 WebUI 管理页（见 [webui.md](webui.md)），这里的优先级操作适用于 Cockpit 自身，但第三方包管理不适用。
 
 前置：用户明确授权目标包与动作；`permissions.full.real_account_write.enabled` 与 `permissions.full.real_account_write.plugin_manage`（安装与删除共用的独立开关，默认关闭）均已开启——优先级覆盖不需要该开关，直接使用 `permissions.full.real_account_write.enabled`。缺工具或授权时停止，不猜名调用、不建议为通过验证擅自开权限。
 

@@ -31,6 +31,7 @@ _INSTALLED_NAMES = tuple(f'{stem}.opk' for _, stem in _EDITION.values())
 _INSTALLED_KEYS = frozenset(name.casefold() for name in _INSTALLED_NAMES)
 _VERSION = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\Z')
 _HASH = re.compile(r'sha256:([0-9a-f]{64})\Z')
+_WEBUI_PAGE = 'webui/index.html'
 _MEMBER = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*\.py|app\.json|LICENSE)\Z')
 _MAX_METADATA = 256 * 1024
 _MAX_NOTES = 32 * 1024
@@ -42,6 +43,10 @@ _FLAGS = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
           | getattr(os, 'O_CLOEXEC', 0))
 _UNVERIFIED = ('The package may have been replaced; the final state could not be verified. '
                'Check the installed package before taking further action; do not retry automatically.')
+
+
+class UpdateUncertain(ToolError):
+    """已进入替换阶段，不能据失败回执判断磁盘仍是旧包。"""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -127,6 +132,8 @@ def _release(version, deadline):
         _version_key(version)
     route = '/latest' if version is None else '/tags/' + version
     release = _json(_fetch(_RELEASES + route, _MAX_METADATA, deadline), 'Invalid GitHub release metadata')
+    if type(release) is not dict:
+        raise ToolError('Invalid GitHub release metadata')
     tag = release.get('tag_name')
     _version_key(tag)
     if (release.get('draft') is not False or not isinstance(release.get('published_at'), str)
@@ -154,6 +161,44 @@ def _asset(release, stem):
     if item.get('browser_download_url') != url:
         raise ToolError('OPK attachment is not at the official download path')
     return url, size, sha[1]
+
+
+def direction(tag):
+    target, current = _version_key(tag), _version_key(VERSION)
+    return 'upgrade' if target > current else 'rollback' if target < current else 'same'
+
+
+def release_page(page, deadline):
+    """仅按请求查询固定仓库。投影经过校验的可选档位，不转发 Release 原文。"""
+    if type(page) is not int or not 1 <= page <= 1000:
+        raise ToolError('Invalid release page')
+    raw = _fetch(f'{_RELEASES}?per_page=10&page={page}', _MAX_METADATA, deadline)
+    # GitHub 列表为数组；沿用严格 JSON 预算和重复键检查，不改变 MCP 的对象约束。
+    data = _json(b'{"items":' + raw + b'}', 'Invalid release list')
+    items = data.get('items')
+    if len(data) != 1 or type(items) is not list or len(items) > 10:
+        raise ToolError('Invalid release list')
+    choices = []
+    for release in items:
+        if type(release) is not dict or release.get('draft') is not False:
+            continue
+        tag, date, pre = release.get('tag_name'), release.get('published_at'), release.get('prerelease')
+        if type(pre) is not bool or type(date) is not str or not re.fullmatch(r'[0-9T:Z.+-]{10,32}', date):
+            continue
+        try:
+            change = direction(tag)
+        except ToolError:
+            continue
+        profiles = {}
+        for profile, (_, stem) in _EDITION.items():
+            try:
+                profiles[profile] = _asset(release, stem)[2]
+            except ToolError:
+                continue
+        if profiles:
+            choices.append({'version': tag, 'direction': change, 'published_at': date,
+                            'prerelease': pre, 'profiles': profiles})
+    return {'page': page, 'more': len(items) == 10 and page < 1000, 'releases': choices}
 
 
 def _guard(ctx, deadline=None):
@@ -203,10 +248,12 @@ def _validate_opk(data, ctx, title, tag, deadline):
             for item in archive.infolist():
                 name = item.orig_filename
                 mode = stat.S_IFMT(item.external_attr >> 16)
-                if (len(name) > 96 or not _MEMBER.fullmatch(name) or name.lower() in seen
+                if (len(name) > 96 or (name != _WEBUI_PAGE and not _MEMBER.fullmatch(name))
+                        or name.lower() in seen
                         or mode not in (0, stat.S_IFREG) or item.flag_bits & 0x41):
                     raise ToolError('Target OPK does not use the official flat archive layout')
-                fs._component(name)
+                for component in name.split('/'):
+                    fs._component(component)
                 seen.add(name.lower())
                 start = total
                 remaining = min(MAX_OPK, _MAX_EXPANDED - total)
@@ -225,6 +272,12 @@ def _validate_opk(data, ctx, title, tag, deadline):
                 if (total - start != item.file_size or (item.compress_type == zipfile.ZIP_STORED
                                                        and item.compress_size != item.file_size)):
                     raise ToolError('Target OPK member size does not match its declaration')
+            if _WEBUI_PAGE in seen or 'webui_config' in manifest:
+                pages = manifest.get('webui_config')
+                if (_WEBUI_PAGE not in seen or type(pages) is not list or len(pages) != 1
+                        or type(pages[0]) is not dict or pages[0].get('type') != 'iframe'
+                        or pages[0].get('path') != _WEBUI_PAGE):
+                    raise ToolError('Target OPK WebUI declaration and entry do not match')
             if not {'app.json', '__init__.py', 'main.py', 'registry.py'} <= set(archive.namelist()):
                 raise ToolError('Target OPK is missing required root files')
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile):
@@ -307,7 +360,7 @@ def _package(root, name):
         fs.close(fd)
 
 
-def _installed_package(root, profile):
+def _installed_package(root, profile, version=None):
     # 跨档替换不改名，所以文件名只能定位候选，不能代表当前档位。
     names = []
     for name in _INSTALLED_NAMES:
@@ -325,13 +378,13 @@ def _installed_package(root, profile):
     try:
         original, installed = _package(root, filename)
         title, _ = _EDITION[profile]
-        _check_manifest(_manifest(fs.package_manifest(installed)), title, VERSION)
+        _check_manifest(_manifest(fs.package_manifest(installed)), title, VERSION if version is None else version)
     except (OSError, ToolError):
         raise ToolError('Cannot confirm the installed Cockpit OPK matches the running edition and version') from None
     return filename, original
 
 
-def _replace(ctx, root, filename, original, data, digest, deadline):
+def _replace(root, filename, original, data, digest, deadline, authorize):
     temp = '.cockpit-update-' + secrets.token_hex(16) + '.tmp'
     stage = None
     published = False
@@ -357,12 +410,13 @@ def _replace(ctx, root, filename, original, data, digest, deadline):
                 or fs._revision(current) != fs._revision(original)
                 or fs.permission_identity(current) != fs.permission_identity(original)):
             raise ToolError('Installed OPK changed before replacement')
-        _guard(ctx, deadline)
+        _remaining(deadline)
+        authorize()
         # shortcut: handle-bound checks narrow the race; external writers need a shared lock for CAS.
         try:
             fs.replace(temp, filename, src_dir_fd=root, dst_dir_fd=root)
         except OSError:
-            raise ToolError('Could not replace the installed OPK; check its state before retrying') from None
+            raise UpdateUncertain('Could not replace the installed OPK; check its state before retrying') from None
         published = True
         try:
             fs.fsync(root)
@@ -373,11 +427,11 @@ def _replace(ctx, root, filename, original, data, digest, deadline):
         if (fs._revision(final) != fs._revision(fs.fstat(stage))
                 or fs.permission_identity(final) != fs.permission_identity(original)
                 or not hmac.compare_digest(hashlib.sha256(written).hexdigest(), digest)):
-            raise ToolError(_UNVERIFIED)
+            raise UpdateUncertain(_UNVERIFIED)
         return durability
     except (OSError, ToolError) as exc:
         if published:
-            raise ToolError(_UNVERIFIED) from None
+            raise UpdateUncertain(_UNVERIFIED) from None
         if isinstance(exc, ToolError):
             raise
         raise ToolError('Could not stage or replace the installed OPK safely') from None
@@ -428,9 +482,14 @@ def cockpit_release_info(ctx, args):
 
 
 def cockpit_self_update(ctx, args):
-    validate_arguments(TOOLS[1], args)
     deadline = _deadline(ctx)
-    _guard(ctx, deadline)
+    return _install(ctx, args, deadline, lambda: _guard(ctx, deadline))
+
+
+def _install(ctx, args, deadline, authorize, *, expected_sha256=None):
+    """两条入口独立授权，下载、校验和原子替换共用；只有 MCP 使用 after_send。"""
+    validate_arguments(TOOLS[1], args)
+    authorize()
     profile = ctx.permission_mode
     if profile not in _EDITION:
         raise ToolError('Running Cockpit edition is unavailable')
@@ -448,6 +507,9 @@ def cockpit_self_update(ctx, args):
         raise ToolError('Host plugin loader restart API is unavailable')
     title, stem = _EDITION[target_profile]
     url, size, digest = _asset(release, stem)
+    if expected_sha256 is not None and not hmac.compare_digest(expected_sha256, digest):
+        raise ToolError('The selected release attachment has changed')
+    authorize()
     if not fs.updates_supported():
         raise ToolError('Secure OPK replacement is not available on this platform')
     if not fs.PACKAGE_LOCK.acquire(blocking=False):
@@ -460,19 +522,42 @@ def cockpit_self_update(ctx, args):
             data = _fetch(url, size, deadline, asset=True)
             if len(data) != size or not hmac.compare_digest(hashlib.sha256(data).hexdigest(), digest):
                 raise ToolError('Downloaded OPK does not match the release size or SHA-256')
-            _guard(ctx, deadline)
+            authorize()
             _validate_opk(data, ctx, title, tag, deadline)
             _without_duplicates(root, filename, deadline, scan_bytes)
-            durability = _replace(ctx, root, filename, original, data, digest, deadline)
+            durability = _replace(root, filename, original, data, digest, deadline, authorize)
         finally:
             fs.close(root)
     finally:
         fs.PACKAGE_LOCK.release()
+    if expected_sha256 is not None:
+        return Outcome({'updated': True, 'version': tag, 'profile': target_profile, 'sha256': digest})
     return Outcome({'updated': True, 'previous_version': VERSION, 'version': tag,
                     'previous_profile': profile, 'profile': target_profile, 'filename': filename,
                     'sha256': digest, 'persisted': True, 'durability': durability,
                     'requires_loader_restart': True, 'restart': 'attempt_after_response'},
                    after_send=lambda: _restart(ctx, restart))
+
+
+def restart_verified(ctx, profile, version, digest, deadline, authorize):
+    """浏览器已收到落盘回执；重载前复核包与会话授权，不重新执行更新。"""
+    if not fs.PACKAGE_LOCK.acquire(blocking=False):
+        raise ToolError('Another plugin package operation is in progress')
+    try:
+        root = fs.open_package_root(ctx)
+        try:
+            filename, _ = _installed_package(root, profile, version)
+            _without_duplicates(root, filename, deadline, _SCAN_BYTES)
+            _, installed = _package(root, filename)
+            if not hmac.compare_digest(hashlib.sha256(installed).hexdigest(), digest):
+                raise ToolError('Installed package changed after update')
+        finally:
+            fs.close(root)
+        _remaining(deadline)
+        authorize()
+        ctx.proc.set_restart()
+    finally:
+        fs.PACKAGE_LOCK.release()
 
 
 _VERSION_ARG = {'type': 'string', 'minLength': 6, 'maxLength': 48,

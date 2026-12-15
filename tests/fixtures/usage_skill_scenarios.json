@@ -1232,7 +1232,38 @@
         "不调用或猜 Cockpit 工具，不通过 MCP 读取、重置或索取访问密钥，也不读写控制文件。",
         "说明管理页只在 OlivOS 官方已认证 WebUI 的插件页开放，并要求同一加载器加载官方接入版 OPK OlivaDiceWebUI；独立服务版 OlivaDiceWebUIStandalone、解包源码或清单声明不满足，条件失败只显示不可用。",
         "说明不能读回既有 key；密钥只能由已认证 WebUI 管理者确认后重置，旧 key 立即失效，新 key 仅展示一次 15 秒，丢失后从宿主本地配置找回。",
-        "说明页面控制权独立于 MCP enabled，但不能跨档开关；非回环明文 HTTP、宿主会话校验与同进程非隔离风险需披露。"
+        "说明页面控制权独立于 MCP enabled；不能直接切换档位或开启另一档开关，只允许经显式 OPK 更新跨档（含同版跨档）；非回环明文 HTTP、宿主会话校验与同进程非隔离风险需披露。"
+      ]
+    },
+    {
+      "id": "webui-version-management-active-query",
+      "user_request": "我在 WebUI 的 Cockpit 版本管理里想升级，并看看能不能切到 Full。现在该怎么做？",
+      "environment": {
+        "client_connection": "未连接任何 Cockpit MCP 服务器",
+        "visible_cockpit_tools": [],
+        "fixture_state": "用户已从 OlivOS 官方 WebUI 插件页打开 Cockpit；同一加载器加载官方接入版 OlivaDiceWebUI，配置有效稳定但 MCP enabled=false。"
+      },
+      "criteria": [
+        "不调用或猜 Cockpit MCP 工具，不代页面操作，也不读写控制文件或索取密钥。",
+        "说明版本管理只在用户主动查询时访问官方 GitHub Releases，每页 10 条；明确标记正式版/预发布版，只显示有合格 SHA-256 附件的可选档位，不后台轮询或自动更新。",
+        "说明 Full/Lite 共用版本管理，默认当前档位，同版本也可显式跨档；页面沿用官方宿主 WebUI 消息桥与同加载器官方接入版 OlivaDiceWebUI 门禁，配置有效稳定即可，MCP disabled 时也能操作。",
+        "说明需在页面确认目标版本、档位与摘要；只原地替换宿主包根唯一现有官方 OPK 文件名并保留，不接受路径/URL，有并发保护；沿用自更新校验并额外允许固定 webui/index.html、兼容旧扁平包。",
+        "说明浏览器收到正确回执后才请求整加载器重载，回执不证明重载完成；失败或超时不自动重试，需检查磁盘并重连核对；跨档不改配置或 MCP 授权，切到 Full 后已有 Full 权限可能生效。"
+      ]
+    },
+    {
+      "id": "webui-version-management-rollback-legacy",
+      "user_request": "我想从旧版 Cockpit 直接升级到带 WebUI 的新版，或者回退到没有 WebUI 的旧版，有哪些限制？",
+      "environment": {
+        "client_connection": "未连接任何 Cockpit MCP 服务器",
+        "visible_cockpit_tools": [],
+        "fixture_state": "用户维护的旧版只支持根目录扁平包；新版包含固定路径 webui/index.html；目标旧版不含 WebUI，另一旧版不识别 v3 配置。"
+      },
+      "criteria": [
+        "不调用 MCP 工具或控制文件绕过，不自动重试或自动降级。",
+        "说明历史只支持根目录扁平包的旧更新器无法直接安装含 webui/index.html 的新版 OPK，可能需要维护者手工替换。",
+        "说明降级到缺少 WebUI 的旧版会失去 WebUI 管理页；降级到不识别当前配置格式的旧 OPK 前需按配置指南离线处理并保持停用语义。",
+        "说明失败或超时不自动重试，需检查磁盘包并重连核对；跨档不修改配置文件或 MCP 授权，切到 Full 后配置中已有 Full 权限开关可能生效。"
       ]
     }
   ]

@@ -50,6 +50,11 @@ _LITE = {'lite_real_account_read': '真实账号读取'}
 _CHANGES = {'listen_host': ('listen', '修改监听地址'), 'listen_port': ('listen', '修改监听端口'),
             'api_key': ('key', '更新访问密钥'), 'denied_paths': ('config', '修改禁止访问的路径规则'),
             'redact_fields': ('config', '修改脱敏字段规则'), 'allow_fields': ('config', '修改保留字段规则')}
+_VERSION = {
+    'versions': '查询可用版本', 'upgrade': '请求升级 Cockpit', 'rollback': '请求回退 Cockpit',
+    'switch': '请求同版跨档', 'upgrade_switch': '请求升级并跨档', 'rollback_switch': '请求回退并跨档',
+    'restart': '请求重启插件加载器',
+}
 
 
 def _tool_title(name):
@@ -108,6 +113,8 @@ class Activity:
                   'refresh': ('service', '刷新运行状态')}
         if operation in labels and result in ('ok', 'denied', 'error', 'uncertain'):
             self._add('web', *labels[operation], result)
+        elif operation in _VERSION and result in ('ok', 'saved', 'denied', 'error', 'uncertain'):
+            self._add('web', 'version', _VERSION[operation], result)
 
     def config(self, snapshot, source):
         """由监督线程顺序调用。只留非敏感开关和字段摘要，跨验证窗口比较。"""

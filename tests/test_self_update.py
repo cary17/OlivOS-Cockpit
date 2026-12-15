@@ -350,6 +350,39 @@ class SelfUpdateTests(unittest.TestCase):
 
 
 class GitHubBoundaryTests(unittest.TestCase):
+    def test_version_page_only_projects_public_releases_and_pinned_profiles(self):
+        new = json.loads(release(MODE_FULL, NEW, b'full')[0])
+        new['assets'].extend(json.loads(release(MODE_LITE, NEW, b'lite')[0])['assets'])
+        old = json.loads(release(MODE_LITE, OLD, b'historical')[0])
+        current = json.loads(release(MODE_FULL, VERSION, b'current')[0])
+        bad = dict(old, assets=[dict(old['assets'][0], browser_download_url='https://example.invalid/bad')])
+        pre = json.loads(release(MODE_FULL, 'v98.0.0-beta.1', b'pre')[0])
+        pre['prerelease'] = True
+        rows = [new, current, old, pre, bad, dict(new, draft=True), dict(old, published_at=None),
+                dict(new, tag_name='../invalid'), dict(old, assets=[]), dict(new, assets=new['assets'] * 2)]
+        with patch.object(update, '_fetch', return_value=json.dumps(rows).encode()) as fetch:
+            page = update.release_page(2, monotonic() + 5)
+        self.assertEqual(fetch.call_args.args[0], update._RELEASES + '?per_page=10&page=2')
+        self.assertTrue(page['more'])
+        self.assertEqual([item['direction'] for item in page['releases']], ['upgrade', 'same', 'rollback', 'upgrade'])
+        self.assertEqual(page['releases'][0]['profiles'], {
+            'full': hashlib.sha256(b'full').hexdigest(), 'lite': hashlib.sha256(b'lite').hexdigest()})
+        self.assertEqual(list(page['releases'][2]['profiles']), ['lite'])
+        self.assertTrue(page['releases'][3]['prerelease'])
+        for value in ('release notes', 'http', 'assets', 'browser_download_url'):
+            self.assertNotIn(value, json.dumps(page))
+
+    def test_invalid_page_and_metadata_fail_closed(self):
+        with patch.object(update, '_fetch') as fetch:
+            for value in (True, 0, '1', 1001):
+                with self.assertRaises(ToolError):
+                    update.release_page(value, monotonic() + 1)
+            fetch.assert_not_called()
+            for raw in (b'{}', b'[{"a":1,"a":2}]', b'[NaN]', json.dumps([{}] * 11).encode()):
+                fetch.return_value = raw
+                with self.assertRaises(ToolError):
+                    update.release_page(1, monotonic() + 1)
+
     def test_allowlisted_asset_redirect_works_with_no_auth_header(self):
         asset = update._DOWNLOADS + '/v1.2.3/OlivOSCockpit.opk'
         destination = 'https://release-assets.githubusercontent.com/id?opaque=1'

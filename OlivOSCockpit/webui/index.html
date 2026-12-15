@@ -158,7 +158,8 @@ html[data-theme=dark] .btn.primary{color:#082133}
 .setting:has(input:disabled) label[for]{color:var(--muted);cursor:not-allowed}
 #settings>.setting:last-child{border-top:1px solid var(--border);margin-top:8px}
 .lite-note{background:var(--bar);border-radius:var(--radius);padding:12px 14px;margin:0 0 12px}.lite-note p{margin:0}
-#recent{padding:9px var(--pad)}.recent-row{display:flex;align-items:center;gap:12px;min-height:47px;font-size:14px}.recent-row+.recent-row{border-top:1px solid var(--border)}.recent-row time{color:var(--faint);flex:none}.recent-row b{font-size:13px;margin-left:auto;color:var(--muted);font-weight:550;white-space:nowrap;flex:none}.recent-row .source{min-height:20px;padding:1px 7px;font-size:11px}.recent-event{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#recent{padding:9px var(--pad)}.recent-row{display:flex;align-items:center;gap:12px;min-height:47px;font-size:14px}.recent-row+.recent-row{border-top:1px solid var(--border)}.recent-row time{color:var(--faint);flex:none;width:12.5ch;line-height:1.4;font-variant-numeric:tabular-nums}.recent-row b{font-size:13px;margin-left:auto;color:var(--muted);font-weight:550;white-space:nowrap;flex:none}.recent-row .source{min-height:20px;padding:1px 7px;font-size:11px}.recent-event{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#recent-card small{color:var(--faint);font-size:12px;font-weight:400}
 #recent .recent-empty{padding:18px 0;color:var(--faint);font-size:13px}
 .source{display:inline-flex;align-items:center;justify-content:center;min-height:22px;padding:1px 8px;border:1px solid var(--border);border-radius:999px;background:var(--bar);color:var(--muted);font-size:12px;font-weight:600;line-height:1.5;white-space:nowrap}
 .source-client{color:var(--accent-ink);background:var(--accent-soft);border-color:var(--accent-line)}
@@ -191,6 +192,77 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
 }
 @media(max-width:365px){.tools>span,.sync span{display:none}.topnav a{font-size:13px}.actual{flex-wrap:wrap}.actions{gap:4px}.btn{padding:0 8px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+
+#versions{color:var(--fg);font-size:14px}
+#versions .ver-head{margin-bottom:12px}
+#versions .ver-head p{margin:6px 0 8px;color:var(--muted);font-size:14px}
+#versions .ver-summary{display:flex;align-items:center;flex-wrap:wrap;gap:10px 28px;padding:16px var(--pad);margin-bottom:var(--gap)}
+#versions .ver-fact{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+#versions .ver-fact code{font-size:15px;color:var(--fg);font-weight:600;overflow-wrap:anywhere}
+#versions .ver-fact strong{color:var(--fg);font-weight:650}
+#versions .ver-hint{flex-basis:100%;display:flex;align-items:flex-start;gap:8px;margin:0;color:var(--muted);font-size:13px}
+#versions .ver-hint .ico{width:16px;height:16px;margin-top:2px}
+#versions .ver-notice{margin-bottom:var(--gap)}
+#versions .ver-notice.info{background:var(--accent-soft);color:var(--accent-ink);border-color:var(--accent-line)}
+#versions .ver-notice.err{background:var(--danger-bg);color:var(--danger);border-color:color-mix(in srgb,var(--danger) 32%,transparent)}
+#versions .ver-card{overflow:hidden}
+#versions .ver-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px var(--pad);border-bottom:1px solid var(--border);background:linear-gradient(180deg,var(--bar),color-mix(in srgb,var(--bar) 55%,var(--card)))}
+#versions .ver-card-head h2{display:flex;align-items:center;gap:8px;margin:0;font-size:16px;font-weight:650}
+#versions .ver-card-head h2 .ico{width:18px;height:18px;color:var(--accent-ink)}
+#versions .ver-state{padding:26px 16px;color:var(--faint);font-size:13px;text-align:center}
+#versions .ver-state.is-error{color:var(--danger)}
+#versions .ver-list{display:flex;flex-direction:column}
+#versions .ver-item{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 18px;padding:14px var(--pad);border-bottom:1px solid var(--border)}
+#versions .ver-item:last-child{border-bottom:0}
+#versions .ver-item-main{min-width:0;display:flex;flex-direction:column;gap:5px}
+#versions .ver-item-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#versions .ver-version{font:600 15px var(--mono);overflow-wrap:anywhere}
+#versions .ver-tag{display:inline-flex;align-items:center;min-height:22px;padding:1px 8px;border:1px solid transparent;border-radius:999px;font-size:12px;font-weight:650;white-space:nowrap}
+#versions .ver-tag--pre{color:var(--warn);background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn) 30%,transparent)}
+#versions .ver-tag--stable{color:var(--accent-ink);background:var(--accent-soft);border-color:var(--accent-line)}
+#versions .ver-tag--upgrade{color:var(--ok);background:var(--ok-bg)}
+#versions .ver-tag--rollback{color:var(--warn);background:var(--warn-bg)}
+#versions .ver-tag--same{color:var(--muted);background:var(--bar);border-color:var(--border)}
+#versions .ver-time{color:var(--faint);font:12px/1.5 var(--mono);white-space:nowrap}
+#versions .ver-item-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-left:auto}
+#versions .ver-profiles{display:inline-flex;border:1px solid var(--border-strong);border-radius:var(--radius);overflow:hidden}
+#versions .ver-profile-btn{height:32px;padding:0 11px;font-size:13px;font-weight:600;color:var(--muted);background:var(--card)}
+#versions .ver-profile-btn+.ver-profile-btn{border-left:1px solid var(--border)}
+#versions .ver-profile-btn.is-active{background:var(--accent-soft);color:var(--accent-ink)}
+#versions .ver-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:14px var(--pad);border-top:1px solid var(--border);background:color-mix(in srgb,var(--bar) 55%,var(--card))}
+#versions .ver-page-info{color:var(--faint);font-size:13px;font-weight:550}
+#versions .ver-pager{display:flex;align-items:center;gap:7px}
+.ver-route{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px 14px;margin:16px 0;padding:13px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bar)}
+.ver-route-side{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.ver-route-side>span:first-child{color:var(--muted);font-size:12px;font-weight:650}
+.ver-route-side code{font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.ver-route-arrow{color:var(--accent-ink);font-weight:700}
+.ver-digest{display:grid;gap:4px;margin:0 0 14px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bar)}
+.ver-digest>span{color:var(--muted);font-size:12px;font-weight:650}
+.ver-digest code{font:12px/1.55 var(--mono);overflow-wrap:anywhere;word-break:break-all;user-select:all}
+.ver-warnings{display:grid;gap:5px;margin:0 0 16px;padding:0 0 0 18px;color:var(--muted);font-size:13px}
+@media(max-width:760px){
+  #versions .ver-head p{font-size:13px}
+  #versions .ver-summary{padding:14px}
+  #versions .ver-card-head{padding:12px 14px;flex-wrap:wrap}
+  #versions .ver-item{padding:13px 14px}
+  #versions .ver-item-actions{width:100%;margin-left:0;justify-content:space-between}
+  #versions .ver-install{flex:none}
+  #versions .ver-foot{padding:10px 13px}
+}
+@media(max-width:690px){.topnav a{padding-inline:2px}}
+@media(max-width:520px){
+  #versions .ver-time{white-space:normal}
+  #versions .ver-item-actions{flex-direction:column;align-items:stretch}
+  #versions .ver-profiles{width:100%}
+  #versions .ver-profile-btn{flex:1}
+  #versions .ver-install{width:100%}
+  #versions .ver-foot{flex-direction:column;align-items:stretch}
+  #versions .ver-pager{justify-content:space-between}
+  #versions .ver-pager .btn{flex:1}
+  .ver-route-side{width:100%;justify-content:center}
+  .ver-route-arrow{transform:rotate(90deg)}
+}
 
 #activity{color:var(--fg);font-size:14px}
 #activity .act-head{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin-bottom:12px}
@@ -254,7 +326,8 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
   #activity .act-table tbody tr:hover{background:transparent}
   #activity .act-table td{display:block;padding:0;border:0;text-align:left}
   #activity .act-table td:first-child,#activity .act-table td:last-child{padding:0}
-  #activity .act-time{grid-area:time;font-size:13px}
+  #activity .act-time{grid-area:time;white-space:normal}
+  #activity .act-time time{font-size:12px}
   #activity .act-kind{grid-area:cat;text-align:right}
   #activity .act-event{grid-area:event}
   #activity .act-result{grid-area:status;text-align:right}
@@ -266,7 +339,10 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
   #activity .act-pager{justify-content:space-between}
   #activity .act-pager .btn{flex:1}
   #activity .act-cat-btn{padding-inline:8px;gap:4px}
-  .recent-row .recent-event{white-space:normal;overflow-wrap:anywhere}
+  .recent-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 10px;padding:10px 0}
+  .recent-row time{grid-column:1/3;width:auto}
+  .recent-row b{grid-area:1/3}
+  .recent-row .recent-event{grid-column:2/-1;white-space:normal;overflow-wrap:anywhere}
 }
 #activity .act-filter{flex-wrap:wrap;gap:7px 10px}
 #activity .act-filter label{flex:none}
@@ -382,7 +458,7 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
             <div id="settings"></div>
           </section>
           <section class="card" id="recent-card">
-            <div class="panel-head"><h2><span class="ico-slot" data-icon="activity"></span>最近活动</h2><a href="#activity" data-nav="activity">查看全部 <span aria-hidden="true">→</span></a></div>
+            <div class="panel-head"><h2><span class="ico-slot" data-icon="activity"></span>最近活动 <small>本地时间</small></h2><a href="#activity" data-nav="activity">查看全部 <span aria-hidden="true">→</span></a></div>
             <div id="recent"></div>
           </section>
         </div>
@@ -392,7 +468,7 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
       <div class="act-head">
         <div class="act-head-main">
           <h1 id="activity-title">插件活动 <span class="edition" id="activity-badge">—</span></h1>
-          <p>仅显示 Cockpit 最近 256 条活动，不包含账号、IP、密钥、请求参数或响应内容。</p>
+          <p>仅显示 Cockpit 最近 256 条活动，时间按浏览器本地时区显示，精确到毫秒。不含账号、IP、密钥、请求参数或响应内容。</p>
         </div>
       </div>
       <div class="act-toolbar">
@@ -422,6 +498,35 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
         </div>
       </div>
     </section>
+    <section id="versions" hidden role="region" aria-labelledby="versions-title">
+      <div class="ver-head">
+        <div class="ver-head-main">
+          <h1 id="versions-title">版本管理 <span class="edition" id="version-profile-badge">—</span></h1>
+          <p>手动查询官方发布，升级、回退或在 Full / Lite 之间切换档位。操作会替换当前插件包并重载整个插件加载器。</p>
+        </div>
+      </div>
+      <div class="ver-summary card">
+        <div class="ver-fact"><span>当前版本</span><code id="current-version">—</code></div>
+        <div class="ver-fact"><span>当前档位</span><strong id="current-profile">—</strong></div>
+        <p class="ver-hint"><span class="ico-slot" data-icon="info"></span><span>不会自动联网查询；仅在你主动查询、刷新或翻页时加载官方发布列表。MCP 停用时仍可使用版本管理。</span></p>
+      </div>
+      <p id="version-notice" class="banner ver-notice" role="status" hidden><span class="ico-slot" data-icon="alert"></span><span id="version-notice-text"></span></p>
+      <div class="ver-card card">
+        <div class="ver-card-head">
+          <h2><span class="ico-slot" data-icon="download"></span>官方发布</h2>
+          <button class="btn btn--outline btn--sm" id="version-refresh" type="button"><span class="ico-slot" data-icon="refresh"></span><span id="version-refresh-text">查询官方版本</span></button>
+        </div>
+        <div id="version-state" class="ver-state" role="status">尚未查询官方发布列表。</div>
+        <div id="version-list" class="ver-list" hidden></div>
+        <div class="ver-foot">
+          <span class="ver-page-info" id="version-page-info">每页 10 条</span>
+          <div class="ver-pager">
+            <button type="button" class="btn btn--outline btn--sm" id="version-prev" aria-label="上一页" disabled>← 上一页</button>
+            <button type="button" class="btn btn--outline btn--sm" id="version-next" aria-label="下一页" disabled>下一页 →</button>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 </div>
 <div id="modal-root"></div>
@@ -438,7 +543,7 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
   var MAX_ACTIVITIES = 256;
 
   var SOURCES = {client:'MCP 客户端', web:'WebUI', file:'本地配置', system:'Cockpit', unknown:'来源未知'};
-  var CATS = {service:'服务', listen:'监听', config:'配置与权限', session:'会话', tool:'工具读写', key:'密钥'};
+  var CATS = {service:'服务', listen:'监听', config:'配置与权限', session:'会话', tool:'工具读写', key:'密钥', version:'版本'};
   var RESULTS = {ok:'成功', applied:'已生效', saved:'已保存', denied:'已拒绝', error:'失败', warn:'注意', uncertain:'结果未知'};
   var SOURCE_KEYS = Object.keys(SOURCES);
   var RESULT_KEYS = Object.keys(RESULTS);
@@ -461,7 +566,8 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
     activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
     lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
-    server: '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01M6 18h.01"/>'
+    server: '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01M6 18h.01"/>',
+    download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>'
   };
 
   function icon(name) {
@@ -505,6 +611,23 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
   var revealActive = false;
   var revealDeadline = 0;
   var revealTimer = null;
+  var confirmPlan = null;
+  var verPage = 1;
+  var verMore = false;
+  var verReleases = [];
+  var verLoaded = false;
+  var verLoading = false;
+  var verError = '';
+  var verTargets = {};
+  var verRows = [];
+  var versionHidden = false;
+  var versionNotice = null;
+  var STATE_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+  var RELEASE_VERSION = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+  var HEX64 = /^[a-f0-9]{64}$/;
+  var HEX32 = /^[a-f0-9]{32}$/;
+  var DIRECTION_LABELS = {upgrade:'可升级', rollback:'可回退', same:'同版本'};
+  var PROFILE_LABELS = {full:'Full', lite:'Lite'};
 
   function randomId() {
     var bytes = new Uint8Array(16);
@@ -578,6 +701,7 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
     if (raw.profile !== 'full' && raw.profile !== 'lite') return null;
     if (!Number.isInteger(raw.generation) || raw.generation < 0) return null;
     if (typeof raw.enabled !== 'boolean' || typeof raw.redaction_enabled !== 'boolean') return null;
+    if (typeof raw.version !== 'string' || !STATE_VERSION.test(raw.version)) return null;
     if (typeof raw.listen_host !== 'string' || raw.listen_host.length > 255) return null;
     if (!Number.isInteger(raw.listen_port) || raw.listen_port < 1 || raw.listen_port > 65535) return null;
     var bound = null;
@@ -616,6 +740,7 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
     }
     return {
       profile: profile,
+      version: raw.version,
       generation: raw.generation,
       enabled: raw.enabled,
       redaction_enabled: raw.redaction_enabled,
@@ -631,15 +756,17 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
   }
 
   function pad2(value) { return value < 10 ? '0' + value : String(value); }
-  function formatClock(ms) {
+  function formatDateTime(ms, withMillis) {
     var date = new Date(ms);
     if (!isFinite(date.getTime())) return '—';
-    return pad2(date.getHours()) + ':' + pad2(date.getMinutes()) + ':' + pad2(date.getSeconds());
+    var day = date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
+    var clock = pad2(date.getHours()) + ':' + pad2(date.getMinutes()) + ':' + pad2(date.getSeconds());
+    return day + ' ' + clock + (withMillis ? '.' + String(date.getMilliseconds()).padStart(3, '0') : '');
   }
-  function formatTime(ms) {
-    var date = new Date(ms);
-    if (!isFinite(date.getTime())) return '—';
-    return pad2(date.getMonth() + 1) + '-' + pad2(date.getDate()) + ' ' + formatClock(ms);
+  function activityTime(ms) {
+    var node = el('time', null, formatDateTime(ms, true));
+    if (node.textContent !== '—') node.dateTime = new Date(ms).toISOString();
+    return node;
   }
   function resultLabel(status) { return RESULTS[status] || '结果未知'; }
   function toneOf(status) {
@@ -686,6 +813,7 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
     $('unavailable').hidden = name !== 'unavailable';
     $('console').hidden = name !== 'console';
     $('activity').hidden = name !== 'activity';
+    $('versions').hidden = name !== 'versions';
     $('topnav').hidden = blocked || !model;
     $('official').hidden = blocked || !model;
     if (!blocked) setNavCurrent(currentNav);
@@ -700,6 +828,7 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
     currentScreen = 'unavailable';
     $('console').hidden = true;
     $('activity').hidden = true;
+    $('versions').hidden = true;
     $('loading').hidden = true;
     $('unavailable').hidden = false;
     $('topnav').hidden = true;
@@ -710,6 +839,7 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
     $('act-body').replaceChildren();
     $('act-summary').textContent = '共 0 条记录';
     $('act-page-info').textContent = '';
+    resetVersionState();
     $('address').textContent = '—';
     $('listen').textContent = '—';
     $('service').checked = false;
@@ -760,6 +890,7 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
         currentNav = 'overview';
         currentScreen = 'console';
       }
+      if (model && (state.version !== model.version || state.profile !== model.profile)) resetVersionState();
       model = state;
       renderAll();
       updateSynced();
@@ -822,7 +953,8 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
       ['overview', 'status-card', '服务概览', 'radar'],
       ['network', 'network-card', '网络监听', 'network'],
       ['key', 'key-card', '访问密钥', 'key'],
-      ['activity', 'activity', '插件活动', 'activity']
+      ['activity', 'activity', '插件活动', 'activity'],
+      ['versions', 'versions', '版本管理', 'download']
     ].forEach(function (item) {
       var link = document.createElement('a');
       link.href = '#' + item[1];
@@ -876,6 +1008,13 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
       currentNav = 'activity';
       showScreen('activity');
       renderActivity();
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (id === 'versions') {
+      currentNav = 'versions';
+      showScreen('versions');
+      renderVersions();
       window.scrollTo(0, 0);
       return;
     }
@@ -977,6 +1116,7 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
     }
     var restore = $('restore');
     if (restore) restore.disabled = disabled || !(networkDirty() || dirty.host || dirty.port);
+    updateVersionControls();
   }
 
   var dirty = {host: false, port: false};
@@ -1093,7 +1233,7 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
     }
     list.forEach(function (item) {
       var row = el('div', 'recent-row');
-      row.appendChild(el('time', null, formatClock(item.time)));
+      row.appendChild(activityTime(item.time));
       row.appendChild(sourceBadge(item.source));
       row.appendChild(el('span', 'recent-event', item.event));
       row.appendChild(el('b', null, resultLabel(item.status)));
@@ -1136,7 +1276,9 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
     } else {
       pageItems.forEach(function (item) {
         var row = document.createElement('tr');
-        row.appendChild(el('td', 'act-time', formatTime(item.time)));
+        var timeCell = el('td', 'act-time');
+        timeCell.appendChild(activityTime(item.time));
+        row.appendChild(timeCell);
         var sourceCell = el('td', 'act-source');
         sourceCell.appendChild(sourceBadge(item.source));
         row.appendChild(sourceCell);
@@ -1156,19 +1298,404 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
     $('act-next').disabled = actPage >= pages;
   }
 
+  function normalizeRelease(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    if (typeof raw.version !== 'string' || raw.version.length > 64 || !RELEASE_VERSION.test(raw.version)) return null;
+    if (typeof raw.published_at !== 'string' || raw.published_at.length > 64) return null;
+    var published = Date.parse(raw.published_at);
+    if (!isFinite(published)) return null;
+    if (typeof raw.prerelease !== 'boolean') return null;
+    if (typeof raw.direction !== 'string' || !own(DIRECTION_LABELS, raw.direction)) return null;
+    if (!raw.profiles || typeof raw.profiles !== 'object' || Array.isArray(raw.profiles)) return null;
+    var profiles = {};
+    ['full', 'lite'].forEach(function (key) {
+      if (own(raw.profiles, key) && typeof raw.profiles[key] === 'string' && HEX64.test(raw.profiles[key])) {
+        profiles[key] = raw.profiles[key];
+      }
+    });
+    return {version: raw.version, published_ms: published, prerelease: raw.prerelease, direction: raw.direction, profiles: profiles};
+  }
+
+  function normalizeVersions(payload, expectedPage) {
+    if (!payload || payload.ok !== true) return null;
+    if (!Number.isInteger(payload.page) || payload.page !== expectedPage || typeof payload.more !== 'boolean' || !Array.isArray(payload.releases)) return null;
+    if (payload.releases.length > 10) return null;
+    var releases = [];
+    for (var i = 0; i < payload.releases.length; i += 1) {
+      var release = normalizeRelease(payload.releases[i]);
+      if (!release) return null;
+      releases.push(release);
+    }
+    return {page: payload.page, more: payload.more, releases: releases};
+  }
+
+  function setVersionNotice(tone, text) {
+    versionNotice = {tone: tone, text: text};
+  }
+
+  function selectedVersionTarget(release) {
+    var current = model ? model.profile : 'full';
+    var profile = own(verTargets, release.version) ? verTargets[release.version] : current;
+    if (!own(PROFILE_LABELS, profile)) profile = current;
+    return {profile: profile, available: own(release.profiles, profile)};
+  }
+
+  function versionBaseDisabled() {
+    return !model || busy || !!pending || verLoading || !embedded;
+  }
+
+  function refreshVersionRow(entry) {
+    var release = entry.release;
+    var target = selectedVersionTarget(release);
+    var base = versionBaseDisabled();
+    var currentProfile = model ? model.profile : '';
+    var currentVersion = model ? model.version : '';
+    ['full', 'lite'].forEach(function (key) {
+      var button = entry.profileButtons[key];
+      var present = own(release.profiles, key);
+      button.classList.toggle('is-active', key === target.profile);
+      button.setAttribute('aria-pressed', key === target.profile ? 'true' : 'false');
+      button.disabled = base || !present;
+      button.title = present ? '选择目标档位 ' + PROFILE_LABELS[key] : '该版本缺少 ' + PROFILE_LABELS[key] + ' 安装包';
+    });
+    var same = !!model && release.version === currentVersion && target.profile === currentProfile;
+    var label;
+    var title = '';
+    if (!target.available) {
+      label = '缺少此档安装包';
+      title = '该版本缺少 ' + PROFILE_LABELS[target.profile] + ' 安装包';
+    } else if (same) {
+      label = '当前版本';
+      title = '已是当前版本与档位';
+    } else if (release.version === currentVersion) {
+      label = '切换档位';
+      title = '同版本切换档位';
+    } else if (release.direction === 'rollback') {
+      label = '回退';
+    } else if (release.direction === 'upgrade') {
+      label = '升级';
+    } else {
+      label = '更新';
+    }
+    entry.action.textContent = label;
+    entry.action.disabled = base || !target.available || same;
+    entry.action.title = title;
+    entry.action.setAttribute('aria-label', label + ' ' + release.version + ' ' + PROFILE_LABELS[target.profile]);
+  }
+
+  function renderVersionList() {
+    var list = $('version-list');
+    list.replaceChildren();
+    verRows = [];
+    verReleases.forEach(function (release) {
+      var item = el('article', 'ver-item');
+      var main = el('div', 'ver-item-main');
+      var head = el('div', 'ver-item-head');
+      head.appendChild(el('code', 'ver-version', release.version));
+      if (release.prerelease) head.appendChild(el('span', 'ver-tag ver-tag--pre', '预发布'));
+      else head.appendChild(el('span', 'ver-tag ver-tag--stable', '正式'));
+      head.appendChild(el('span', 'ver-tag ver-tag--' + release.direction, DIRECTION_LABELS[release.direction]));
+      main.appendChild(head);
+      var time = el('time', 'ver-time', '发布于 ' + formatDateTime(release.published_ms));
+      time.dateTime = new Date(release.published_ms).toISOString();
+      main.appendChild(time);
+      var actions = el('div', 'ver-item-actions');
+      var profiles = el('div', 'ver-profiles');
+      profiles.setAttribute('role', 'group');
+      profiles.setAttribute('aria-label', '目标档位');
+      var action = el('button', 'btn btn--sm primary ver-install', '更新');
+      action.type = 'button';
+      var entry = {release: release, profileButtons: {}, action: action};
+      ['full', 'lite'].forEach(function (key) {
+        var button = el('button', 'ver-profile-btn', PROFILE_LABELS[key]);
+        button.type = 'button';
+        button.setAttribute('aria-label', '目标档位 ' + PROFILE_LABELS[key]);
+        button.addEventListener('click', function () {
+          if (versionBaseDisabled()) { if (pending) toast('正在同步，请稍后重试'); return; }
+          if (!own(release.profiles, key)) return;
+          verTargets[release.version] = key;
+          refreshVersionRow(entry);
+        });
+        entry.profileButtons[key] = button;
+        profiles.appendChild(button);
+      });
+      action.addEventListener('click', function () {
+        if (versionBaseDisabled()) { if (pending) toast('正在同步，请稍后重试'); return; }
+        var target = selectedVersionTarget(release);
+        if (!target.available) return;
+        if (model && release.version === model.version && target.profile === model.profile) return;
+        openVersionConfirm(release, target.profile, release.profiles[target.profile]);
+      });
+      actions.appendChild(profiles);
+      actions.appendChild(action);
+      item.appendChild(main);
+      item.appendChild(actions);
+      verRows.push(entry);
+      refreshVersionRow(entry);
+      list.appendChild(item);
+    });
+  }
+
+  function updateVersionControls() {
+    var refresh = $('version-refresh');
+    if (!refresh) return;
+    var base = versionBaseDisabled();
+    refresh.disabled = base;
+    var text = verLoading ? '查询中…' : verError ? '重试查询' : verLoaded ? '刷新列表' : '查询官方版本';
+    $('version-refresh-text').textContent = text;
+    $('version-prev').disabled = base || verPage <= 1;
+    $('version-next').disabled = base || !verLoaded || !verMore || !!verError;
+    verRows.forEach(refreshVersionRow);
+  }
+
+  function renderVersions() {
+    var badge = $('version-profile-badge');
+    if (!badge) return;
+    var profileLabel = model ? PROFILE_LABELS[model.profile] || '—' : '—';
+    badge.textContent = profileLabel;
+    $('current-version').textContent = model ? model.version : '—';
+    $('current-profile').textContent = profileLabel;
+    var notice = $('version-notice');
+    if (versionNotice && versionNotice.text) {
+      notice.hidden = false;
+      notice.className = 'banner ver-notice' + (versionNotice.tone ? ' ' + versionNotice.tone : '');
+      $('version-notice-text').textContent = versionNotice.text;
+    } else {
+      notice.hidden = true;
+      notice.className = 'banner ver-notice';
+      $('version-notice-text').textContent = '';
+    }
+    var state = $('version-state');
+    var list = $('version-list');
+    var message = verLoading ? '正在查询官方发布列表…' : verError;
+    if (!message && !verLoaded) message = '尚未查询官方发布列表。';
+    if (!message && !verReleases.length) message = '本页没有可用的官方安装包。';
+    state.classList.toggle('is-error', !!verError);
+    state.textContent = message;
+    state.hidden = !message;
+    list.hidden = !!message;
+    if (message) {
+      verRows = [];
+      list.replaceChildren();
+    } else if (!verRows.length) {
+      renderVersionList();
+    }
+    $('version-page-info').textContent = (verLoaded || verLoading || verError ? '第 ' + verPage + ' 页 · ' : '') + '每页 10 条';
+    updateVersionControls();
+  }
+
+  function resetVersionState() {
+    verPage = 1;
+    verMore = verLoaded = verLoading = versionHidden = false;
+    verReleases = [];
+    verTargets = {};
+    verError = '';
+    versionNotice = null;
+    renderVersions();
+  }
+
+  function versionBlocked(error) {
+    if (['verifying', 'unavailable', 'invalid_config'].indexOf(error) === -1) return false;
+    setUnavailable(error);
+    return true;
+  }
+
+  async function queryVersions(page) {
+    if (versionBaseDisabled() || !pageVisible()) return;
+    verPage = page;
+    verLoading = true;
+    verLoaded = verMore = false;
+    verError = '';
+    verReleases = [];
+    verTargets = {};
+    renderVersions();
+    try {
+      var res = await request('versions', {op: 'versions', page: page}, REQUEST_TIMEOUT);
+      if (res.reply && typeof res.reply.error === 'string') { setUnavailable('rejected'); return; }
+      var payload = res.reply && res.reply.payload;
+      if (payload && versionBlocked(payload.error)) return;
+      var parsed = normalizeVersions(payload, page);
+      if (parsed) {
+        verMore = parsed.more;
+        verReleases = parsed.releases;
+        verLoaded = true;
+      } else if (res.timeout) {
+        verError = '查询超时，请稍后手动重试。';
+      } else if (res.busy || (payload && payload.error === 'busy')) {
+        verError = '宿主正忙，请稍后手动重试。';
+      } else {
+        verError = '无法获取官方发布列表，请检查宿主网络或稍后重试。';
+      }
+    } catch (error) {
+      verError = '无法读取版本信息，请稍后重试。';
+    } finally {
+      verLoading = false;
+      if (model) renderVersions();
+    }
+  }
+
+  function openVersionConfirm(release, targetProfile, sha256) {
+    if (!model || busy || pending || verLoading || !pageVisible()) {
+      if (pending) toast('正在同步，请稍后重试');
+      return;
+    }
+    var plan = {
+      version: release.version,
+      target_profile: targetProfile,
+      sha256: sha256,
+      generation: model.generation,
+      old_version: model.version,
+      old_profile: model.profile
+    };
+    confirmPlan = plan;
+    dialog.replaceChildren();
+    var main = el('div', 'modal-main');
+    var heading = el('div', 'dialog-heading');
+    var seal = el('span', 'seal warn');
+    seal.innerHTML = icon('download');
+    var title = el('h2', null, '确认更新并重载？');
+    title.id = 'modal-title';
+    heading.appendChild(seal);
+    heading.appendChild(title);
+    main.appendChild(heading);
+    var desc = el('p', null, '将替换当前 Cockpit 插件包，并在写入成功后自动请求重载整个插件加载器。');
+    desc.id = 'modal-desc';
+    main.appendChild(desc);
+    var route = el('div', 'ver-route');
+    var sideOld = el('div', 'ver-route-side');
+    sideOld.appendChild(el('span', null, '当前'));
+    sideOld.appendChild(el('code', null, plan.old_version));
+    sideOld.appendChild(el('span', 'edition', PROFILE_LABELS[plan.old_profile]));
+    var arrow = el('span', 'ver-route-arrow', '→');
+    arrow.setAttribute('aria-hidden', 'true');
+    var sideNew = el('div', 'ver-route-side');
+    sideNew.appendChild(el('span', null, '目标'));
+    sideNew.appendChild(el('code', null, plan.version));
+    sideNew.appendChild(el('span', 'edition', PROFILE_LABELS[targetProfile]));
+    route.appendChild(sideOld);
+    route.appendChild(arrow);
+    route.appendChild(sideNew);
+    main.appendChild(route);
+    var digestRow = el('div', 'ver-digest');
+    digestRow.appendChild(el('span', null, '目标 SHA-256'));
+    var digest = el('code', null, plan.sha256);
+    digest.id = 'version-confirm-sha';
+    digestRow.appendChild(digest);
+    main.appendChild(digestRow);
+    var warnings = el('ul', 'ver-warnings');
+    [
+      '重载将中断所有插件和 MCP 连接。请稍后重新打开页面核对版本。',
+      '旧版可能没有 WebUI，或无法读取当前配置。请事先备份配置。',
+      '跨档不会重置权限。切换到 Full 后，已有写权限可能生效。',
+      '如未收到回执，请核对磁盘上的插件包，不要重复提交。'
+    ].forEach(function (text) { warnings.appendChild(el('li', null, text)); });
+    main.appendChild(warnings);
+    dialog.appendChild(main);
+    var actions = el('div', 'actions');
+    var cancel = el('button', 'btn', '取消');
+    cancel.type = 'button';
+    cancel.id = 'modal-cancel';
+    cancel.addEventListener('click', function () { closeDialog(); });
+    var confirm = el('button', 'btn primary', '更新并重载');
+    confirm.type = 'button';
+    confirm.id = 'modal-confirm';
+    confirm.addEventListener('click', function (event) {
+      if (!confirmPlan || busy || pending || !model) return;
+      if (model.generation !== plan.generation || model.profile !== plan.old_profile || model.version !== plan.old_version) {
+        closeDialog();
+        toast('状态已变化，未提交更新；请刷新页面后重试');
+        renderVersions();
+        return;
+      }
+      event.currentTarget.disabled = true;
+      startVersionInstall(plan);
+    });
+    actions.appendChild(cancel);
+    actions.appendChild(confirm);
+    dialog.appendChild(actions);
+    if (!dialog.open) dialog.showModal();
+    cancel.focus();
+  }
+
+  async function startVersionInstall(plan) {
+    if (versionBaseDisabled() || !pageVisible()) return;
+    busy = true;
+    versionHidden = false;
+    closeDialog();
+    setVersionNotice('info', '正在下载并校验插件包，请勿关闭页面或重复提交…');
+    updateControls();
+    renderVersions();
+    var saved = false;
+    var uncertain = '更新结果未知，请核对磁盘上的插件包，勿重复提交。';
+    try {
+      var res = await request('install', {
+        op: 'install', version: plan.version, target_profile: plan.target_profile,
+        sha256: plan.sha256, confirm: true, generation: plan.generation
+      }, REQUEST_TIMEOUT);
+      if (res.reply && typeof res.reply.error === 'string') { setUnavailable('rejected'); return; }
+      var receipt = res.reply && res.reply.payload;
+      if (!receipt || receipt.ok !== true) {
+        var error = receipt && receipt.error;
+        if (versionBlocked(error)) return;
+        if (error === 'conflict') setVersionNotice('warn', '配置已变化，本次更新已取消。请刷新后重新确认。');
+        else if (error === 'busy' || res.busy) setVersionNotice('warn', '宿主正忙，未提交更新。');
+        else if (error === 'rejected') setVersionNotice('err', '更新请求被拒绝，请重新查询版本。');
+        else if (error === 'update_failed') setVersionNotice('err', '无法完成更新，请核对发布附件和宿主磁盘上的插件包。');
+        else setVersionNotice('err', uncertain);
+        return;
+      }
+      if (receipt.updated === false) {
+        setVersionNotice('info', '版本与档位均未变化，无需重载。');
+        return;
+      }
+      if (receipt.updated !== true || receipt.version !== plan.version || receipt.profile !== plan.target_profile ||
+          receipt.sha256 !== plan.sha256 || typeof receipt.receipt !== 'string' || !HEX32.test(receipt.receipt)) {
+        setVersionNotice('err', '更新回执与目标或摘要不一致。' + uncertain);
+        return;
+      }
+      saved = true;
+      if (!pageVisible() || versionHidden || !model || model.generation !== plan.generation ||
+          model.version !== plan.old_version || model.profile !== plan.old_profile) {
+        setVersionNotice('warn', '更新已写入，页面已隐藏或状态已变化，未自动请求重载。请核对后手动重载插件加载器。');
+        return;
+      }
+      setVersionNotice('info', '更新已写入磁盘，正在请求重载整个插件加载器…');
+      renderVersions();
+      var ack = await request('restart', {
+        op: 'restart', generation: plan.generation, receipt: receipt.receipt, confirm: true
+      }, REQUEST_TIMEOUT);
+      if (ack.reply && typeof ack.reply.error === 'string') { setUnavailable('rejected'); return; }
+      var reply = ack.reply && ack.reply.payload;
+      if (reply && versionBlocked(reply.error)) return;
+      if (reply && reply.ok === true && reply.restart === 'requested') {
+        setVersionNotice('info', '已请求重载插件加载器，请在重新打开后核对实际运行版本和档位。');
+        toast('已请求重载插件加载器');
+      } else {
+        setVersionNotice('warn', '更新已写入磁盘，但未确认重载请求。请检查宿主状态，必要时手动重载，勿重复更新。');
+      }
+    } catch (error) {
+      setVersionNotice('err', saved ? '更新已写入，请核对实际运行版本，必要时手动重载。' : uncertain);
+    } finally {
+      busy = false;
+      if (model) { updateControls(); renderVersions(); }
+    }
+  }
+
   function renderAll() {
     if (!model) return;
-    if (currentScreen !== 'activity') currentScreen = 'console';
+    if (currentScreen !== 'activity' && currentScreen !== 'versions') currentScreen = 'console';
     showScreen(currentScreen);
     updateStatus();
     updateNetwork();
     updateSettings();
     recentRows();
     renderActivity();
+    renderVersions();
     updateControls();
   }
 
   function closeDialog() {
+    confirmPlan = null;
     if (dialog && dialog.open) dialog.close();
     if (dialog) dialog.replaceChildren();
   }
@@ -1377,6 +1904,7 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
     buildCats();
     fillSelect($('act-source'), SOURCE_KEYS, SOURCES, '全部来源');
     fillSelect($('act-result'), RESULT_KEYS, RESULTS, '全部结果');
+    renderVersions();
 
     dialog = document.createElement('dialog');
     dialog.setAttribute('aria-labelledby', 'modal-title');
@@ -1474,9 +2002,23 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
       renderActivity();
     });
 
+    $('version-refresh').addEventListener('click', function () {
+      if (!model || busy || pending || verLoading) { if (pending) toast('正在同步，请稍后重试'); return; }
+      queryVersions(verPage);
+    });
+    $('version-prev').addEventListener('click', function () {
+      if (verPage <= 1 || busy || pending || verLoading) { if (pending) toast('正在同步，请稍后重试'); return; }
+      queryVersions(verPage - 1);
+    });
+    $('version-next').addEventListener('click', function () {
+      if (!verLoaded || !verMore || busy || pending || verLoading) { if (pending) toast('正在同步，请稍后重试'); return; }
+      queryVersions(verPage + 1);
+    });
+
     function handleHidden() {
       destroyReveal(false);
       if (pending && pending.op === 'reset') resetPendingHidden = true;
+      if (pending && pending.op === 'install') versionHidden = true;
     }
 
     window.addEventListener('message', function (event) {

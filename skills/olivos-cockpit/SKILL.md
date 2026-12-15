@@ -26,7 +26,7 @@ metadata:
 - 真实操作按最小权限启用。Full 真实账号读默认允许（仍受路径、字段与资源上限约束）；Full 真实写默认关闭。Lite 真实账号读默认关闭，开启本地配置 `permissions.lite.real_account_read` 后才允许；`cockpit_terminal_input` 在两版都不受真实写开关约束。readOnlyHint 不是授权。
 - Full 写能力分层：优先级更新沿用 `permissions.full.real_account_write.enabled`，可操作任一已加载插件。Lite 也可设置或恢复 `OlivOSCockpit` 自身优先级，不需要真实读或新增开关，两版都须逐次确认。插件安装与删除共用同一独立默认关闭的 `permissions.full.real_account_write.plugin_manage`（需 `enabled: true`）；删除时可选的 `reset_priority: true` 沿用同一权限。
 - Full-only 工具未出现在当前工具集中就不能调用；不猜内部候选或隐藏接口。权限拒绝时说明缺少的能力，由维护者决定是否调整本地配置；不读写 Cockpit 控制文件，不为通过验证擅自开权限。配置键以 `config.json` 实际接受的为准。
-- WebUI 管理页不是 MCP 能力，其授权来自宿主已认证 WebUI 会话与同一加载器内的官方接入版 `OlivaDiceWebUI`，不是 MCP 权限。agent 不代页面操作、不读取或重置其密钥，也不把 `webui_config` 声明当作页面可用证据。
+- WebUI 管理页不是 MCP 能力，其授权来自宿主已认证 WebUI 会话与同一加载器内的官方接入版 `OlivaDiceWebUI`，不是 MCP 权限。页面可启停服务、调整监听/脱敏/当前档权限、重置密钥，并主动查询官方 Releases 后升级、回退或跨档（替换自身 OPK 并请求整加载器重载，含同版跨档；跨档不改配置或 MCP 授权，已有权限可能生效）。agent 不代页面操作、不读取或重置其密钥，也不把 `webui_config` 声明当作页面可用证据。
 
 ## 3. 任务路由
 
@@ -41,7 +41,7 @@ metadata:
 | 虚拟终端测试输入与处理证据、入站拦截规则 | [terminal.md](references/terminal.md) |
 | 预检/安装/覆盖/删除第三方 OPK、插件优先级覆盖、整加载器重载与重连后代次核对 | [opk-admin.md](references/opk-admin.md) |
 | 查 Cockpit 版本、更新、显式切换 Full / Lite 或回退 | [self-update.md](references/self-update.md) |
-| 打开或排查 Cockpit WebUI 管理页：启停、监听 IP/端口、脱敏、档位权限、密钥重置、活动 | [webui.md](references/webui.md)：仅经宿主官方 WebUI，MCP 不代操作；先核对接入条件 |
+| 打开或排查 Cockpit WebUI 管理页：启停、监听 IP/端口、脱敏、档位权限、版本管理（主动查询/升级/回退/跨档）、密钥重置、活动 | [webui.md](references/webui.md)：仅经宿主官方 WebUI，MCP 不代操作；先核对接入条件 |
 
 排障时区分证据层：磁盘安装元数据、当前加载状态、账号存档、加载器账号字典、SDK 查询与事件快照不是同一个原子状态；两次独立调用的差异不能直接归因于宿主重建或插件故障。
 
@@ -65,6 +65,7 @@ metadata:
 | 503 / 调用超时 | 降低并发、有限退避；旧调用可能仍占名额，写操作不自动重试 |
 | 连接失败但宿主已运行 | 按监听成功日志的实际端口更新客户端 URL；8767 只是示例 |
 | 宿主更新或取消更新后断线 | 按[诊断指引](references/diagnostics.md)重连，用 `cockpit_status` 核对宿主构建；不自动重试结果不明的写操作 |
+| WebUI 版本更新失败或断线 | 不自动重试；按[webui.md](references/webui.md)核对磁盘包，重连后核对运行版本与档位；回执不证明重载完成 |
 
 逐工作流的失败语义（安装上传、删除预检、数据游标、发送回执、自更新断线等）见对应参考，不在此复述。
 

@@ -80551,7 +80551,7 @@
     "cockpit_release_info": {
       "handler": "OlivOSCockpit.self_update.cockpit_release_info",
       "handler_file": "OlivOSCockpit/self_update.py",
-      "handler_line": 415,
+      "handler_line": 469,
       "required_permission": null,
       "read_only": true,
       "profiles": [
@@ -80581,7 +80581,7 @@
     "cockpit_self_update": {
       "handler": "OlivOSCockpit.self_update.cockpit_self_update",
       "handler_file": "OlivOSCockpit/self_update.py",
-      "handler_line": 430,
+      "handler_line": 484,
       "required_permission": null,
       "read_only": false,
       "profiles": [
@@ -80590,7 +80590,8 @@
       ],
       "tests": [
         "tests/test_self_update.py",
-        "tests/test_service.py"
+        "tests/test_service.py",
+        "tests/test_webui_versions.py"
       ],
       "verification": "repository_stub_tests; not_live_platform_verification"
     },

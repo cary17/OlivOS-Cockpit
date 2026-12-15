@@ -20,6 +20,8 @@ OlivOS 的 MCP 调试工具。以 OPK 插件形态运行在 OlivOS 插件加载�
 
 **增量源码核查（2026-12-15）**：按 §8.0 核实最新公开版 **1.0.8-beta.8**，固定 commit [`5081924ec17c`](https://github.com/OlivOS-Team/OlivOS/tree/5081924ec17cc1001f1449e8a5743dd7811b42d9)。核对构建身份、整实例更新与加载器排空、配置库初始化和 WebUI 消息桥；不代表实机验收，历史台账的 `source` 不重标。
 
+**增量源码核查（2026-12-16）**：按 §8.0 复核最新公开版仍为 **1.0.8-beta.8**，固定 commit [`5081924ec17c`](https://github.com/OlivOS-Team/OlivOS/tree/5081924ec17cc1001f1449e8a5743dd7811b42d9)。对七个关键文件按 Git blob 比对，核对 WebUI 消息桥与重载接缝；不代表实机验收，历史台账的 `source` 不重标。
+
 **发布版本约定**：Full / Lite 两个 OPK 与配套 skill 使用同一发布版本；`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。任何插件能力、工具 schema、权限或失败语义变更，必须在同一变更中同步 skill 的功能路由与使用指引（`skills/olivos-cockpit/`），并保持现有构建/测试中的版本一致性与 Lite 物理剔除校验。
 
 ## 开发约定
@@ -205,16 +207,17 @@ Full 真实账号写      默认关闭；发送、QQ 单成员管理/逐条审�
 Full OPK 管理        安装、覆盖与删除共用一个开关，默认关闭；需要 permissions.full.real_account_write.enabled + permissions.full.real_account_write.plugin_manage 同时开启
 Full 底层能力        需要 permissions.full.real_account_write.enabled + permissions.full.real_account_write.low_level_access 同时开启
 Lite 真实账号读      默认关闭；开启 permissions.lite.real_account_read 后才允许文件与账号读取
-两版显式自更新       cockpit_self_update，仅从官方 Release 替换自身 OPK，不受上述开关约束；默认不跨档
+两版显式自更新       cockpit_self_update 与 WebUI 版本管理，仅从官方 Release 替换自身 OPK，
+                     不受上述开关约束；默认当前档，显式跨档含同版
 Lite 另一写入口      cockpit_terminal_input（虚拟终端输入）、cockpit_self_update
                      与 cockpit_plugin_priority_update（严格限定自身 namespace），不受上述开关约束
 ```
 
-**WebUI 管理入口（独立于 MCP）**：宿主已认证 WebUI 的插件页面可打开 Cockpit 管理页，另加同一加载器已加载官方接入版 OPK `OlivaDiceWebUI` 的条件；解包源码、`OlivaDiceWebUIStandalone` 不满足，登记与 OPK 元数据不证明签名。条件不满足时页面声明可能存在，但只显示不可用，不读取配置、活动或密钥。已认证管理者可在有效稳定配置上修改 `enabled`、监听地址/端口、脱敏与当前档位权限（Full 写/插件管理/底层，或 Lite 真实读），即使 MCP `enabled: false` 也可用；不能切换档位、不能开启另一档开关、不能读回既有 key。写入经 manager 白名单原子修改并由配置监督稳定发布，不提供外部并发 CAS，报错/断线不自动重试；key 只能经确认后重置，新 key 仅展示一次 15 秒，旧 key 立即失效。
+**WebUI 管理入口（独立于 MCP）**：宿主已认证 WebUI 的插件页面可打开 Cockpit 管理页，另加同一加载器已加载官方接入版 OPK `OlivaDiceWebUI` 的条件；解包源码、`OlivaDiceWebUIStandalone` 不满足，登记与 OPK 元数据不证明签名。条件不满足时页面声明可能存在，但只显示不可用，不读取配置、活动或密钥。已认证管理者可在有效稳定配置上修改 `enabled`、监听地址/端口、脱敏与当前档位权限（Full 写/插件管理/底层，或 Lite 真实读），即使 MCP `enabled: false` 也可用；不能直接切换档位或开启另一档开关，只允许经显式 OPK 更新跨档（含同版），跨档不改配置文件或 MCP 授权，切到 Full 后配置中已有 Full 权限开关可能生效；不能读回既有 key。版本管理页只在用户主动查询时读取官方 GitHub Releases（10 条/页，区分正式/预发布，显示有合格 SHA-256 附件的档位），复用自更新校验并额外允许固定路径 `webui/index.html`、兼容旧扁平包，仅原地替换唯一现有官方文件名并保留，有并发保护，不接受路径/URL；页面确认版本/档位/摘要，浏览器收到正确回执后才请求整加载器重载，失败或超时不自动重试，需检查磁盘与重连；回退到缺 WebUI 或配置不兼容的旧版需说明。无新工具、无自动更新；历史只支持根目录的旧更新器无法直接安装含 WebUI 的新版，可能需手工替换。写入经 manager 白名单原子修改并由配置监督稳定发布，不提供外部并发 CAS，报错/断线不自动重试；key 只能经确认后重置，新 key 仅展示一次 15 秒，旧 key 立即失效。
 
 发送（含受限 QQ 富文本）、QQ 单成员管理/逐条审批、重载、插件配置/配置文件更新、账号存档更新与插件优先级覆盖更新绑定 `real_account_write`；插件安装与插件删除共用同一独立开关 `permissions.full.real_account_write.plugin_manage`（缺省 `false`；v2 的 `plugin_install` / `plugin_delete` 与平铺 `full_plugin_install` / `full_plugin_delete` 按迁移说明合并，单侧开启迁移为关闭并记安全警告），不与底层开关合并。插件优先级覆盖不新增独立开关：Full 直接使用既有 `permissions.full.real_account_write.enabled` 且接受任一已加载 namespace；Lite 是第三个窄写入口，无额外开关与真实读要求，严格限定自身 `OlivOSCockpit`。`cockpit_proc_get` 与 `cockpit_intercept_rules` 绑定 `low_level_access`，同时要求 Full 写与底层开关。敏感 handler 内与提交前均复核权限/请求代次，不将 `readOnlyHint` 当授权。`cockpit_terminal_input` 不使用真实写开关。虚拟终端不是沙箱：被触发插件仍可能写真实文件/数据库、访问网络或产生其他副作用。两版共用 `cockpit_release_info`（只读发行查询）和 `cockpit_self_update`（显式 `confirm: true`，只有明确指定不同的 `target_profile` 才允许跨档）；连接、查询和生命周期回调不触发更新。
 
-控制目录、`privacy.denied_paths`、OlivOS 运行数据范围之外的路径及宿主源码写入属于最高禁令。普通文件读取限于日志、插件包元数据与其他插件数据 namespace；Full 文件更新另限已有非执行文本配置，账号存档另从磁盘启动配置解析。宿主源码与本插件控制数据始终不可写；普通文件工具也不写插件包。Full 专用的两个窄例外是 `cockpit_plugin_install`（安装新包或替换**同 namespace** 的现有包）和 `cockpit_plugin_delete`（删除顶层 OPK，可选清理 `数据根/<清单 namespace>`）。均拒绝路径外目标、控制数据与 Cockpit 自身包。Full 的第三个窄例外是 `cockpit_plugin_priority_update` 与删除的 opt-in 覆盖清理（`reset_priority: true`）：只写宿主运行目录下 `conf/plugin_priority.json` 的单目标覆盖（原生 `version: 1, plugins: {...}` 文档），无客户端路径，读兼容旧式裸整数；损坏或未知版本拒绝，不整文档覆盖，仅在真正缺失时首次创建。两版的 `cockpit_self_update` 是仅写自身现有 OPK 的独立窄例外，固定 GitHub 仓库、目标档位附件和宿主包根，保留唯一现有 OPK 文件名，不接受上传字节或客户端路径；只在已验证落盘、完整回执且授权仍有效后尝试重载。数据根与插件包根只来自受信任宿主上下文，MCP 请求不能扩根。写入格式、提交后核验与运行生效边界见 [受限写入与入站规则](docs/reference.md#4-受限写入与入站规则)。
+控制目录、`privacy.denied_paths`、OlivOS 运行数据范围之外的路径及宿主源码写入属于最高禁令。普通文件读取限于日志、插件包元数据与其他插件数据 namespace；Full 文件更新另限已有非执行文本配置，账号存档另从磁盘启动配置解析。宿主源码与本插件控制数据始终不可写；普通文件工具也不写插件包。Full 专用的两个窄例外是 `cockpit_plugin_install`（安装新包或替换**同 namespace** 的现有包）和 `cockpit_plugin_delete`（删除顶层 OPK，可选清理 `数据根/<清单 namespace>`）。均拒绝路径外目标、控制数据与 Cockpit 自身包。Full 的第三个窄例外是 `cockpit_plugin_priority_update` 与删除的 opt-in 覆盖清理（`reset_priority: true`）：只写宿主运行目录下 `conf/plugin_priority.json` 的单目标覆盖（原生 `version: 1, plugins: {...}` 文档），无客户端路径，读兼容旧式裸整数；损坏或未知版本拒绝，不整文档覆盖，仅在真正缺失时首次创建。两版的 `cockpit_self_update` 与 WebUI 版本管理是仅写自身现有 OPK 的独立窄例外，固定 GitHub 仓库、目标档位附件和宿主包根，保留唯一现有 OPK 文件名，不接受上传字节、客户端路径或 URL；复用校验并额外允许固定路径 `webui/index.html`、兼容旧扁平包；MCP 只在已验证落盘、完整回执且授权仍有效后尝试重载，WebUI 在浏览器收到正确回执后才请求整加载器重载，失败或超时不自动重试。数据根与插件包根只来自受信任宿主上下文，MCP 请求不能扩根。写入格式、提交后核验与运行生效边界见 [受限写入与入站规则](docs/reference.md#4-受限写入与入站规则)。
 
 ### 2.7 出站脱敏
 
@@ -391,7 +394,15 @@ namespace 只允许单个目录名；拒绝绝对路径、"."、".."、路径分
 失败         页面声明可能仍被投影，但只显示不可用，不读取配置、活动或密钥
 授权         已认证 WebUI 管理者独立于 MCP enabled；有效稳定配置可改 enabled、
              监听地址/端口、脱敏、当前档 Full 写/插件管理/底层或 Lite 真实读；
-             不跨档、不能开启另一档开关、不能读回既有 api_key
+             不能直接切换档位或开启另一档开关，只允许显式 OPK 更新（含同版跨档），
+             跨档不改配置/MCP 授权，已有权限可能生效；不能读回既有 api_key
+版本管理     仅用户主动查询官方 GitHub Releases；10 条/页，明确标记正式/预发布，
+             显示有合格 SHA-256 附件的可选档位；Full/Lite 共用，默认当前档，
+             含同版跨档；页面确认版本/档位/摘要；沿用自更新校验并额外允许固定
+             webui/index.html、兼容旧扁平包；只原地替换唯一现有官方文件名并保留
+             文件名；防并发、不接受路径/URL；浏览器收到正确回执后才请求整加载器
+             重载，失败或超时不自动重试，需检查磁盘并重连；旧版缺 WebUI 或配置
+             不兼容需说明；无新工具、无自动更新；旧根目录更新器可能需手工替换
 写入         manager 白名单原子修改 → 监督两次稳定读取后发布；无外部并发 CAS，
              报错或断线不自动重试；不新增配置字段
 密钥         确认后重置，旧 key 立即失效；新 key 仅一次展示 15 秒，临时随机掩码
@@ -628,7 +639,7 @@ C 扩展死循环占满 GIL            → 加载器进程卡死
 
 配置侧风险：配置文件是可编辑的本地状态，写错端口/地址会让服务停止监听；改为非回环地址会以明文 HTTP 暴露 key 与数据；关闭脱敏会返回未清理的应用值，未知业务秘密仍无法识别。
 
-WebUI 侧风险：管理页的信任来自宿主已认证 WebUI 会话与已加载的 `OlivaDiceWebUI`，不验证 OPK 签名；同一加载器内插件不是隔离边界。页面同等暴露敏感配置能力；非回环监听仍为明文 HTTP。一次性 key 展示无法清除剪贴板、抓包或宿主缓存副本，丢失回执需从本地配置找回。
+WebUI 侧风险：管理页的信任来自宿主已认证 WebUI 会话与已加载的 `OlivaDiceWebUI`，不验证 OPK 签名；同一加载器内插件不是隔离边界。页面同等暴露敏感配置能力、替换自身 OPK 与请求整加载器重载；被替换的 OPK 代码在重载后以宿主进程权限执行；非回环监听仍为明文 HTTP。一次性 key 展示无法清除剪贴板、抓包或宿主缓存副本，丢失回执需从本地配置找回。
 
 ---
 
@@ -715,7 +726,14 @@ Cockpit 自更新 两代连接元数据公开档位；cockpit_status 区分 Cock
                cockpit_terminal_input 在 Lite 可用；虚拟终端非沙箱已文档化
 WebUI 管理页   条件为宿主已认证 WebUI 消息桥 ∧ 同一加载器官方接入版 OlivaDiceWebUI；
                解包源码、Standalone 或替身只显示不可用且不读取配置、活动、密钥
-               MCP enabled=false 时仍可管理有效稳定配置；不能跨档、不能读回既有 key
+               MCP enabled=false 时仍可管理有效稳定配置；不能直接切换档位或开启
+               另一档开关，只允许显式 OPK 更新（含同版跨档），跨档不改配置/MCP 授权
+               版本管理仅主动查询官方 Releases（10 条/页，正式/预发布、合格 SHA-256
+               附件档位），Full/Lite 共用、默认当前档、含同版跨档；确认版本/档位/摘要；
+               只替换唯一现有官方文件名并保留，防并发、不接受路径/URL；沿用自更新校验
+               并额外允许 webui/index.html、兼容旧扁平包；浏览器收到正确回执后才请求
+               整加载器重载；失败/超时不自动重试，需检查磁盘与重连；旧版缺 WebUI 或
+               配置不兼容需说明；无新工具、无自动更新；旧根目录更新器可能需手工替换
                写入经 manager 白名单原子修改并稳定发布；无外部 CAS，报错/断线不自动重试
                新 key 仅一次展示 15 秒、旧 key 失效；明文不入宿主缓存回包，但不等于加密传输
                活动仅本插件最近 256 条内存记录；无参数/IP/key/响应原文，不是持久审计
@@ -812,6 +830,7 @@ gh api "repos/OlivOS-Team/OlivOS/commits/$upstream_tag" --jq '{sha, html_url}'
                     → 两时代回归 + AGENTS §3.4 与 reference 同步
 改生命周期          main.py → config.py → service.py → test_entry / test_config_service / test_service_core
 改 WebUI 管理页     宿主消息桥/条件探测 → 页面资源与活动缓存 → manager 白名单写入
+                    → 版本管理（主动查询/自更新校验/重载）
                     → 定点测试 → reference + configuration + README + skill 使用指引
 ```
 
