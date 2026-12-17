@@ -920,20 +920,17 @@ class Observer:
             try:
                 now = time.monotonic()
                 records, total, stats = self._purged(now)
-                kept = list(records)
-                while kept and (
-                    len(kept) >= MAX_RECORDS or total + size > MAX_CACHE_BYTES
-                ):
-                    _, _, old_size = kept.pop(0)
-                    total -= old_size
-                    next_stats = dict(stats)
-                    next_stats['overwritten'] += 1
-                    stats = next_stats
-                if len(kept) >= MAX_RECORDS or total + size > MAX_CACHE_BYTES:
-                    self._drop_locked('cache_limit', truncated=True)
-                    return
-                kept.append((now + RETENTION_SECONDS, record, size))
-                self._state = (tuple(kept), total + size, stats)
+                evicted = 0
+                while len(records) - evicted >= MAX_RECORDS or total + size > MAX_CACHE_BYTES:
+                    if evicted == len(records):
+                        self._drop_locked('cache_limit', truncated=True)
+                        return
+                    total -= records[evicted][2]
+                    evicted += 1
+                if evicted:
+                    stats = dict(stats, overwritten=stats['overwritten'] + evicted)
+                kept = records[evicted:] + ((now + RETENTION_SECONDS, record, size),)
+                self._state = (kept, total + size, stats)
             finally:
                 self._lock.release()
         except _HostHashUnavailable:
@@ -948,21 +945,17 @@ class Observer:
 
     def _purged(self, now):
         records, total, stats = self._state
-        live = []
-        live_total = 0
+        # 在同一把锁内按单调时间追加，固定 TTL 保证过期记录只在队首。
         expired = 0
-        for expires, record, size in records:
+        for expires, _, size in records:
             if expires > now:
-                live.append((expires, record, size))
-                live_total += size
-            else:
-                expired += 1
+                break
+            expired += 1
+            total -= size
         if expired:
-            next_stats = dict(stats)
-            next_stats['expired'] += expired
-            stats = next_stats
-            self._state = (tuple(live), live_total, stats)
-        return tuple(live), live_total, stats
+            stats = dict(stats, expired=stats['expired'] + expired)
+            self._state = (records[expired:], total, stats)
+        return self._state
 
     def set_policy(self, policy=None):
         """替换采集策略；策略只接收有界 JSON 副本。"""
@@ -1009,14 +1002,13 @@ class Observer:
                 result['truncated'] = True
                 reasons['contended'] = reasons.get('contended', 0) + contended
             result['discarded_reasons'] = reasons
-            selected = records[::-1]
-            if limit is not None:
-                selected = selected[:limit]
-            cut = len(selected) < len(records)
+            count = len(records) if limit is None else min(limit, len(records))
+            cut = count < len(records)
             copied_records = []
             local_filtered = 0
             copied_bytes = 0
-            for _, record, size in selected:
+            for index in range(1, count + 1):
+                _, record, size = records[-index]
                 if copied_bytes + size > MAX_READ_BYTES:
                     cut = True
                     break

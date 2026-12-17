@@ -259,6 +259,40 @@ class RawObserverTests(unittest.TestCase):
         self.assertEqual(snapshot['dropped'], 2)
         self.assertTrue(snapshot['truncated'])
 
+    def test_expiry_removes_only_the_due_prefix_and_preserves_old_snapshots(self):
+        context, _, triple, _ = self.make_context()
+        observer = raw.install(context)
+        with patch.object(raw.time, 'monotonic', return_value=10) as clock:
+            for index in range(3):
+                clock.return_value = 10 + index // 2
+                context.proc.run_plugin(self.event(triple, payload={'message': str(index)}))
+            before = observer._state
+            self.assertEqual(observer.read(limit=0)['count'], 0)
+            self.assertIs(observer._state, before)
+            clock.return_value = 10 + raw.RETENTION_SECONDS
+            snapshot = observer.read()
+            self.assertEqual(snapshot['expired'], 2)
+            self.assertEqual([row['payload']['message'] for row in snapshot['records']], ['2'])
+            self.assertEqual(observer._state[1], before[0][-1][2])
+            self.assertEqual(before[2]['expired'], 0)
+            clock.return_value += 1
+            self.assertEqual(observer.read()['expired'], 3)
+            self.assertEqual(observer._state[:2], ((), 0))
+
+    def test_cache_evicts_multiple_records_for_one_large_event(self):
+        context, _, triple, _ = self.make_context()
+        observer = raw.install(context)
+        for index in range(3):
+            context.proc.run_plugin(self.event(triple, payload={'message': str(index)}))
+        before = observer._state
+        with patch.object(raw, 'MAX_CACHE_BYTES', before[1] + 1):
+            context.proc.run_plugin(self.event(triple, payload={'message': 'larger'}))
+        snapshot = observer.read()
+        self.assertEqual(snapshot['overwritten'], 2)
+        self.assertEqual([row['payload']['message'] for row in snapshot['records']], ['2', 'larger'])
+        self.assertEqual(before[2]['overwritten'], 0)
+        self.assertEqual(observer._state[1], sum(size for _, _, size in observer._state[0]))
+
     def test_cache_overwrites_oldest_at_record_limit(self):
         context, _, triple, _ = self.make_context()
         raw.install(context)

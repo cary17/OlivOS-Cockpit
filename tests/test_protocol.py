@@ -4,6 +4,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -260,6 +261,29 @@ class TransportValueTests(unittest.TestCase):
         self.assertIsInstance(structured['next_cursor'], str)
         self.assertNotEqual(structured['next_cursor'], '[REDACTED]')
         self.assertEqual(json.loads(result['content'][0]['text']), structured)
+
+    def test_mixed_page_fills_budget_without_splitting_escapes(self):
+        text = ('start\t\r\n\\"\0界🌍' * 20000)
+        size = len(text.encode())
+        page = files.DataPage(None, files._path_tag('Demo', 'file.txt'),
+                              (1, 2, size, 3, 4), size, 0, None, True, True, None, False)
+        for modern in (True, False):
+            ident = 'id\\"界'
+            data = dict(content=text, size=size, path='file.txt', namespace='Demo')
+            body = protocol.result_body(ident, protocol.tool_result(Outcome(data), ''), modern)
+            with patch.object(protocol, '_page_body', wraps=protocol._page_body) as build:
+                reply = protocol.encode_reply(body, modern, page=page)
+            self.assertLessEqual(build.call_count, 3)  # 两种空信封与最终正文
+            result = json.loads(reply.body)['result']
+            view = result['structuredContent']
+            self.assertEqual(json.loads(result['content'][0]['text']), view)
+            end = len(view['content'])
+            self.assertEqual(view['content'], text[:end])
+            self.assertEqual(files._consume_cursor(view['next_cursor'])['view_offset'], end)
+            self.assertLessEqual(len(reply.body), protocol.MAX_RESPONSE)
+            view['content'] = text[:end + 1]
+            with self.assertRaises(OverflowError):
+                protocol.dumps(protocol._page_body(ident, view, modern, truncated=True))
 
     def test_error_response_with_huge_id_stays_bounded_valid_json(self):
         reply = protocol.reply_from(

@@ -378,11 +378,24 @@ def _ready(snapshot):
     return type(token) is str and bool(token)
 
 
-def _supports(func, names):
+def _parameter_names(func):
     try:
-        parameters = inspect.signature(func).parameters
+        return frozenset(inspect.signature(func).parameters)
     except (TypeError, ValueError):
-        return None
+        return frozenset()
+
+
+# 只复用随包加载的固定函数签名，替换后的兼容实现仍独立探测。
+_PROTOCOL_PARAMETERS = tuple((fn, _parameter_names(fn))
+                             for fn in (protocol.encode_reply, protocol.reply_from))
+
+
+def _supports(func, names):
+    for original, parameters in _PROTOCOL_PARAMETERS:
+        if func is original:
+            break
+    else:
+        parameters = _parameter_names(func)
     for name in names:
         if name in parameters:
             return name

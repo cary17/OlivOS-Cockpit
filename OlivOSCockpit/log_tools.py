@@ -114,7 +114,12 @@ def _search(logs, ctx, args):
         raise ToolError('Log content could not be cleaned within its safety budget') from None
     if state is not None and state.get('view') != view_tag:
         raise ToolError('Log cleaning context changed; restart the search')
-    lines = list(islice(io.StringIO(clean, newline=''), 20001))
+    # 先设行数上界；splitlines 额外识别的分隔符仍按原来的 CR/LF/CRLF 语义读。
+    if ('\r' not in clean and clean.count('\n') <= 20000
+            and not any(sep in clean for sep in '\v\f\x1c\x1d\x1e\x85')):
+        lines = clean.splitlines(keepends=True)
+    else:
+        lines = list(islice(io.StringIO(clean, newline=''), 20001))
     if len(lines) > 20000:
         raise ToolError('Log line count exceeds the search budget')
     # 整份干净视图先统一核验，避免前一页成功、续读才暴露超长行。
@@ -126,15 +131,15 @@ def _search(logs, ctx, args):
     matches, used = [], 0
     while index < len(lines):
         line = lines[index]
-        if query in line and namespace in line and level in line.casefold():
+        if query in line and namespace in line and (not level or level in line.casefold()):
             start, end = max(0, index - context), min(len(lines), index + context + 1)
             record = {'line_number': index + 1, 'start_line': start + 1, 'end_line': end,
                       'content': ''.join(lines[start:end])}
-            cost = len(json.dumps(record, ensure_ascii=True).encode('ascii'))
+            cost = len(json.dumps(record, ensure_ascii=True))
             if cost > _RETURN_BUDGET:
                 record.update(start_line=index + 1, end_line=index + 1, content=line,
                               context_truncated=True)
-                cost = len(json.dumps(record, ensure_ascii=True).encode('ascii'))
+                cost = len(json.dumps(record, ensure_ascii=True))
             if cost > _RETURN_BUDGET:
                 raise ToolError('Matching log line exceeds the response budget')
             if used + cost > _RETURN_BUDGET:

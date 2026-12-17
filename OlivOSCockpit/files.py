@@ -388,32 +388,33 @@ def cockpit_log(ctx, args):
     if cut:
         # 尾部读取可能从多字节码点中间开始；按原始字节跳到下一个换行之后。
         newline = data.find(b'\n')
-        text_data = data[newline + 1:] if newline >= 0 else b''
+        text_data = memoryview(data)[newline + 1:] if newline >= 0 else b''
     text, binary = _read_text(text_data)
     if binary:
         raise ToolError('Log file is not valid UTF-8')
     trailing = text.endswith('\n')
-    body = text[:-1] if trailing else text
-    limit = args.get('lines', MAX_LOG_LINES)
-    # 仅从右侧切出所需行数，避免对纯换行大文件生成海量对象。
-    parts = body.rsplit('\n', limit)
-    truncated = cut or scan_truncated or len(parts) > limit
-    parts = parts[-limit:]
+    end = len(text) - int(trailing)
+    # 全量验证 UTF-8 后只定位尾部，避免 rsplit 复制可能接近 8 MiB 的被弃前缀。
+    boundary = end
+    for _ in range(args.get('lines', MAX_LOG_LINES)):
+        boundary = text.rfind('\n', 0, boundary)
+        if boundary < 0:
+            break
+    start = boundary + 1
+    truncated = cut or scan_truncated or start > 0
     level = args.get('level')
     namespace = args.get('namespace')
-    if level is not None or namespace is not None:
-        kept = []
-        for line in parts:
-            if level is not None and level.lower() not in line.lower():
-                continue
-            if namespace is not None and namespace not in line:
-                continue
-            kept.append(line)
+    if level is None and namespace is None:
+        content = text[start:]
+    else:
+        level = level.lower() if level is not None else None
+        parts = text[start:end].split('\n')
+        kept = [line for line in parts if (level is None or level in line.lower())
+                and (namespace is None or namespace in line)]
         truncated = truncated or len(kept) != len(parts)
-        parts = kept
-    content = '\n'.join(parts)
-    if trailing and parts:
-        content += '\n'
+        content = '\n'.join(kept)
+        if trailing and kept:
+            content += '\n'
     return Outcome({'filename': entry['name'], 'size': size,
                     'bytes_scanned': scanned, 'lines': content},
                    truncated=truncated)

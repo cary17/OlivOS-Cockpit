@@ -1229,6 +1229,11 @@ class ConfigManager:
             self._seed(dir_fd)
             config_file = _read_file(dir_fd, CONFIG_NAME)
             redaction_file = _read_file(dir_fd, REDACTION_NAME)
+            fingerprint = _fingerprint(((CONFIG_NAME, *config_file), (REDACTION_NAME, *redaction_file)))
+            # 两份文件均已安全重读；只对已稳定发布的相同内容及身份省略解析。
+            current = self.snapshot()
+            if current.valid and current.fingerprint == fingerprint:
+                return
             data = _config_document(config_file[0])
             legacy = data.get('version') != CONFIG_VERSION
             enabled_missing = not legacy and 'enabled' not in data
@@ -1240,7 +1245,6 @@ class ConfigManager:
                 # until it is persisted after two stable reads.
                 values['enabled'] = False
             rewrite = legacy or enabled_missing or values['api_key'] == ''
-            fingerprint = _fingerprint(((CONFIG_NAME, *config_file), (REDACTION_NAME, *redaction_file)))
             if self._observe(fingerprint, values, rewrite=rewrite):
                 try:
                     # 重写前再次确认仍是同一配置/规则，且未停止或取消。

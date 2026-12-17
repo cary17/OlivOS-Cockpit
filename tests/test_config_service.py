@@ -1058,6 +1058,28 @@ class FirstStartKeyTests(unittest.TestCase):
             key = config._new_api_key()
         self.assertEqual(key, config.KEY_PREFIX + 'Aa0' + 'x' * 45)
 
+    def test_only_published_pairs_skip_parsing_after_both_files_are_read(self):
+        manager = self.start()
+        stable = manager.snapshot()
+        with patch.object(config, '_read_file', wraps=config._read_file) as read, \
+                patch.object(config, '_json', wraps=config._json) as parse:
+            manager.refresh()
+            self.assertEqual([call.args[1] for call in read.call_args_list],
+                             [config.CONFIG_NAME, config.REDACTION_NAME])
+            parse.assert_not_called()
+            self.assertIs(manager.snapshot(), stable)
+            info = self.rules.stat()
+            self.rules.write_bytes(self.rules.read_bytes().replace(b'{', b'!', 1))
+            os.utime(self.rules, ns=(info.st_atime_ns, info.st_mtime_ns))
+            manager.refresh()
+            self.assertFalse(manager.snapshot().valid)
+            self.assertTrue(parse.called)
+        self.rules.write_text('{}', encoding='utf-8')
+        manager.refresh()
+        self.assertEqual(manager.snapshot().error, config.VERIFYING)
+        manager.refresh()
+        self.assertTrue(manager.snapshot().valid)
+
     def test_fresh_seed_is_disabled_with_key_and_never_rotates(self):
         manager = self.start()
         self.assertFalse(manager.snapshot().ready)

@@ -606,6 +606,8 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
   var renderedProfile = null;
   var actCat = 'all';
   var actPage = 1;
+  var recentView = null;
+  var activityView = null;
   var toastTimer = null;
   var dialog = null;
   var revealActive = false;
@@ -835,6 +837,7 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
     $('official').hidden = true;
     $('listen-warning-text').textContent = '';
     $('listen-warning').hidden = true;
+    recentView = activityView = null;
     $('recent').replaceChildren();
     $('act-body').replaceChildren();
     $('act-summary').textContent = '共 0 条记录';
@@ -1223,8 +1226,18 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
     $('service').checked = model.enabled;
   }
 
+  function activityRowKey(items) {
+    // 重载后活动 ID 可能复用，浏览器时区变化也会影响本地时间。
+    return JSON.stringify(items.map(function (item) {
+      return [item, new Date(item.time).getTimezoneOffset()];
+    }));
+  }
+
   function recentRows() {
     var list = model && model.activities ? model.activities.slice(0, 2) : [];
+    var key = activityRowKey(list);
+    if (key === recentView) return;
+    recentView = key;
     var root = $('recent');
     root.replaceChildren();
     if (!list.length) {
@@ -1264,9 +1277,16 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
       if (count) count.textContent = String(key === 'all' ? matching.length : matching.filter(function (item) { return item.cat === key; }).length);
     });
 
+    $('act-summary').textContent = '共 ' + list.length + ' 条记录';
+    $('act-page-info').textContent = '第 ' + actPage + ' / ' + pages + ' 页 · 每页 ' + PAGE_SIZE + ' 条';
+    $('act-prev').disabled = actPage <= 1;
+    $('act-next').disabled = actPage >= pages;
+    var pageItems = list.slice((actPage - 1) * PAGE_SIZE, actPage * PAGE_SIZE);
+    var key = activityRowKey(pageItems);
+    if (key === activityView) return;
+    activityView = key;
     var body = $('act-body');
     body.replaceChildren();
-    var pageItems = list.slice((actPage - 1) * PAGE_SIZE, actPage * PAGE_SIZE);
     if (!pageItems.length) {
       var emptyRow = document.createElement('tr');
       var emptyCell = el('td', 'act-empty-cell', '当前筛选下暂无活动。');
@@ -1292,10 +1312,6 @@ dialog .actions{border-top:1px solid var(--border);padding:18px var(--pad)}dialo
         body.appendChild(row);
       });
     }
-    $('act-summary').textContent = '共 ' + list.length + ' 条记录';
-    $('act-page-info').textContent = '第 ' + actPage + ' / ' + pages + ' 页 · 每页 ' + PAGE_SIZE + ' 条';
-    $('act-prev').disabled = actPage <= 1;
-    $('act-next').disabled = actPage >= pages;
   }
 
   function normalizeRelease(raw) {

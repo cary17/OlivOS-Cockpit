@@ -571,6 +571,15 @@ def _page_error(body, modern, status, headers, known, policy, message, server):
     return encode_reply(result_body(ident, result, modern), modern, status, headers, known, policy)
 
 
+def _page_text_cost(text, start, end):
+    # structuredContent 编码一次；content.text 内的同一段 JSON 再转义一次。
+    cost = 0
+    for pos in range(start, end, 16384):
+        escaped = json.dumps(text[pos:min(pos + 16384, end)], ensure_ascii=True)[1:-1]
+        cost += 2 * len(escaped) + escaped.count('\\') + escaped.count('"')
+    return cost
+
+
 def _encode_data_page(body, modern, status, headers, known, policy, page, server):
     result = body.get('result') if type(body) is dict else None
     if type(result) is not dict or type(result.get('structuredContent')) is not dict:
@@ -623,7 +632,10 @@ def _encode_data_page(body, modern, status, headers, known, policy, page, server
         raise _PageInvalid('Redacted record exceeds the safe page limit')
 
     ident = body.get('id')
-    if page.complete_file and state is None:
+    # 每字符最少 2 字节；最坏为两个 Unicode 转义，第二份另转义两个反斜线。
+    if (page.complete_file and state is None and len(clean_text) * 2 < MAX_RESPONSE
+            and (len(clean_text) * (13 if clean_text.isascii() else 26) < MAX_RESPONSE
+                 or _page_text_cost(clean_text, 0, len(clean_text)) < MAX_RESPONSE)):
         if clean_text != raw_text:
             clean_data.pop('sha256', None)
         try:
@@ -654,19 +666,20 @@ def _encode_data_page(body, modern, status, headers, known, policy, page, server
     except OverflowError:
         raise _PageInvalid(_SAFETY_BUDGET) from None
 
-    def candidate(end):
-        more_view = end < len(clean_text)
-        more_source = not more_view and block_end < page.file_size
-        token = None
-        if more_view:
-            token = page.issue_cursor(page.source_start, block_end, end,
-                                      clean_view_tag, context_tag, jsonl=jsonl)
-        elif more_source:
-            token = page.issue_cursor(block_end, block_end, 0, '', context_tag, jsonl=jsonl)
-        data = dict(clean_data)
-        data.pop('sha256', None)
-        data.update(page_metadata)
-        data['content'] = clean_text[start:end]
+    data = dict(clean_data)
+    data.pop('sha256', None)
+    data.update(page_metadata)
+
+    def cursor(end):
+        if end < len(clean_text):
+            return page.issue_cursor(page.source_start, block_end, end,
+                                     clean_view_tag, context_tag, jsonl=jsonl)
+        if block_end < page.file_size:
+            return page.issue_cursor(block_end, block_end, 0, '', context_tag, jsonl=jsonl)
+        return None
+
+    def candidate(token, content):
+        data['content'] = content
         # This signed handle contains only offsets/revision tags, so emit it after
         # cleaning to keep secret matches and user field rules from corrupting it.
         if token is not None:
@@ -677,7 +690,7 @@ def _encode_data_page(body, modern, status, headers, known, policy, page, server
             ident, data, modern, cleaner.changed,
             truncated=token is not None, server=server,
         )
-        return token, dumps(reply_body)
+        return dumps(reply_body)
 
     if jsonl:
         line_ends = []
@@ -693,48 +706,41 @@ def _encode_data_page(body, modern, status, headers, known, policy, page, server
         if len(line_ends) > redaction.MAX_NODES:
             raise _PageInvalid('JSONL record count exceeds the safe page limit')
         first = bisect_right(line_ends, start)
-        low = 1 if remaining else 0
         high = len(line_ends) - first
-        best = None
-        # 末尾游标会缩短或省略，完整视图可能比带续读游标的短前缀更小。
-        try:
-            token, encoded = candidate(len(clean_text))
-        except OverflowError:
-            high -= 1
-        else:
-            best = (high, len(clean_text), token, encoded)
-            low = high + 1
-        while low <= high:
-            middle = (low + high) // 2
-            end = line_ends[first + middle - 1] if middle else start
-            try:
-                token, encoded = candidate(end)
-            except OverflowError:
-                high = middle - 1
-            else:
-                best = (middle, end, token, encoded)
-                low = middle + 1
     else:
-        low = 1 if remaining else 0
         high = remaining
-        best = None
-        while low <= high:
-            middle = (low + high) // 2
-            try:
-                token, encoded = candidate(start + middle)
-            except OverflowError:
-                high = middle - 1
-            else:
-                best = (middle, start + middle, token, encoded)
-                low = middle + 1
 
-    if best is None or (remaining and best[0] == 0):
+    # 带/不带游标的空信封各量一次。Base64URL 游标在两份正文中均无需转义。
+    # JSONL 先试完整视图：末尾游标会缩短或省略，可能比短前缀更小。
+    overhead = {}
+    low = 1 if remaining else 0
+    length, end, cost = -1, start, 0
+    try_full = jsonl
+    while low <= high:
+        middle = high if try_full else (low + high) // 2
+        try_full = False
+        offset = line_ends[first + middle - 1] if jsonl and middle else start + middle
+        try:
+            token = cursor(offset)
+            has_cursor = token is not None
+            if has_cursor not in overhead:
+                overhead[has_cursor] = len(candidate('' if has_cursor else None, ''))
+        except OverflowError:
+            high = middle - 1
+            continue
+        next_cost = cost + _page_text_cost(clean_text, end, offset)
+        if overhead[has_cursor] + 2 * len(token or '') + next_cost > MAX_RESPONSE:
+            high = middle - 1
+        else:
+            length, end, cost = middle, offset, next_cost
+            low = middle + 1
+
+    if length < 0 or (remaining and length == 0):
         return safe_reply(ident, modern, status, headers, tool=True, truncated=True, server=server)
 
-    length, end, token, encoded = best
     while True:
         try:
-            token, encoded = candidate(end)
+            encoded = candidate(cursor(end), clean_text[start:end])
         except OverflowError:
             if jsonl:
                 length -= 1

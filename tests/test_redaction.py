@@ -37,6 +37,20 @@ def result(svc, data, modern=True, task=None, policy=None):
 
 
 class CleanerTests(unittest.TestCase):
+    def test_line_sensitive_labels_and_plain_text_keep_all_rules(self):
+        text = 'ok Cookie: a=b; c=d\r\nAuthorization: Basic abc\n授权: hello\rend'
+        self.assertEqual(redaction.Cleaner().text(text),
+                         f'ok Cookie: {MARKER}\r\nAuthorization: {MARKER}\n授权: {MARKER}\rend')
+        for text, expected in [('plain secret', 'plain ' + MARKER),
+                               ('bAsIc abc', MARKER), ('BEARER\tabc', MARKER),
+                               ('https://test@example.org', f'https://{MARKER}@example.org'),
+                               ('path?token=abc', f'path?token={MARKER}'),
+                               ('-----BEGIN PRIVATE KEY-----abc', MARKER)]:
+            with self.subTest(text=text):
+                self.assertEqual(redaction.Cleaner(('secret',)).text(text), expected)
+        with self.assertRaises(OverflowError):
+            redaction.Cleaner().text('-----BEGIN PRIVATE KEY----- token=' + '[' * 17)
+
     def test_builtin_credential_fields_only(self):
         source = {'password': {'nested': 'secret'}, 'api-Key': 'key', 'accessToken': 'access',
                   'PRIVATE_key': ['private'], 'Authorization': 'auth', 'set_cookie': 'cookie',

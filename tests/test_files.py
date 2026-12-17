@@ -780,6 +780,16 @@ class LogTests(SafeError):
         self.assertEqual(outcome.data['bytes_scanned'], 16)
         self.assertFalse(outcome.data['lines'].startswith('\ufffd'))
 
+    def test_tail_preserves_empty_lines_and_validates_discarded_prefix(self):
+        path = os.path.join(self.logdir, 'lines.log')
+        for suffix in (b'\n\n', b'\nlast', b'last\r\n\n'):
+            touch(path, b'older\n' + suffix)
+            result = files.cockpit_log(make_ctx(self.root), {'lines': 2})
+            self.assertEqual(result.data['lines'], suffix.decode())
+            self.assertTrue(result.truncated)
+        touch(path, b'bad\xff\nvalid\n')
+        self.assertSafe(files.cockpit_log, make_ctx(self.root), {'lines': 1})
+
     def test_binary_log_rejected(self):
         touch(os.path.join(self.logdir, 'bin.log'), b'\xff\xfe\xfd')
         self.assertSafe(files.cockpit_log, make_ctx(self.root), {'filename': 'bin.log'})

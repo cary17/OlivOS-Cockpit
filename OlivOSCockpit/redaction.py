@@ -54,7 +54,7 @@ _HANDLES = frozenset({'hash', 'bot_hash', 'namespace', 'namespaces', 'bot_hashes
 
 
 def _normal(name):
-    return ''.join(char for char in name if char not in ' _-')
+    return name.replace(' ', '').replace('_', '').replace('-', '')
 
 
 _BUILTIN_NORMAL = frozenset(_normal(name) for name in BUILTIN_FIELDS)
@@ -62,6 +62,7 @@ _BUILTIN_NORMAL = frozenset(_normal(name) for name in BUILTIN_FIELDS)
 _ESCAPE = re.compile(
     r'\\(?:u[dD][89aAbB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}'
     r'|u[0-9a-fA-F]{4}|["\\/bfnrt])')
+_LINE_END = re.compile(r'[\r\n]')
 _ASSIGN = re.compile(
     r'(?<![\w.-])(?P<quote>["\']?)(?P<key>'
     r'(?:(?:api|app|private|access|secret|signing|encryption|session)[ _-]?key'
@@ -75,6 +76,12 @@ _SURROGATE = re.compile(r'[\ud800-\udfff]')
 _USERINFO = re.compile(r'(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*://)[^\s/@]+@')
 _QUERY = re.compile(r'([?&])([^=&#\s]{1,128})=([^&#\s]*)')
 _AUTH = re.compile(r'(?i)\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+')
+
+
+def _assignment_matches(text):
+    if ':' not in text and '=' not in text:
+        return ()
+    return _ASSIGN.finditer(text)
 
 
 class RedactionError(Exception):
@@ -522,8 +529,8 @@ class Cleaner:
         if text.startswith(MARKER, start):
             return start + len(MARKER)
         if line:
-            match = re.search(r'[\r\n]', text[start:])
-            return len(text) if match is None else start + match.start()
+            match = _LINE_END.search(text, start)
+            return len(text) if match is None else match.start()
         quote = None
         stack = []
         escaped = False
@@ -560,7 +567,7 @@ class Cleaner:
     def _assignments(self, text):
         parts = []
         end = 0
-        for match in _ASSIGN.finditer(text):
+        for match in _assignment_matches(text):
             if match.start() < end or not _label(match['key'], self.policy):
                 continue
             start = match.end()
@@ -703,9 +710,14 @@ class Cleaner:
                 # 字段名等含 Unicode 转义时纯文本回退可能漏洗；只遮盖这个字符串。
                 self.changed = True
                 return MARKER
+        # 没有允许字段时无需找保护区间；嵌套值仍须在 PEM 等替换前检查深度。
+        if not self.policy.allow_fields and '{' not in text and '[' not in text:
+            text = self._scrub_text(text)
+            self.changed |= text != original
+            return text
         protected = []
         covered = 0
-        for match in _ASSIGN.finditer(text):
+        for match in _assignment_matches(text):
             if match.start() < covered:
                 continue
             action = self._field(match['key'])
@@ -735,12 +747,16 @@ class Cleaner:
         return original
 
     def _scrub_text(self, text):
-        text = _PRIVATE.sub(MARKER, text)
-        text = _QUERY.sub(lambda match: match[1] + match[2] + '=' + MARKER
-                          if _label(unquote_plus(match[2]), self.policy) else match[0], text)
+        if '-----BEGIN ' in text:
+            text = _PRIVATE.sub(MARKER, text)
+        if '=' in text and ('?' in text or '&' in text):
+            text = _QUERY.sub(lambda match: match[1] + match[2] + '=' + MARKER
+                              if _label(unquote_plus(match[2]), self.policy) else match[0], text)
         text = self._assignments(text)
-        text = _USERINFO.sub(lambda match: match[1] + MARKER + '@', text)
-        text = _AUTH.sub(MARKER, text)
+        if '://' in text and '@' in text:
+            text = _USERINFO.sub(lambda match: match[1] + MARKER + '@', text)
+        if 'B' in text or 'b' in text:
+            text = _AUTH.sub(MARKER, text)
         return _replace_known(text, self.known)
 
 
@@ -818,7 +834,7 @@ def safe_record_cut(text, known=(), policy=None, eof=False, cleaner=None, jsonl=
 
     # Keep a value following a sensitive key across line whitespace in one record.
     assignment_count = 0
-    for match in _ASSIGN.finditer(text):
+    for match in _assignment_matches(text):
         assignment_count += 1
         if assignment_count > MAX_NODES:
             raise OverflowError('redaction boundary node budget exceeded')
@@ -902,7 +918,7 @@ def safe_record_cut(text, known=(), policy=None, eof=False, cleaner=None, jsonl=
         if known_start is not None:
             unsafe_start = known_start if unsafe_start is None else min(unsafe_start, known_start)
 
-        for match in _ASSIGN.finditer(text):
+        for match in _assignment_matches(text):
             if match.start() >= cut:
                 break
             if cleaner._field(match['key']) is None:

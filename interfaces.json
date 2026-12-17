@@ -79610,7 +79610,7 @@
     "cockpit_data": {
       "handler": "OlivOSCockpit.files.cockpit_data",
       "handler_file": "OlivOSCockpit/files.py",
-      "handler_line": 422,
+      "handler_line": 423,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80051,7 +80051,7 @@
     "cockpit_log_search": {
       "handler": "OlivOSCockpit.log_tools.cockpit_log_search",
       "handler_file": "OlivOSCockpit/log_tools.py",
-      "handler_line": 160,
+      "handler_line": 165,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80096,7 +80096,7 @@
     "cockpit_meta": {
       "handler": "OlivOSCockpit.files.cockpit_meta",
       "handler_file": "OlivOSCockpit/files.py",
-      "handler_line": 529,
+      "handler_line": 530,
       "required_permission": null,
       "read_only": true,
       "profiles": [

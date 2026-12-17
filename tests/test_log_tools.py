@@ -33,6 +33,18 @@ class LogSearchTests(unittest.TestCase):
         return log_tools.cockpit_log_search(self.ctx, dict(
             operation='search', filename=self.filename, **values))
 
+    def test_line_index_preserves_only_cr_and_lf_boundaries_and_count_limit(self):
+        for sep in ('\n', '\r', '\r\n'):
+            record = 'first\v\f\x1c\x1d\x1e\x85last'
+            self.write(record + sep + 'second' + sep)
+            matches = self.search(context_lines=0).data['matches']
+            self.assertEqual([m['content'] for m in matches], [record + sep, 'second' + sep])
+        self.write('\n' * 20000)
+        self.assertEqual(len(self.search(limit=1).data['matches']), 1)
+        self.write('\n' * 20000 + 'tail')
+        with self.assertRaisesRegex(ToolError, 'line count'):
+            self.search(limit=1)
+
     def test_listing_filters_paths_and_search_arguments(self):
         self.write('log')
         self.write('not a log', 'readme.txt')
