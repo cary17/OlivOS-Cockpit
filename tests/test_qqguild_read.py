@@ -87,6 +87,8 @@ class QQGuildReadTests(unittest.TestCase):
                        {'operation': 'mute_state', 'group_openid': '[REDACTED]'},
                        {'operation': 'mute_state', 'group_openid': 'x?path=other'},
                        {'operation': 'mute_state', 'group_openid': 'x%2fother'},
+                       {'operation': 'mute_state', 'group_openid': 'x y'},
+                       {'operation': 'mute_state', 'group_openid': 'x\u00a0y'},
                        {'operation': 'mute_state', 'group_openid': '\ud800'}):
             with self.subTest(fields=repr(fields)), self.assertRaises(ToolError):
                 self.group(**fields)

@@ -78,19 +78,55 @@ class PluginDiagnosticsTests(unittest.TestCase):
         self.assertEqual(exact['manifest']['version'], '2.0')
         self.assertEqual(files.cockpit_meta(self.ctx, {'namespace': 'Demo'}).data, exact)
 
-    def test_support_matching_preserves_host_accumulation_across_rules(self):
+    def test_support_matching_requires_one_entry_and_platform_event_callback(self):
         self.package('Demo')
         self.runtime(support=[{'sdk': 'onebot', 'platform': 'wrong', 'model': 'wrong'},
                               {'sdk': 'wrong', 'platform': 'qq', 'model': 'v11'}])
         route = self.diagnose(bot_hash='bot').data['route']
-        self.assertTrue(route['match'])
+        self.assertFalse(route['match'])
+        self.assertEqual(route['matched_fields'], ['platform', 'model'])
         self.assertFalse(route['execution_confirmed'])
         self.assertEqual(route['call_order'], ['Earlier', 'Demo'])
         self.assertEqual(route['target_position'], 1)
+        self.models['Demo']['support'] = [{'sdk': 'onebot', 'platform': 'qq', 'model': 'v11'}]
+        self.assertTrue(self.diagnose(bot_hash='bot').data['route']['match'])
         self.models['Demo']['support'] = [{'sdk': 'onebot', 'platform': 'qq', 'model': 'v12'}]
         self.assertFalse(self.diagnose(bot_hash='bot').data['route']['match'])
         self.models['Demo']['support'] = [{'sdk': 'all'}]
         self.assertIsNone(self.diagnose(bot_hash='bot').data['route']['match'])
+        class PlatformEvent:
+            @staticmethod
+            def platform_event(*args):
+                raise AssertionError('Diagnostic must not execute callbacks')
+        self.models['Demo']['model'].main.Event = PlatformEvent
+        self.assertIn('platform_event', self.diagnose().data['declared_callbacks'])
+
+    def test_qqguildv2_support_accepts_configured_model_for_default_event(self):
+        self.package('Demo')
+        self.runtime(support=[{'sdk': 'qqGuildv2_link', 'platform': 'qqGuild', 'model': 'default'}])
+        self.proc.Proc_data['bot_info_dict']['qg'] = SimpleNamespace(
+            hash='qg', platform={'sdk': 'qqGuildv2_link', 'platform': 'qqGuild', 'model': 'public'})
+        route = self.diagnose(bot_hash='qg').data['route']
+        self.assertTrue(route['match'])
+        self.models['Demo']['support'] = [{'sdk': 'qqGuildv2_link', 'platform': 'qqGuild', 'model': 'public'}]
+        self.assertTrue(self.diagnose(bot_hash='qg').data['route']['match'])
+        self.models['Demo']['support'] = [{'sdk': 'qqGuildv2_link', 'platform': 'qqGuild', 'model': 'private'}]
+        self.assertFalse(self.diagnose(bot_hash='qg').data['route']['match'])
+
+    def test_disabled_account_reported_without_inventing_state(self):
+        self.package('Demo')
+        self.runtime(support=[{'sdk': 'onebot', 'platform': 'qq', 'model': 'v11'}])
+        self.assertIsNone(self.diagnose(bot_hash='bot').data['route']['disabled_for_account'])
+        self.proc.plugin_disabled_accounts = {'Demo': {'bot'}, 'Other': set()}
+        route = self.diagnose(bot_hash='bot').data['route']
+        self.assertTrue(route['disabled_for_account'])
+        self.assertIn('menu', route['disabled_note'])
+        self.proc.plugin_disabled_accounts = {'Demo': {'other-bot'}}
+        self.assertFalse(self.diagnose(bot_hash='bot').data['route']['disabled_for_account'])
+        for bad in ('bad', {'Demo': 'bad'}, {'Demo': {1}}, {'Demo': [None] * 501}):
+            self.proc.plugin_disabled_accounts = bad
+            self.assertIsNone(self.diagnose(bot_hash='bot').data['route']['disabled_for_account'])
+            self.assertIn('unavailable', self.diagnose(bot_hash='bot').data['route']['disabled_note'])
 
     def test_compatibility_uses_host_thresholds_including_old_boundary(self):
         for value, expected in ((190, 'accepted'), (999, 'accepted'), (0, 'warning'),

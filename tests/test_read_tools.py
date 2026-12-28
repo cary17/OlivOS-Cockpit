@@ -345,6 +345,23 @@ class NativeCallTests(unittest.TestCase):
                 self.assertEqual(vars(bot), before)
                 self.assertIsNone(out.after_send)
 
+    def test_qqguildv2_group_info_and_notice_calls_are_projected(self):
+        bot, sdk, manager = Bot(sdk='qqGuildv2_link', platform='qqGuild', model='public'), SDK(), Manager()
+        ctx = Context(proc=Proc(bot), root='/unused/root', data_root='/unused/data',
+                      olivos=sdk, config=manager, permission_mode='full')
+        sdk.responses['get_group_info'] = Result(active=True, data={
+            'id': 'group-openid', 'name': 'group', 'extra': {'group_name': 'group'}})
+        sdk.responses['get_group_notice'] = Result(active=True, data=[
+            {'notice_id': None, 'message': {'text': 'announcement'}, 'extra': {'type': 'announcement'}}])
+        for name, args, method in (('group_info', {'group_id': 'group-openid'}, 'get_group_info'),
+                                   ('group_notice_list', {'group_id': 'group-openid'}, 'get_group_notice')):
+            with self.subTest(name=name):
+                sdk.calls.clear()
+                out = spec(name).handler(ctx, {'bot_hash': bot.hash, **args})
+                self.assertFalse(out.is_error)
+                call = next(c for c in sdk.calls if c[0] == 'query')
+                self.assertEqual(call[1], method)
+
     def test_optional_values_preserve_native_parameter_order(self):
         cases = (
             ('user_info', {'user_id': 'u', 'no_cache': True}, ('u', True)),

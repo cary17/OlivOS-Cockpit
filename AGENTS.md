@@ -22,6 +22,8 @@ OlivOS 的 MCP 调试工具。以 OPK 插件形态运行在 OlivOS 插件加载�
 
 **增量源码核查（2026-12-16）**：按 §8.0 复核最新公开版仍为 **1.0.8-beta.8**，固定 commit [`5081924ec17c`](https://github.com/OlivOS-Team/OlivOS/tree/5081924ec17cc1001f1449e8a5743dd7811b42d9)。对七个关键文件按 Git blob 比对，核对 WebUI 消息桥与重载接缝；不代表实机验收，历史台账的 `source` 不重标。
 
+**增量源码核查（2026-12-28）**：按 §8.0 核实最新公开版 **1.0.9-beta.1**，固定 commit [`fb6bcebd8d5f`](https://github.com/OlivOS-Team/OlivOS/tree/fb6bcebd8d5f6147a8af2f641cdb318c24529dc1)。核对插件分派 support 单条目三维匹配、qqGuildv2 额外接受配置账号 model、`conf/plugin_accounts.json` 分账号禁用与 `plugin_accounts_reload`、`platform_event` 事件、qqGuildv2 群信息/公告/机器人状态与未映射事件接口、`API.Event` 的 QQ 群路由；`compatible_svn`、`plugin_priority_path`、`getBotHash`、`set_restart`、调度与 OPK 校验未变。不代表实机验收，历史台账的 `source` 不重标。
+
 **发布版本约定**：Full / Lite 两个 OPK 与配套 skill 使用同一发布版本；`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。任何插件能力、工具 schema、权限或失败语义变更，必须在同一变更中同步 skill 的功能路由与使用指引（`skills/olivos-cockpit/`），并保持现有构建/测试中的版本一致性与 Lite 物理剔除校验。
 
 ## 开发约定
@@ -524,7 +526,7 @@ TLS 终止              本项目不做；需要时由外部反向代理承担
 
 ## 4. 工具集契约
 
-开发诊断的新增边界：包目录可只读递归发现和用 `package_path` 精确取清单，安装／删除仍限定顶层；加载登记不等于 `init` 健康；仅匹配运行记录的 `schedule_init_failed is True` 可判初始化失败，否则未知。插件声明的路由、菜单与 WebUI 资源只解释声明；Cockpit 自己的可选管理页见 §3.2，不是工具。配置读取仅查有界原生缓存标量，不用无界数据库读取或 pickle；能力预检不发网络请求。终端测试证据仅为自身提交的加载器进出，逐插件异常与输出归属未安全绑定，不猜测；原生调度只读投影已注册任务与运行状态，沿用真实读权限，不触发任务或写时区，缺能力安全失败。日志检索必须完整源先清洗再选片，游标绑定修订、配置与清洗上下文。service 状态只报自身有界计数；随机 operation_id 只关联结果／响应／after_send 阶段，不证明送达或运行生效。行为说明与调用路由分别以 reference 和 skill 为准。
+开发诊断的新增边界：包目录可只读递归发现和用 `package_path` 精确取清单，安装／删除仍限定顶层；加载登记不等于 `init` 健康；仅匹配运行记录的 `schedule_init_failed is True` 可判初始化失败，否则未知。插件声明的路由、菜单、回调与 WebUI 资源只解释声明；support 按单条条目三维匹配；分账号禁用配置 `conf/plugin_accounts.json` 只读诊断、不提供写入口；Cockpit 自己的可选管理页见 §3.2，不是工具。配置读取仅查有界原生缓存标量，不用无界数据库读取或 pickle；能力预检不发网络请求。终端测试证据仅为自身提交的加载器进出，逐插件异常与输出归属未安全绑定，不猜测；原生调度只读投影已注册任务与运行状态，沿用真实读权限，不触发任务或写时区，缺能力安全失败。日志检索必须完整源先清洗再选片，游标绑定修订、配置与清洗上下文。service 状态只报自身有界计数；随机 operation_id 只关联结果／响应／after_send 阶段，不证明送达或运行生效。行为说明与调用路由分别以 reference 和 skill 为准。
 
 完整工具清单、参数与权限元数据以 `OlivOSCockpit/registry.py`（Full）/ `profiles/lite_registry.py`（Lite）导出和 `tools/list` 静态 schema 为准；逐工具行为细节见 docs/reference.md。要点：
 

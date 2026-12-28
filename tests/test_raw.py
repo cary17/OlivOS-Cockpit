@@ -384,6 +384,29 @@ class RawObserverTests(unittest.TestCase):
                 self.assertEqual(snapshot['records'][0]['adapter'], 'onebot_v11')
                 self.assertEqual(calls, [event])
 
+    def test_qqguild_and_other_native_default_models_are_owned(self):
+        cases = (
+            ('qqGuild_link', 'qqGuild', 'public', SimpleNamespace(data=SimpleNamespace(op=0, t='MESSAGE_CREATE', d={'content': 'hi'}))),
+            ('qqGuildv2_link', 'qqGuild', 'public', SimpleNamespace(data=SimpleNamespace(op=0, t='GROUP_AT_MESSAGE_CREATE', d={'content': 'hi'}))),
+            ('qqGuildv2_link', 'qqGuild', 'private_intents', SimpleNamespace(data=SimpleNamespace(op=0, t='X', d={'content': 'hi'}))),
+            ('kaiheila_link', 'kaiheila', 'text', SimpleNamespace(data={'content': 'hi'})),
+            ('dodo_link', 'dodo', 'v1', SimpleNamespace(data={'content': 'hi'})),
+            ('discord_link', 'discord', 'intents', SimpleNamespace(data={'content': 'hi'})),
+        )
+        for sdk, platform, model, payload in cases:
+            with self.subTest(sdk=sdk, model=model):
+                context, calls, triple, bot_hash = self.make_context(
+                    sdk=sdk, platform=platform, model=model, bot_id='42')
+                raw.install(context)
+                event = SimpleNamespace(
+                    platform={'sdk': sdk, 'platform': platform, 'model': 'default'},
+                    base_info={'self_id': '42'}, payload=payload)
+                self.assertEqual(context.proc.run_plugin(event), 'host-result')
+                snapshot = raw.read(context)
+                self.assertEqual(snapshot['count'], 1)
+                self.assertEqual(snapshot['records'][0]['bot_hash'], bot_hash)
+                self.assertEqual(snapshot['records'][0]['platform']['model'], model)
+
     def test_native_v12_milky_opq_events_are_not_attributed_to_v11_configured_accounts(self):
         bot_hash = native_hash('10001', 'onebot', 'qq')
         bot = SimpleNamespace(id='10001', hash=bot_hash, platform={

@@ -517,7 +517,7 @@ def _capabilities(ctx, args):
         return failure('Configuration changed before capability preflight')
     return Outcome({'profile': ctx.permission_mode, 'account': account, 'tools': rows,
                     'network_probe': False, 'source': 'static_registry_and_host_declarations',
-                    'reviewed_source': 'f53a901f66e450bec1472772f51c1821734878bb'})
+                    'reviewed_source': 'fb6bcebd8d5f6147a8af2f641cdb318c24529dc1'})
 
 
 CAPABILITIES_TOOL = ToolSpec(

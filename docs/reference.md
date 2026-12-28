@@ -28,6 +28,8 @@
 
 2026-12-13 增量核查 OlivOS **1.0.8-beta.7**，固定 commit [`f53a901f66e4`](https://github.com/OlivOS-Team/OlivOS/tree/f53a901f66e450bec1472772f51c1821734878bb)：其中 Python 包与 `webUI/static/app.js` 按 Git blob 比对，核对 OPK 校验、插件初始化与调度、Milky 查询、原生回调日志、WebUI 插件页面消息桥及配置缓存。与 beta.1 相比宿主 Python 包源码未变；不重标历史台账，不代表实机验收。
 
+2026-12-28 增量核查 OlivOS **1.0.9-beta.1**，固定 commit [`fb6bcebd8d5f`](https://github.com/OlivOS-Team/OlivOS/tree/fb6bcebd8d5f6147a8af2f641cdb318c24529dc1)：核对插件分派 support 单条目三维匹配与 qqGuildv2 额外接受配置账号 model、`conf/plugin_accounts.json` 分账号禁用及 `plugin_accounts_reload`、`platform_event` 事件、qqGuildv2 群信息/公告/机器人状态/未映射事件接口与 `API.Event` QQ 群路由；仅源码核查，不重标历史台账，不代表实机验收。
+
 2026-12-15 增量核查 OlivOS **1.0.8-beta.8**，固定 commit [`5081924ec17c`](https://github.com/OlivOS-Team/OlivOS/tree/5081924ec17cc1001f1449e8a5743dd7811b42d9)：核对构建身份、整实例更新与加载器排空、配置库初始化及 WebUI 消息桥。仅为源码核查，不重标历史台账，不代表实机验收。
 
 2026-12-16 复核最新公开版仍为 OlivOS **1.0.8-beta.8**，固定 commit [`5081924ec17c`](https://github.com/OlivOS-Team/OlivOS/tree/5081924ec17cc1001f1449e8a5743dd7811b42d9)：对七个关键文件按 Git blob 比对，核对 WebUI 消息桥与重载接缝。仅为源码核查，不重标历史台账，不代表实机验收。
@@ -42,7 +44,7 @@
 
 ### 插件开发诊断
 
-`cockpit_plugin_diagnose(namespace, bot_hash?)` 在 Full/Lite 中沿用 `real_account_read`，关联磁盘包、运行清单、版本差异、重复 namespace 和宿主兼容阈值。`loaded` 仅表示加载器登记；宿主可能在 `init` 或 `init_after` 异常后保留记录。只有当前 namespace 的运行记录明确标记 `schedule_init_failed is True` 时才报 `init_health: "failed"`，不能区分这两个阶段；其余一律 `unknown`，不推断成功。它不执行目标插件代码，也不把版本一致等同于包字节一致。
+`cockpit_plugin_diagnose(namespace, bot_hash?)` 在 Full/Lite 中沿用 `real_account_read`，关联磁盘包、运行清单、版本差异、重复 namespace 和宿主兼容阈值。指定账号时按宿主规则解释 `support`：1.0.9 起要求单条 support 同时满足 sdk、platform、model（不再跨条目拼接），qqGuildv2 事件上报 `default` 时额外接受配置账号 model；`disabled_for_account` 只读宿主分账号黑名单（`conf/plugin_accounts.json` 的运行态投影），为 true 时非 menu 事件会跳过该 namespace，缺失或畸形返回 null 表示未知。`loaded` 仅表示加载器登记；宿主可能在 `init` 或 `init_after` 异常后保留记录。只有当前 namespace 的运行记录明确标记 `schedule_init_failed is True` 时才报 `init_health: "failed"`，不能区分这两个阶段；其余一律 `unknown`，不推断成功。它不执行目标插件代码，也不把版本一致等同于包字节一致。
 
 `duplicate_namespace` 保持磁盘扫描语义；`loader_selection` 独立读取加载器记录的 `elected_source` 与该 namespace 的 `shadowed` 来源，返回 `{is_opk, path}`，路径仅为包根内安全相对路径，仍受 `privacy.denied_paths` 约束。最多扫描 128 条、保留 64 条遮蔽记录，畸形或不允许投影的来源标记 `truncated` 并合并到响应截断标记；不能据部分空列表判断没有遮蔽。旧宿主缺来源能力时 `supported: false`，原因固定说明不可用。来源描述的是加载器选择记录，不证明当前磁盘包字节仍与已加载代码一致。
 
@@ -54,7 +56,7 @@
 
 已安装包发现、`cockpit_meta` 和安装冲突扫描按宿主规则忽略 `.opk` 扩展名大小写，保留实际路径大小写。安装及删除仍要求精确的顶层小写 `.opk` 后缀文件名，不把改写大小写当作同一目标。`cockpit_plugins` 按宿主分组目录布局递归发现，最多 10 层、全树 500 条目录项，仍受累计 64 MiB 源读取预算约束；超限或无法安全扫描会标记截断。清单元数据增加有界 `support`、`message_mode`、`menu_config`、`webui_config` 声明。嵌套记录提供包根内相对 `package_path`；`cockpit_meta` 的 `namespace`、顶层 `filename`、`package_path` 三选一。扫描不完整时拒绝 namespace 唯一性结论。安装和删除仍只操作顶层包，不得把嵌套路径剥成 basename 后当作同一目标。
 
-指定 `bot_hash` 时诊断按已核实的宿主分支解释 `support` 三维匹配及实际调用顺序，提醒前序插件可能阻断；匹配不证明回调成功。只读检查现存类字典的回调声明，不执行 descriptor。插件声明的菜单与 WebUI 资源只按声明解释，不证明资源齐全、认证可用或页面可运行，不提供任意菜单调用；Cockpit 自己的可选管理页另见 [WebUI 控制台页面](#webui-控制台页面可选)，同样不属于 `tools/list`。历史台账基线没有原生调度接口；新版能力由下述独立只读工具探测，缺失时不伪造任务列表。
+指定 `bot_hash` 时诊断按已核实的宿主分支解释 `support` 单条目三维匹配及实际调用顺序，提醒前序插件可能阻断；匹配不证明回调成功。只读检查现存类字典的回调声明（含 `platform_event`），不执行 descriptor。删除插件时 `cockpit_plugin_delete` 不清理 `conf/plugin_accounts.json` 中残留的分账号禁用条目，重装同名 namespace 可能继续生效。插件声明的菜单与 WebUI 资源只按声明解释，不证明资源齐全、认证可用或页面可运行，不提供任意菜单调用；Cockpit 自己的可选管理页另见 [WebUI 控制台页面](#webui-控制台页面可选)，同样不属于 `tools/list`。历史台账基线没有原生调度接口；新版能力由下述独立只读工具探测，缺失时不伪造任务列表。
 
 `cockpit_capabilities(bot_hash?, tool?)` 只读预检当前档位工具的权限、读写属性与有限原生方法是否存在；对状态／版本和 Milky 登录查询按固定宿主适配器分支给出 `supported`、`unsupported` 或 `unknown`，`runtime_verified` 恒为 false。不构造事件、不探测网络或发送消息，也不据账号字典成员判断在线。真实查询无结果与调用异常保持原错误文案，分别补充 `no_native_result` 与 `native_call_failed` 原因；静态支持不替代运行调用。通用只读查询在构造合成 Event 后清空该事件的 `log_func`，避免宿主内部强制开启的回调日志记录查询结果；不修改全局日志，也不屏蔽构造期、适配器自身日志或 Cockpit 审计。
 

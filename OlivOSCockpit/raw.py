@@ -451,18 +451,20 @@ _register_models(
     ('opqbot_default', 'opqbot_auto', 'opqbot_port', 'opqbot_port_old'),
 )
 _register_models('red', 'onebot', 'qq', ('red',))
-_register_models('biliLive', 'biliLive_link', 'biliLive', ('default',))
+_register_models('biliLive', 'biliLive_link', 'biliLive', ('default', 'login'))
 _register_models('dingtalk', 'dingtalk_link', 'dingtalk', ('default',))
-_register_models('discord', 'discord_link', 'discord', ('default',))
-_register_models('dodo_link', 'dodo_link', 'dodo', ('default', 'v1'))
+_register_models('discord', 'discord_link', 'discord', ('default', 'intents'))
+_register_models('dodo_link', 'dodo_link', 'dodo', ('default', 'v1', 'v2'))
 _register_models('dodo_poll', 'dodo_poll', 'dodo', ('default',))
 _register_models('dodobot_ea', 'dodobot_ea', 'dodo', ('default',))
-_register_models('fanbook', 'fanbook_poll', 'fanbook', ('default',))
-_register_models('hackChat', 'hackChat_link', 'hackChat', ('default',))
+_register_models('fanbook', 'fanbook_poll', 'fanbook', ('default', 'private'))
+_register_models('hackChat', 'hackChat_link', 'hackChat', ('default', 'private'))
 _register_models('kaiheila', 'kaiheila_link', 'kaiheila', ('default', 'text', 'card'))
-_register_models('mhyVila', 'mhyVila_link', 'mhyVila', ('default',))
-_register_models('qqGuild', 'qqGuild_link', 'qqGuild', ('default',))
-_register_models('qqGuildv2', 'qqGuildv2_link', 'qqGuild', ('default',))
+_register_models('mhyVila', 'mhyVila_link', 'mhyVila', ('default', 'private', 'public', 'sandbox'))
+_register_models('qqGuild', 'qqGuild_link', 'qqGuild', ('default', 'private', 'public'))
+_register_models('qqGuildv2', 'qqGuildv2_link', 'qqGuild', (
+    'default', 'public', 'public_guild_only', 'public_intents',
+    'private', 'private_intents', 'sandbox', 'sandbox_intents'))
 _register_models(
     'telegram', 'telegram_poll', 'telegram', ('default',)
 )
@@ -683,10 +685,10 @@ def _owned_bot(proc, native, self_id, event_platform):
             or _identifier(_value(fields, 'id')) != self_id
             or (type(fields.get('hash')) is str and fields['hash'] != expected)):
         return None
+    # 适配器原生事件常固定上报 model='default'（OneBot V11、qqGuild v1/v2 等），
+    # 而配置账号可声明同 sdk/platform 下已核实的其他模型；仅在该组合有明确适配器时归属。
     native_default = (
-        event_platform[2] == 'default'
-        and triple[:2] == ('onebot', 'qq')
-        and triple[2] in ONEBOT_V11_MODELS
+        event_platform[2] == 'default' and _adapter(triple) is not None
     )
     if triple[2] != event_platform[2] and not native_default:
         return None

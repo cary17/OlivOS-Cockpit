@@ -25,7 +25,8 @@ def _id(value):
     value = _text(value)
     # SDK 把目标嵌入固定 API 路径；拒绝改变路径或查询语义的分隔符。
     if value in ('.', '..', '[REDACTED]') or any(
-            char in '/\\?#%' or ord(char) < 33 or ord(char) == 127 for char in value):
+            char in '/\\?#%' or char.isspace() or ord(char) < 33 or ord(char) == 127
+            for char in value):
         raise ToolError('Invalid QQ target identifier')
     return value
 

@@ -33,10 +33,10 @@
 | 工具 | 参数 | 行为与边界 |
 |---|---|---|
 | `cockpit_group_list` | `bot_hash` | 群清单 |
-| `cockpit_group_info` | `bot_hash`、`group_id` | 单群信息 |
+| `cockpit_group_info` | `bot_hash`、`group_id` | 单群信息；1.0.9 起 qqGuildv2 群 openid 经宿主 fake_event 路由到 QQ 群信息接口 |
 | `cockpit_group_member_list` | `bot_hash`、`group_id` | 群成员清单 |
 | `cockpit_group_member_info` | `bot_hash`、`group_id`、`user_id` | 单个成员 |
-| `cockpit_group_notice_list` | `bot_hash`、`group_id` | 群公告 |
+| `cockpit_group_notice_list` | `bot_hash`、`group_id` | 群公告；1.0.9 起 qqGuildv2 经宿主标准接口，可能自动翻页并由有界响应/等待预算拒绝超限 |
 | `cockpit_group_system_msg` | `bot_hash` | 群系统消息 |
 | `cockpit_group_ignored_requests` | `bot_hash` | 群忽略的请求 |
 | `cockpit_group_essence_list` | `bot_hash`、`group_id` | 精华消息 |

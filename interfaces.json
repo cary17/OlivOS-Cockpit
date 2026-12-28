@@ -80187,7 +80187,7 @@
     "cockpit_plugin_diagnose": {
       "handler": "OlivOSCockpit.plugin_diagnostics.cockpit_plugin_diagnose",
       "handler_file": "OlivOSCockpit/plugin_diagnostics.py",
-      "handler_line": 214,
+      "handler_line": 258,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80351,7 +80351,7 @@
     "cockpit_qqguild_group_query": {
       "handler": "OlivOSCockpit.qqguild_read.cockpit_qqguild_group_query",
       "handler_file": "OlivOSCockpit/qqguild_read.py",
-      "handler_line": 96,
+      "handler_line": 97,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80386,7 +80386,7 @@
     "cockpit_qqguild_join_requests": {
       "handler": "OlivOSCockpit.qqguild_read.cockpit_qqguild_join_requests",
       "handler_file": "OlivOSCockpit/qqguild_read.py",
-      "handler_line": 113,
+      "handler_line": 114,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80456,7 +80456,7 @@
     "cockpit_qqguild_markdown_images": {
       "handler": "OlivOSCockpit.qqguild_read.cockpit_qqguild_markdown_images",
       "handler_file": "OlivOSCockpit/qqguild_read.py",
-      "handler_line": 121,
+      "handler_line": 122,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [

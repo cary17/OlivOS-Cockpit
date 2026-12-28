@@ -14,6 +14,7 @@ _EVENT_NAMES = (
     'group_message_recall', 'private_message_recall', 'poke', 'button_click',
     'group_lucky_king', 'group_honor', 'friend_add', 'friend_add_request',
     'group_add_request', 'group_invite_request', 'lifecycle', 'heartbeat', 'menu',
+    'platform_event',
 )
 
 
@@ -74,6 +75,42 @@ def _declarations(record):
     return result
 
 
+def _support_rule_match(rule, account):
+    """与 1.0.9 宿主分派一致：同一条 support 必须同时满足 sdk、platform、model。
+
+    qqGuildv2 事件 platform 上报 model='default'，宿主额外接受配置账号的 model；
+    其余适配器按事件 platform model 匹配，这里以配置账号 model 为近似。
+    """
+    fields = {}
+    for key in ('sdk', 'platform', 'model'):
+        value = account[key]
+        if value == 'all' or rule[key] == 'all' or rule[key] == value:
+            fields[key] = True
+        elif key == 'model' and account['sdk'] == 'qqGuildv2_link' and rule[key] == 'default':
+            fields[key] = True
+        else:
+            fields[key] = False
+    return fields
+
+
+def _disabled_account(proc_fields, namespace, bot_hash):
+    """只读宿主分账号黑名单；缺失或畸形返回 None（未知），不推断放行。"""
+    raw = dict.get(proc_fields, 'plugin_disabled_accounts', host.MISSING)
+    if raw is host.MISSING:
+        return None
+    if type(raw) is not dict or len(raw) > MAX_ENTRIES:
+        return None
+    for name, values in raw.items():
+        if type(name) is not str or len(name) > 128:
+            return None
+        if type(values) not in (set, frozenset, list, tuple) or len(values) > MAX_ENTRIES:
+            return None
+        if any(type(item) is not str or len(item) > 256 for item in values):
+            return None
+    disabled = raw.get(namespace)
+    return bool(disabled and bot_hash in disabled)
+
+
 def _route(ctx, bot_hash, namespace, record):
     bots = host.bot_info_dict(ctx.proc)
     if bots is None or len(bots) > MAX_ENTRIES:
@@ -96,6 +133,12 @@ def _route(ctx, bot_hash, namespace, record):
             and all(type(name) is str and len(name) <= 128 for name in order)):
         result['call_order'] = list(order)
         result['target_position'] = order.index(namespace) if namespace in order else None
+    disabled = _disabled_account(proc, namespace, bot_hash)
+    result['disabled_for_account'] = disabled
+    result['disabled_note'] = (
+        'Host skips non-menu events for this namespace and account when disabled; '
+        'init, init_after and menu events are not affected'
+        if disabled is not None else 'Host plugin account blacklist is unavailable or invalid')
     if record is None:
         result['reason'] = 'Runtime declarations are unavailable'
         return result
@@ -106,14 +149,15 @@ def _route(ctx, bot_hash, namespace, record):
                    for rule in support)):
         result['reason'] = 'Runtime support declarations are unavailable or invalid'
         return result
-    # 宿主在 support 多项之间累计三个维度的匹配标记，不重置到单个条目。
-    matched = {key: False for key in account}
-    for rule in support:
-        for key, value in account.items():
-            matched[key] = matched[key] or value == 'all' or rule[key] in ('all', value)
-    result['matched_fields'] = [key for key in account if matched[key]]
-    result['match'] = all(matched.values())
-    result['reason'] = 'Host support matching only; callbacks and previous blocking are separate'
+    # 1.0.9 起宿主按单条 support 同时匹配三维，不再跨条目拼出匹配。
+    matches = [_support_rule_match(rule, account) for rule in support]
+    matched_any = any(all(fields.values()) for fields in matches)
+    best = max(matches, key=lambda fields: sum(fields.values())) if matches else None
+    result['matched_fields'] = [key for key in account if best and best[key]]
+    result['match'] = matched_any
+    result['reason'] = ('Host single-entry support matching only; qqGuildv2 also accepts '
+                        'the configured account model for event model default; '
+                        'callbacks and previous blocking are separate')
     return result
 
 
