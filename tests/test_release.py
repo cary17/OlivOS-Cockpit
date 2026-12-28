@@ -147,24 +147,32 @@ class ReleaseTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, COMMIT):
                         release.require_testing_ci(REPO, COMMIT)
 
-    def test_promotion_skips_maintenance_and_never_stages_before_ci(self):
+    def test_promotion_verifies_candidate_and_requires_matching_bumped_version(self):
         before = 'b' * 40
         with patch.object(release, 'git', side_effect=[COMMIT, before]) as git, patch.object(
                 release, 'next_release_version', return_value=None) as next_version, patch.object(
-                release, 'require_testing_ci', side_effect=ValueError('no green CI')) as ci, patch.object(
-                release, 'write_version') as write:
-            self.assertIsNone(release.stage_promotion(REPO, before))
+                release, 'require_testing_ci', side_effect=ValueError('no green CI')) as ci:
+            self.assertIsNone(release.verify_promotion(REPO, before))
             ci.assert_not_called()
-            git.side_effect = [COMMIT, before]
-            next_version.return_value = 'v0.1.1'
-            with self.assertRaisesRegex(ValueError, 'no green CI'):
-                release.stage_promotion(REPO, before)
             git.side_effect = [COMMIT, 'c' * 40]
+            next_version.return_value = 'v0.1.1'
             with self.assertRaisesRegex(ValueError, 'fast-forward'):
-                release.stage_promotion(REPO, before)
-            write.assert_not_called()
+                release.verify_promotion(REPO, before)
+            for current in ('v0.1.0', 'v0.2.0'):
+                with patch.object(release, 'git', side_effect=[COMMIT, before]), patch.object(
+                        release, 'release_version', return_value=current), patch.object(
+                        release, 'version_only_parent', return_value=None) as parent:
+                    with self.assertRaisesRegex(ValueError, 'bump on testing'):
+                        release.verify_promotion(REPO, before)
+                    parent.assert_not_called()
+            ci.side_effect = None
+            with patch.object(release, 'git', side_effect=[COMMIT, before]), patch.object(
+                    release, 'release_version', return_value='v0.1.1'), patch.object(
+                    release, 'version_only_parent', return_value=None):
+                self.assertEqual(release.verify_promotion(REPO, before), 'v0.1.1')
+                ci.assert_called_once_with(REPO, COMMIT)
 
-    def test_version_only_child_is_repeatable_and_writeback_does_not_overwrite_new_main(self):
+    def test_version_only_child_resolves_tested_parent_and_rejects_forgery(self):
         version = 'v0.1.1'
         with tempfile.TemporaryDirectory() as directory, patch.object(
                 release, 'ROOT', Path(directory) / 'work'), patch.object(
@@ -173,8 +181,8 @@ class ReleaseTests(unittest.TestCase):
             release.ROOT.mkdir()
             origin = Path(directory) / 'origin.git'
             git = release.git
-            git('init', '--quiet', '--initial-branch=main')
-            git('init', '--quiet', '--bare', '--initial-branch=main', str(origin))
+            git('init', '--quiet', '--initial-branch=testing')
+            git('init', '--quiet', '--bare', '--initial-branch=testing', str(origin))
             git('config', 'user.name', 'Release Test')
             git('config', 'user.email', 'release@example.invalid')
             git('config', 'core.autocrlf', 'false')
@@ -184,40 +192,58 @@ class ReleaseTests(unittest.TestCase):
             before = git('rev-parse', 'HEAD')
             git('tag', VERSION)
             git('commit', '--quiet', '--allow-empty', '-m', 'fix(plugin): test release')
-            promoted = git('rev-parse', 'HEAD')
+            commit = git('rev-parse', 'HEAD')
             git('remote', 'add', 'origin', str(origin))
-            git('push', '--quiet', 'origin', 'main')
+            git('push', '--quiet', 'origin', 'testing')
 
             for _ in range(2):
-                git('checkout', '--quiet', '--detach', promoted)
-                self.assertEqual(release.stage_promotion(REPO, before), version)
-                ci.assert_called_with(REPO, promoted)
-                self.assertEqual(git('rev-parse', 'HEAD^'), promoted)
+                git('checkout', '--quiet', '--detach', commit)
+                self.assertEqual(release.bump(REPO), version)
+                self.assertEqual(git('rev-parse', 'HEAD^'), commit)
                 self.assertEqual(git('status', '--porcelain'), '')
                 for relative, data in SOURCES.items():
                     self.assertEqual((release.ROOT / relative).read_bytes(),
                                      data.replace(VERSION.encode(), version.encode(), 1))
-                commit = git('rev-parse', 'HEAD')
-                release.write_back_main(promoted, commit, version)
-                self.assertEqual(git('ls-remote', 'origin', release.MAIN_REF).split()[0], commit)
-            self.assertEqual(ci.call_count, 2)
+                release_commit = git('rev-parse', 'HEAD')
+                self.assertEqual(git('ls-remote', 'origin', release.TESTING_REF).split()[0], release_commit)
+            self.assertEqual(release.version_only_parent(release_commit, version), commit)
+
+            with patch.object(release, 'release_version', return_value='v0.1.1'):
+                git('checkout', '--quiet', '--detach', release_commit)
+                self.assertEqual(release.verify_promotion(REPO, before), version)
+            ci.assert_called_once_with(REPO, commit)
+
+            git('checkout', '--quiet', '--detach', release_commit)
+            self.assertIsNone(release.bump(REPO))  # 已到候选版本，不重复升版。
 
             manifest = release.ROOT / 'OlivOSCockpit' / 'app.json'
             manifest.write_bytes(manifest.read_bytes().replace(b'"svn": 2', b'"svn": 3'))
             git('add', 'OlivOSCockpit/app.json')
-            tree = git('write-tree')
-            forged = git('commit-tree', tree, '-p', promoted, '-m', 'not version-only')
-            with self.assertRaisesRegex(ValueError, 'Unexpected changes'):
-                release.write_back_main(promoted, forged, version)
-            newer = git('commit-tree', tree, '-p', commit, '-m', 'main has advanced')
-            git('push', '--quiet', 'origin', f'{newer}:{release.MAIN_REF}')
-            with self.assertRaisesRegex(ValueError, 'main moved'):
-                release.write_back_main(promoted, commit, version)
+            extra = git('commit-tree', git('write-tree'), '-p', release_commit, '-m', 'svn only')
+            self.assertIsNone(release.version_only_parent(extra, version))
+            git('checkout', '--quiet', '--', '.')
+            for relative, data in SOURCES.items():
+                (release.ROOT / relative).write_bytes(data)
+            git('add', '.')
+            forged = git('commit-tree', git('write-tree'), '-p', release_commit, '-m', 'downgrade')
+            with self.assertRaisesRegex(ValueError, 'Unexpected changes in version file'):
+                release.version_only_parent(forged, 'v0.1.2')
+            wrong = git('commit-tree', git('rev-parse', f'{release_commit}^{{tree}}'),
+                        '-p', commit, '-m', 'wrong version')
+            with self.assertRaisesRegex(ValueError, 'Unexpected changes in version file'):
+                release.version_only_parent(wrong, 'v0.1.2')
+
+            older = git('commit-tree', git('write-tree'), '-p', commit, '-m', 'testing moved')
+            git('push', '--quiet', '--force', 'origin', f'{older}:{release.TESTING_REF}')
+            git('checkout', '--quiet', '--detach', commit)
+            git('reset', '--quiet', '--soft', commit)
+            with self.assertRaisesRegex(ValueError, 'testing moved'):
+                release.bump(REPO)
             with patch.object(release, 'git', side_effect=lambda *args, **kw: (
-                    f'{promoted}\t{release.MAIN_REF}' if 'ls-remote' in args else git(*args, **kw))):
+                    f'{commit}\t{release.TESTING_REF}' if 'ls-remote' in args else git(*args, **kw))):
                 with self.assertRaises(subprocess.CalledProcessError):
-                    release.write_back_main(promoted, commit, version)
-            self.assertEqual(git('ls-remote', 'origin', release.MAIN_REF).split()[0], newer)
+                    release.push_testing(commit, release_commit)
+            self.assertEqual(git('ls-remote', 'origin', release.TESTING_REF).split()[0], older)
 
     def test_prepare_rejects_version_mismatch_before_network_or_state_write(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
@@ -233,35 +259,22 @@ class ReleaseTests(unittest.TestCase):
                 release, 'release_version', return_value=VERSION), patch.object(
                 release, 'git', return_value=COMMIT), patch.object(
                 release, 'check_tag'), patch.object(release, 'releases', return_value=[]), patch.object(
-                release, 'write_back_main') as writeback, patch.object(release, 'api') as api, \
-                patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}):
+                release, 'api') as api, patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}):
             with self.assertRaisesRegex(ValueError, 'withdrawn'):
-                release.prepare(REPO, VERSION, Path(directory) / 'state.json', promoted='b' * 40)
+                release.prepare(REPO, VERSION, Path(directory) / 'state.json')
             api.assert_not_called()
-            writeback.assert_not_called()
 
-    def test_automatic_draft_follows_successful_writeback(self):
-        promoted = 'b' * 40
+    def test_automatic_draft_targets_the_promoted_commit_directly(self):
         draft = row(VERSION, None, draft=True, ident=42)
         with tempfile.TemporaryDirectory() as directory, patch.object(
                 release, 'release_version', return_value=VERSION), patch.object(
                 release, 'git', return_value=COMMIT), patch.object(release, 'check_tag'), patch.object(
-                release, 'releases', return_value=[]), patch.object(release, 'write_back_main') as writeback, \
-                patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '1'}):
-            def reserve(*args, body):
-                writeback.assert_called_once_with(promoted, COMMIT, VERSION)
-                self.assertEqual(body['target_commitish'], COMMIT)
-                return draft
-
+                release, 'releases', return_value=[]), patch.object(
+                release, 'api', return_value=draft) as api, patch.dict(
+                os.environ, {'GITHUB_RUN_ATTEMPT': '1'}):
             path = Path(directory) / 'state.json'
-            with patch.object(release, 'api', side_effect=reserve) as api:
-                writeback.side_effect = ValueError('main moved')
-                with self.assertRaisesRegex(ValueError, 'main moved'):
-                    release.prepare(REPO, VERSION, path, promoted=promoted)
-                api.assert_not_called()
-                self.assertFalse(path.exists())
-                writeback.reset_mock(side_effect=True)
-                release.prepare(REPO, VERSION, path, promoted=promoted)
+            release.prepare(REPO, VERSION, path)
+            self.assertEqual(api.call_args.kwargs['body']['target_commitish'], COMMIT)
             self.assertEqual(json.loads(path.read_text())['release_id'], 42)
 
     def test_first_manual_run_reserves_a_draft_for_the_exact_commit(self):

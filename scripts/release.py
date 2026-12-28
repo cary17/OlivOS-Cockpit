@@ -1,4 +1,4 @@
-"""发布辅助：准备版本、核验晋升条件、预留并发布草稿。"""
+"""发布辅助：testing 自动升版、核验 main 晋升条件、预留并发布草稿。"""
 
 import argparse
 import json
@@ -17,7 +17,7 @@ VERSION_FILES = {
     'OlivOSCockpit/contracts.py': "VERSION = '{}'",
     'skills/olivos-cockpit/SKILL.md': '  version: {}',
 }
-MAIN_REF = 'refs/heads/main'
+TESTING_REF = 'refs/heads/testing'
 FIRST_RELEASE = """**新增**
 
 - 提供 Full / Lite 两种 OPK，通过 MCP 查询宿主、账号、插件、日志与插件数据。
@@ -148,19 +148,12 @@ def require_testing_ci(repo, commit):
         raise ValueError(f'No successful testing workflow run for promoted SHA {commit}')
 
 
-def stage_promotion(repo, before):
-    commit = git('rev-parse', '--verify', 'HEAD^{commit}')
-    if re.fullmatch(r'[0-9a-f]{40}', before) is None or git('merge-base', before, commit) != before:
-        raise ValueError('Automatic release requires a fast-forward of main')
-    version = next_release_version(repo, commit)
-    if version is None:
-        return None
-    require_testing_ci(repo, commit)
+def create_version_commit(commit, version):
     if git('rev-parse', '--abbrev-ref', 'HEAD') != 'HEAD' or git('status', '--porcelain'):
-        raise ValueError('Automatic release requires a clean detached HEAD')
+        raise ValueError('Version bump requires a clean detached HEAD')
     write_version(version)
     git('add', '--', *VERSION_FILES)
-    # 使用同一父提交的时间，使重跑定位到原来的版本提交与草稿。
+    # 使用同一父提交的时间，使重跑定位到原来的版本提交。
     date = git('show', '-s', '--format=%cI', commit)
     identity = {'NAME': 'github-actions[bot]',
                 'EMAIL': '41898282+github-actions[bot]@users.noreply.github.com', 'DATE': date}
@@ -169,29 +162,62 @@ def stage_promotion(repo, before):
     release_commit = git('-c', 'commit.gpgSign=false', 'commit-tree', git('write-tree'),
                          '-p', commit, '-m', f'chore(release): {version}', env=env)
     git('reset', '--soft', release_commit)
+    return release_commit
+
+
+def push_testing(commit, release_commit):
+    auth = ('-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential')
+    tip = git(*auth, 'ls-remote', '--exit-code', 'origin', TESTING_REF).split()[0]
+    if tip == release_commit:
+        return
+    if tip != commit:
+        raise ValueError('testing moved after tests; refusing version push')
+    # 上面的唯一父提交检查保证是快进；租约只用于拒绝并发更新。
+    git(*auth, 'push', f'--force-with-lease={TESTING_REF}:{commit}', 'origin',
+        f'{release_commit}:{TESTING_REF}')
+
+
+def bump(repo):
+    commit = git('rev-parse', '--verify', 'HEAD^{commit}')
+    version = next_release_version(repo, commit)
+    if version is None or stable_parts(version) <= stable_parts(release_version(ROOT)):
+        return None
+    release_commit = create_version_commit(commit, version)
+    push_testing(commit, release_commit)
     return version
 
 
-def write_back_main(promoted, commit, version):
-    if (git('rev-list', '--parents', '-n', '1', commit).split() != [commit, promoted]
-            or set(git('diff', '--name-only', '--no-renames', promoted, commit).splitlines())
-            != VERSION_FILES.keys()
+def version_only_parent(commit, version):
+    parents = git('rev-list', '--parents', '-n', '1', commit).split()[1:]
+    if len(parents) != 1:
+        return None
+    promoted = parents[0]
+    if (set(git('diff', '--name-only', '--no-renames', promoted, commit).splitlines()) != VERSION_FILES.keys()
             or git('diff', '--summary', '--no-renames', promoted, commit)):
-        raise ValueError('Writeback requires the version-only child of the promoted SHA')
+        return None
     current = json.loads(git('show', f'{promoted}:OlivOSCockpit/app.json'))['version']
     for relative in VERSION_FILES:
         before = git('cat-file', 'blob', f'{promoted}:{relative}', raw=True)
         after = git('cat-file', 'blob', f'{commit}:{relative}', raw=True)
         if after != updated_version(relative, before, current, version):
             raise ValueError(f'Unexpected changes in version file {relative}')
-    auth = ('-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential')
-    tip = git(*auth, 'ls-remote', '--exit-code', 'origin', MAIN_REF).split()[0]
-    if tip == commit:
-        return
-    if tip != promoted:
-        raise ValueError('main moved after promotion; refusing version writeback')
-    # 上面的唯一父提交检查保证是快进；租约只用于拒绝并发更新。
-    git(*auth, 'push', f'--force-with-lease={MAIN_REF}:{promoted}', 'origin', f'{commit}:{MAIN_REF}')
+    return promoted
+
+
+def verify_promotion(repo, before):
+    commit = git('rev-parse', '--verify', 'HEAD^{commit}')
+    if re.fullmatch(r'[0-9a-f]{40}', before) is None or git('merge-base', before, commit) != before:
+        raise ValueError('Automatic release requires a fast-forward of main')
+    version = next_release_version(repo, commit)
+    if version is None:
+        return None
+    current = release_version(ROOT)
+    if current != version:
+        raise ValueError(f'Main source version {current} must match candidate {version}; '
+                         'bump on testing before promoting')
+    tested = version_only_parent(commit, version) or commit
+    require_testing_ci(repo, tested)
+    return version
 
 
 def check_tag(repo, version, commit):
@@ -214,7 +240,7 @@ def check_draft(release, version, commit):
         raise ValueError('Release was published or changed; refusing to overwrite it')
 
 
-def prepare(repo, version, state_path, *, promoted=None):
+def prepare(repo, version, state_path):
     if version != release_version(ROOT):
         raise ValueError('Requested version does not match plugin and skill')
     commit = git('rev-parse', '--verify', 'HEAD^{commit}')
@@ -226,8 +252,6 @@ def prepare(repo, version, state_path, *, promoted=None):
     # shortcut: 重跑缺草稿统一按撤回处理；需要区分预留前失败时再持久化运行状态。
     elif int(os.environ.get('GITHUB_RUN_ATTEMPT', '1')) > 1:
         raise ValueError('Release draft is missing or withdrawn; start a new manual run')
-    if promoted is not None:
-        write_back_main(promoted, commit, version)
     if current is None:
         current = api(f'repos/{repo}/releases', '--method', 'POST', body={
             'tag_name': version, 'target_commitish': commit, 'name': version,
@@ -269,24 +293,26 @@ def main():
     preparing = commands.add_parser('prepare')
     preparing.add_argument('--version', required=True)
     preparing.add_argument('--state', type=Path, required=True)
-    preparing.add_argument('--promoted')
     publishing = commands.add_parser('publish')
     publishing.add_argument('--state', type=Path, required=True)
     publishing.add_argument('--assets', type=Path, required=True)
-    promotion = commands.add_parser('stage-promotion')
+    promotion = commands.add_parser('verify-promotion')
     promotion.add_argument('--before', required=True)
+    commands.add_parser('bump')
     args = parser.parse_args()
     repo = os.environ['GITHUB_REPOSITORY']
-    if args.command == 'stage-promotion':
-        version = stage_promotion(repo, args.before)
+    if args.command == 'bump':
+        version = bump(repo)
+        if version is not None:
+            print(f'Bumped testing to {version}')
+    elif args.command == 'verify-promotion':
+        if os.environ.get('GITHUB_EVENT_NAME') != 'push' or os.environ.get('GITHUB_REF') != 'refs/heads/main':
+            parser.error('Promotion verification requires the main push event')
+        version = verify_promotion(repo, args.before)
         if version is not None:
             print(version)
     elif args.command == 'prepare':
-        if args.promoted is not None and (os.environ.get('GITHUB_EVENT_NAME') != 'push'
-                                          or os.environ.get('GITHUB_REF') != MAIN_REF
-                                          or os.environ.get('GITHUB_SHA') != args.promoted):
-            parser.error('Automatic writeback requires the original main push event')
-        prepare(repo, args.version, args.state, promoted=args.promoted)
+        prepare(repo, args.version, args.state)
     else:
         publish(repo, args.state, args.assets)
 

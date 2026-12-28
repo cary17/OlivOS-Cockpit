@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            version="$(python scripts/release.py stage-promotion --before "$BEFORE")"
+            version="$(python scripts/release.py verify-promotion --before "$BEFORE")"
           else
             version="$(python -c 'from scripts.build_opk import release_version; print(release_version())')"
           fi
@@ -57,12 +57,7 @@ jobs:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          # push 模式下 prepare 先做受保护的 fast-forward 写回版本提交，再预留草稿。
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            python scripts/release.py prepare --version "$RELEASE_VERSION" --promoted "$GITHUB_SHA" --state "$RUNNER_TEMP/cockpit-release.json"
-          else
-            python scripts/release.py prepare --version "$RELEASE_VERSION" --state "$RUNNER_TEMP/cockpit-release.json"
-          fi
+          python scripts/release.py prepare --version "$RELEASE_VERSION" --state "$RUNNER_TEMP/cockpit-release.json"
       - name: Test manual release
         if: github.event_name == 'workflow_dispatch'
         run: python -m unittest discover -s tests

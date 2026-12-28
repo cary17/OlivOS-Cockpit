@@ -113,3 +113,23 @@ jobs:
               assert "_winfs.py" in full_names and "_winfs.py" in lite_names
               assert not (forbidden & lite_names), forbidden & lite_names
               assert "app.json" in lite_names and "__init__.py" in lite_names
+
+  bump:
+    needs: test
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Bump release version on testing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/release.py bump
