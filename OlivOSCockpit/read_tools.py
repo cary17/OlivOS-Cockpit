@@ -408,7 +408,7 @@ def _milky_query(ctx, event, bot, identity, action):
                 or not host.allowed(ctx, PERMISSION) or monotonic() >= deadline):
             return None
         send(identity[0], packet, queue)
-        raw = wait(post_id, timeout=max(0, deadline - monotonic()))
+        raw = wait(post_id, timeout=min(CALL_TIMEOUT, max(0, deadline - monotonic())))
         finished = True
     finally:
         if not finished:
