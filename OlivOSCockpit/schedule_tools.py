@@ -111,6 +111,47 @@ def _lifecycle(proc):
     return {'state': state, 'operation': operation}
 
 
+def _auto_restart(proc):
+    """只读投影宿主的定时/周期自动重载配置与最近时间点。"""
+    fields = host._fields(proc) or {}
+    config = fields.get('Proc_config')
+    if type(config) is not dict:
+        config = {}
+    data = fields.get('Proc_data')
+    if type(data) is not dict:
+        data = {}
+    enabled = config.get('enable_auto_restart')
+    if type(enabled) is not bool:
+        enabled = None
+    raw_slots = config.get('restart_at')
+    slots = []
+    if type(raw_slots) in (set, frozenset, list, tuple) and len(raw_slots) <= 256:
+        for item in raw_slots:
+            if type(item) is str and len(item) == 5 and item[2] == ':' \
+                    and item[:2].isdigit() and item[3:].isdigit() \
+                    and 0 <= int(item[:2]) <= 23 and 0 <= int(item[3:]) <= 59:
+                slots.append(item)
+        if len(slots) != len(raw_slots):
+            slots = None
+    else:
+        slots = None
+    if type(slots) is list:
+        slots = sorted(set(slots))
+    interval = config.get('restart_interval')
+    if type(interval) is bool or type(interval) not in (int, float) \
+            or not math.isfinite(interval) or interval < 0:
+        interval = None
+    last = data.get('restart_at_last')
+    if type(last) is not str or not last or len(last) > 32:
+        last = None
+    return {
+        'enabled': enabled,
+        'restart_at': slots,
+        'restart_interval_seconds': interval,
+        'restart_at_last': last,
+    }
+
+
 def _saved_settings(ctx):
     """有界安全读取宿主保存时区配置；失败只降级状态，不阻塞调度状态。
 
@@ -161,6 +202,7 @@ def cockpit_plugin_schedule(ctx, args):
     generation, epoch, accepting = _scalars(schedule_fields)
     lifecycle = _lifecycle(ctx.proc)
     settings = _saved_settings(ctx)
+    auto_restart = _auto_restart(ctx.proc)
     return Outcome({
         'available': True,
         'lifecycle': lifecycle,
@@ -172,6 +214,7 @@ def cockpit_plugin_schedule(ctx, args):
         'task_count': len(registered),
         'running': running,
         'settings': settings,
+        'auto_restart': auto_restart,
         'note': 'Saved settings describe the file only; timezone is not verified against '
                 'the IANA catalog and does not prove runtime effect',
     })
@@ -182,9 +225,9 @@ TOOLS = (
         'cockpit_plugin_schedule',
         'Read-only native plugin schedule diagnostics: registered (namespace, task_id) keys, '
         'bounded running task keys, schedule generation/epoch, whole-loader lifecycle '
-        'state/operation, and the saved timezone settings file. Never fires tasks or writes '
-        'settings; saved settings do not prove runtime effect. Requires real-account read '
-        'permission.',
+        'state/operation, host auto-restart configuration, and the saved timezone settings file. '
+        'Never fires tasks or writes settings; saved settings do not prove runtime effect. '
+        'Requires real-account read permission.',
         object_schema({
             'namespace': {'type': 'string', 'minLength': 1, 'maxLength': 128},
         }, ()),

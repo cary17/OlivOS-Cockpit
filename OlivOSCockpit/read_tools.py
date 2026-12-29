@@ -276,7 +276,16 @@ def _plugins(ctx, args):
 
 
 def _account_metadata(ctx, args):
-    raw = host.safe(lambda: ctx.olivos.accountMetadataAPI.getAccountEditorMetadata())
+    language = args.get('language')
+    getter = host.safe(lambda: ctx.olivos.accountMetadataAPI.getAccountEditorMetadata)
+    if not callable(getter):
+        return failure('Account editor metadata unavailable')
+    if language is not None:
+        raw = host.safe(lambda: getter(language=language))
+        if raw is host.MISSING:
+            return failure('Host account metadata does not accept an explicit language')
+    else:
+        raw = host.safe(getter)
     if raw is None or raw is host.MISSING:
         return failure('Account editor metadata unavailable')
     copier = _JSONCopy()
@@ -328,11 +337,17 @@ METADATA_TOOLS = (
     _metadata_spec('plugin_loaded_list',
                    'Read loaded plugin namespaces plus bounded runtime metadata and host priority values; unavailable fields are marked explicitly. No disk I/O.', _plugins),
     _metadata_spec('account_type_catalog',
-                   'Read static native account editor metadata, not configured accounts or Cockpit settings.',
-                   _account_metadata),
+                   'Read static native account editor metadata, not configured accounts or Cockpit settings. '
+                   'Optional language selects the host metadata label language when supported; otherwise host current language applies.',
+                   _account_metadata, object_schema({
+                       'language': {'type': 'string', 'minLength': 2, 'maxLength': 32},
+                   })),
     _metadata_spec('accounts_schema',
-                   'Read native getAccountEditorMetadata field/schema metadata; no account file is loaded.',
-                   _account_metadata),
+                   'Read native getAccountEditorMetadata field/schema metadata; no account file is loaded. '
+                   'Optional language selects the host metadata label language when supported; otherwise host current language applies.',
+                   _account_metadata, object_schema({
+                       'language': {'type': 'string', 'minLength': 2, 'maxLength': 32},
+                   })),
     _metadata_spec('accounts_validate',
                    'Validate one supplied stored-format account object with the native pure validator. '
                    'Returns valid/errors without loading, saving or creating accounts; '
@@ -517,7 +532,7 @@ def _capabilities(ctx, args):
         return failure('Configuration changed before capability preflight')
     return Outcome({'profile': ctx.permission_mode, 'account': account, 'tools': rows,
                     'network_probe': False, 'source': 'static_registry_and_host_declarations',
-                    'reviewed_source': 'fb6bcebd8d5f6147a8af2f641cdb318c24529dc1'})
+                    'reviewed_source': 'f17b13c53a769b38f4a607817b7524bf0e8ef8c0'})
 
 
 CAPABILITIES_TOOL = ToolSpec(

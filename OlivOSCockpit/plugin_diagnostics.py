@@ -75,22 +75,88 @@ def _declarations(record):
     return result
 
 
-def _support_rule_match(rule, account):
-    """与 1.0.9 宿主分派一致：同一条 support 必须同时满足 sdk、platform、model。
+# 1.1.0 原生事件固定上报 model='default' 的适配器。
+_NATIVE_DEFAULT_MODEL_SDKS = frozenset((
+    'qqGuild_link', 'qqGuildv2_link', 'telegram_poll', 'telegram_hook', 'telegram',
+    'biliLive_link', 'dingtalk_link', 'discord_link', 'dodo_poll', 'dodobot_ea',
+    'fanbook_poll',
+))
+# raw.py 已核实 OneBot V11 native 事件始终上报 model='default'。
+_ONEBOT_DEFAULT_MODELS = frozenset((
+    'default', 'gocqhttp', 'gocqhttp_hide', 'gocqhttp_show',
+    'gocqhttp_show_Android_Phone', 'gocqhttp_show_Android_Pad',
+    'gocqhttp_show_Android_Watch', 'gocqhttp_show_iPad', 'gocqhttp_show_iMac',
+    'gocqhttp_show_old', 'napcat', 'napcat_hide', 'napcat_show', 'napcat_show_new',
+    'napcat_show_new_9_9_19', 'napcat_show_old', 'napcat_default',
+    'llonebot_default', 'lagrange_default', 'shamrock_default',
+))
+# onebotV12/red/milky/OPQBot 适配器事件固定 model（1.1.0 源码核实）。
+_ONEBOT_FIXED_MODELS = {
+    'onebotV12': 'onebotV12', 'walleq': 'onebotV12', 'walleq_hide': 'onebotV12',
+    'walleq_show': 'onebotV12', 'walleq_show_Android_Phone': 'onebotV12',
+    'walleq_show_Android_Pad': 'onebotV12', 'walleq_show_Android_Watch': 'onebotV12',
+    'walleq_show_iPad': 'onebotV12', 'walleq_show_old': 'onebotV12',
+    'ComWeChatBotClient': 'onebotV12',
+    'red': 'red',
+    'milky_default': 'milky_default', 'llonebot_milky': 'milky_default',
+    'lagrange_milky': 'milky_default', 'yogurt_milky': 'milky_default',
+}
+# 这些适配器 event 构造时用 bot_info.platform（配置账号三元组）覆盖事件 model。
+_CONFIGURED_MODEL_SDKS = frozenset((
+    'dodo_link', 'hackChat_link', 'kaiheila_link', 'xiaoheihe_link', 'mhyVila_link',
+))
 
-    qqGuildv2 事件 platform 上报 model='default'，宿主额外接受配置账号的 model；
-    其余适配器按事件 platform model 匹配，这里以配置账号 model 为近似。
+
+def _event_model_candidates(account):
+    """返回已核实可能的事件 model（单元素或双元素）；未知返回 None。"""
+    sdk, configured = account['sdk'], account['model']
+    if sdk == 'qqGuildv2_link':
+        # 原生事件上报 default，宿主额外接受配置账号 model。
+        return ('default', configured)
+    if sdk in _NATIVE_DEFAULT_MODEL_SDKS:
+        return ('default',)
+    if sdk in _CONFIGURED_MODEL_SDKS:
+        return (configured,)
+    if sdk == 'onebot':
+        if configured in ('opqbot_default', 'opqbot_auto', 'opqbot_port', 'opqbot_port_old'):
+            # OPQBot event 构造时用 bot_info.platform 覆盖 model。
+            return (configured,)
+        if configured in _ONEBOT_FIXED_MODELS:
+            return (_ONEBOT_FIXED_MODELS[configured],)
+        if configured in _ONEBOT_DEFAULT_MODELS:
+            return ('default',)
+        return None
+    if sdk == 'terminal_link':
+        # 队列输入事件只在 default 账号启用；postapi/ff14 走 HTTP 事件，
+        # 事件 model 取自配置账号三元组。
+        return (configured,)
+    return None
+
+
+def _support_rule_match(rule, account):
+    """按 1.1.0 run_plugin 语义评估一条 support；模型未知返回 None。
+
+    单条 support 必须同时满足 sdk、platform、model；不跨条目拼接。
     """
-    fields = {}
-    for key in ('sdk', 'platform', 'model'):
-        value = account[key]
-        if value == 'all' or rule[key] == 'all' or rule[key] == value:
-            fields[key] = True
-        elif key == 'model' and account['sdk'] == 'qqGuildv2_link' and rule[key] == 'default':
-            fields[key] = True
-        else:
-            fields[key] = False
-    return fields
+    sdk_ok = (account['sdk'] == 'all' or rule['sdk'] == 'all'
+              or rule['sdk'] == account['sdk'])
+    platform_ok = (account['platform'] == 'all' or rule['platform'] == 'all'
+                   or rule['platform'] == account['platform'])
+    if rule['model'] == 'all':
+        model_ok = True
+    else:
+        candidates = _event_model_candidates(account)
+        model_ok = None if candidates is None else any(
+            rule['model'] == item for item in candidates)
+    return {'sdk': sdk_ok, 'platform': platform_ok, 'model': model_ok}
+
+
+def _rule_result(fields):
+    if not fields['sdk'] or not fields['platform']:
+        return False
+    if fields['model'] is None:
+        return None
+    return bool(fields['model'])
 
 
 def _disabled_account(proc_fields, namespace, bot_hash):
@@ -151,13 +217,32 @@ def _route(ctx, bot_hash, namespace, record):
         return result
     # 1.0.9 起宿主按单条 support 同时匹配三维，不再跨条目拼出匹配。
     matches = [_support_rule_match(rule, account) for rule in support]
-    matched_any = any(all(fields.values()) for fields in matches)
-    best = max(matches, key=lambda fields: sum(fields.values())) if matches else None
-    result['matched_fields'] = [key for key in account if best and best[key]]
-    result['match'] = matched_any
-    result['reason'] = ('Host single-entry support matching only; qqGuildv2 also accepts '
-                        'the configured account model for event model default; '
-                        'callbacks and previous blocking are separate')
+    outcomes = [_rule_result(fields) for fields in matches]
+    if any(item is True for item in outcomes):
+        match = True
+    elif any(item is None for item in outcomes):
+        match = None
+    else:
+        match = False
+    known = [fields for fields in matches
+             if fields['sdk'] and fields['platform'] and fields['model'] is True]
+    best = (known[0] if known else
+            max(matches, key=lambda fields: (
+                int(fields['sdk'] is True) + int(fields['platform'] is True)
+                + int(fields['model'] is True)), default=None))
+    result['matched_fields'] = [key for key in ('sdk', 'platform', 'model')
+                                if best and best[key] is True]
+    result['match'] = match
+    candidates = _event_model_candidates(account)
+    if candidates is None:
+        model_note = 'Event model is unknown for this adapter; model match is not inferred'
+    elif len(candidates) == 1:
+        model_note = 'Evaluated against native event model ' + candidates[0]
+    else:
+        model_note = ('Evaluated against native event model ' + candidates[0]
+                      + ' and configured account model ' + candidates[1])
+    result['reason'] = ('Host single-entry support matching only; ' + model_note
+                        + '; callbacks and previous blocking are separate')
     return result
 
 
@@ -303,8 +388,10 @@ TOOLS = (
         'cockpit_plugin_diagnose',
         'Compare bounded installed metadata with loaded state and optional account support routing; '
         'include bounded loader source selection when available, and expose menu/WebUI declarations '
-        'without executing callbacks. Initialization health is failed only when the trusted runtime '
-        'record reports schedule_init_failed; otherwise it remains unknown.',
+        'without executing callbacks. Support matching follows host single-entry sdk/platform/model '
+        'dispatch and leaves model match unknown when event model is not inferable. Initialization '
+        'health is failed only when the trusted runtime record reports schedule_init_failed; '
+        'otherwise it remains unknown.',
         object_schema({
             'namespace': {'type': 'string', 'minLength': 1, 'maxLength': 128},
             'bot_hash': {'type': 'string', 'minLength': 1, 'maxLength': 256},

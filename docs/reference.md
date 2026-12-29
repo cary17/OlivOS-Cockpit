@@ -29,6 +29,7 @@
 2026-12-13 增量核查 OlivOS **1.0.8-beta.7**，固定 commit [`f53a901f66e4`](https://github.com/OlivOS-Team/OlivOS/tree/f53a901f66e450bec1472772f51c1821734878bb)：其中 Python 包与 `webUI/static/app.js` 按 Git blob 比对，核对 OPK 校验、插件初始化与调度、Milky 查询、原生回调日志、WebUI 插件页面消息桥及配置缓存。与 beta.1 相比宿主 Python 包源码未变；不重标历史台账，不代表实机验收。
 
 2026-12-28 增量核查 OlivOS **1.0.9-beta.1**，固定 commit [`fb6bcebd8d5f`](https://github.com/OlivOS-Team/OlivOS/tree/fb6bcebd8d5f6147a8af2f641cdb318c24529dc1)：核对插件分派 support 单条目三维匹配与 qqGuildv2 额外接受配置账号 model、`conf/plugin_accounts.json` 分账号禁用及 `plugin_accounts_reload`、`platform_event` 事件、qqGuildv2 群信息/公告/机器人状态/未映射事件接口与 `API.Event` QQ 群路由；仅源码核查，不重标历史台账，不代表实机验收。
+2026-12-29 增量核查 OlivOS **1.1.0**，固定 commit [`f17b13c53a76`](https://github.com/OlivOS-Team/OlivOS/tree/f17b13c53a769b38f4a607817b7524bf0e8ef8c0)：核对版本常量、全项目本地化与默认语言探测、插件分派与 OPK 校验错误文本、qqGuildv2 PyPy WAL 修复；未发现新的加载器 API 或权限模型，不代表实机验收，不重标历史台账。
 
 2026-12-15 增量核查 OlivOS **1.0.8-beta.8**，固定 commit [`5081924ec17c`](https://github.com/OlivOS-Team/OlivOS/tree/5081924ec17cc1001f1449e8a5743dd7811b42d9)：核对构建身份、整实例更新与加载器排空、配置库初始化及 WebUI 消息桥。仅为源码核查，不重标历史台账，不代表实机验收。
 
@@ -38,17 +39,17 @@
 
 ### 宿主构建身份
 
-`cockpit_status` 保留 `olivos_version` 和 `olivos_svn`。同一基础版本和 SVN 可能对应多个预发布版；要区分它们，查看 `olivos_build`。例如 `{"available":true,"tag":"1.0.8-beta.8","platform":"linux-x64-cli","svn":308}` 表示宿主自报的构建标签、目标平台和构建 SVN，不证明当前运行方式支持自更新。
+`cockpit_status` 保留 `olivos_version` 和 `olivos_svn`；`olivos_language` 在宿主 `L10NAPI.get_language()` 可用时报告当前界面语言，无法取得时为 `unknown`。同一基础版本和 SVN 可能对应多个预发布版；要区分它们，查看 `olivos_build`。例如 `{"available":true,"tag":"1.0.8-beta.8","platform":"linux-x64-cli","svn":308}` 表示宿主自报的构建标签、目标平台和构建 SVN，不证明当前运行方式支持自更新。1.1.0 起宿主日志与错误文本随界面语言变化，按固定自然语言文本搜索可能受语言影响。
 
 两版只调用宿主 `updateAPI.update_identity()` 读取内嵌身份，不联网、不读更新配置。接口缺失、未标记构建、读取异常或字段格式无效时，`available` 为 `false`，`tag`、`platform`、`svn` 均为 `null`；不能据此断言是源码运行，也不按版本号猜测标签。
 
 ### 插件开发诊断
 
-`cockpit_plugin_diagnose(namespace, bot_hash?)` 在 Full/Lite 中沿用 `real_account_read`，关联磁盘包、运行清单、版本差异、重复 namespace 和宿主兼容阈值。指定账号时按宿主规则解释 `support`：1.0.9 起要求单条 support 同时满足 sdk、platform、model（不再跨条目拼接），qqGuildv2 事件上报 `default` 时额外接受配置账号 model；`disabled_for_account` 只读宿主分账号黑名单（`conf/plugin_accounts.json` 的运行态投影），为 true 时非 menu 事件会跳过该 namespace，缺失或畸形返回 null 表示未知。`loaded` 仅表示加载器登记；宿主可能在 `init` 或 `init_after` 异常后保留记录。只有当前 namespace 的运行记录明确标记 `schedule_init_failed is True` 时才报 `init_health: "failed"`，不能区分这两个阶段；其余一律 `unknown`，不推断成功。它不执行目标插件代码，也不把版本一致等同于包字节一致。
+`cockpit_plugin_diagnose(namespace, bot_hash?)` 在 Full/Lite 中沿用 `real_account_read`，关联磁盘包、运行清单、版本差异、重复 namespace 和宿主兼容阈值。指定账号时按宿主规则解释 `support`：1.0.9 起要求单条 support 同时满足 sdk、platform、model（不再跨条目拼接），并按 1.1.0 原生事件模型推断；qqGuildv2 事件上报 `default` 时额外接受配置账号 model。无法从适配器确定事件 model 时 `match` 返回 null，不会把配置 model 当成确定事件 model；`disabled_for_account` 只读宿主分账号黑名单（`conf/plugin_accounts.json` 的运行态投影），为 true 时非 menu 事件会跳过该 namespace，缺失或畸形返回 null 表示未知。`loaded` 仅表示加载器登记；宿主可能在 `init` 或 `init_after` 异常后保留记录。只有当前 namespace 的运行记录明确标记 `schedule_init_failed is True` 时才报 `init_health: "failed"`，不能区分这两个阶段；其余一律 `unknown`，不推断成功。它不执行目标插件代码，也不把版本一致等同于包字节一致。
 
 `duplicate_namespace` 保持磁盘扫描语义；`loader_selection` 独立读取加载器记录的 `elected_source` 与该 namespace 的 `shadowed` 来源，返回 `{is_opk, path}`，路径仅为包根内安全相对路径，仍受 `privacy.denied_paths` 约束。最多扫描 128 条、保留 64 条遮蔽记录，畸形或不允许投影的来源标记 `truncated` 并合并到响应截断标记；不能据部分空列表判断没有遮蔽。旧宿主缺来源能力时 `supported: false`，原因固定说明不可用。来源描述的是加载器选择记录，不证明当前磁盘包字节仍与已加载代码一致。
 
-`cockpit_plugin_schedule(namespace?)` 在 Full/Lite 中同样沿用真实读权限，Lite 默认拒绝。只读投影加载器原生调度器的已注册任务 `tasks`、所选范围的 `task_count`、运行中任务 `running` 和 `generation` / `epoch` / `accepting`；注册与运行任务各最多 128 条，超限或键形状不符安全失败。`running: null` 表示该状态未知，空数组仅表示本次采样未见运行任务；注册、运行中均不证明任务成功，也不推断下次执行时间。缺原生调度能力时工具仍在静态列表中，调用结构化失败。
+`cockpit_plugin_schedule(namespace?)` 在 Full/Lite 中同样沿用真实读权限，Lite 默认拒绝。只读投影加载器原生调度器的已注册任务 `tasks`、所选范围的 `task_count`、运行中任务 `running`、`generation` / `epoch` / `accepting` 以及 `auto_restart`（宿主的启用标记、定时时间点、周期秒数与最近记录，只读不修改）；注册与运行任务各最多 128 条，超限或键形状不符安全失败。`running: null` 表示该状态未知，空数组仅表示本次采样未见运行任务；注册、运行中均不证明任务成功，也不推断下次执行时间。缺原生调度能力时工具仍在静态列表中，调用结构化失败。
 
 `lifecycle` 是整个加载器的采样，即使指定 namespace 也不表示单个插件的状态。`state` 为 `idle`（未见操作）、`draining`（生命周期请求正在处理，可能仍在排空）、`recovering`（拒绝后等待调度恢复）、`closing`（已标记关闭）或 `unknown`（缺少证据或形状异常）。仅 `draining` 返回白名单 `operation`：`restart`、`update` 或 `stop`，其余为 null。保留 `update` 以兼容旧宿主；1.0.8-beta.8 整实例更新时也通过 `plugin_stop` 排空加载器，因此 `stop` 不等于整实例关机。不返回控制包、请求标识或截止时间。重载前后在同一宿主比较可用、未脱敏的 `generation`，变化只证明观察到不同加载器代次，不能证明由这次请求触发、整个宿主就绪或插件初始化成功。
 
@@ -221,6 +222,8 @@ JSON 另做严格解析与解码前结构预算。不保证目标插件自动重
 结果明确标为 `source: "configured_file"`、`path_source: "disk_boot_configuration"`、`runtime_active_config: "unknown"`，不能当成总控当前内存配置；保留停用账号和未知字段，凭据在统一出站边界处理。文件 ≤1 MiB、账号 ≤500，分页最多 50 条，`sha256` 来自完整原文而不是脱敏后的正文。
 
 `cockpit_bots` 与 `cockpit_accounts_config` 的账号 `id` 如为超出 JavaScript 安全整数范围（±`9007199254740991`）的整数，会在输出视图中转成精确十进制字符串。字段名仍是 `id`，脱敏规则照常生效；安全范围内的整数与既有字符串不改类型。超过 256-bit 预算的运行时整数 ID 以 `null` 表示未知，磁盘读取仍按原有预算拒绝超限记录。转换不改变宿主对象、磁盘文件、文件摘要或 JSON-RPC 请求 ID。
+
+`cockpit_account_type_catalog` 与 `cockpit_accounts_schema` 可选传 `language`（2–32 字符）；宿主 `getAccountEditorMetadata` 不支持显式语言时返回结构化错误，不读取已有账号。宿主 1.1.0 的标签语言由该参数或宿主当前语言决定。
 
 `cockpit_accounts_update` 用 `index`、`expected_sha256`、`changes` 修改已有账号，仅允许 `enable` / `debug` 布尔值、`password` 和 `server.access_token`。凭据最多 4096 个 ASCII 字符，限字母数字及 `_.:@+=/-`，拒绝 `[REDACTED]` 占位符；空字符串表示显式清空凭据，仍须通过宿主校验，可能影响账号连接或鉴权。ID、SDK/model、endpoint、路径及路由字段不可改。写前执行原生纯校验（固定基线的原生校验器拒绝未知顶层/server 字段，因此“保留未知数据并校验已知部分”不等于整份存档必被宿主接受加载），保留未知与未修改字段，提交前再核对账号文件及启动配置修订，提交后同样执行上文的核验。
 

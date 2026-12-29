@@ -79506,7 +79506,7 @@
     "cockpit_account_type_catalog": {
       "handler": "OlivOSCockpit.read_tools._metadata_spec.<locals>.handle",
       "handler_file": "OlivOSCockpit/read_tools.py",
-      "handler_line": 312,
+      "handler_line": 321,
       "required_permission": null,
       "read_only": true,
       "profiles": [
@@ -79536,7 +79536,7 @@
     "cockpit_accounts_schema": {
       "handler": "OlivOSCockpit.read_tools._metadata_spec.<locals>.handle",
       "handler_file": "OlivOSCockpit/read_tools.py",
-      "handler_line": 312,
+      "handler_line": 321,
       "required_permission": null,
       "read_only": true,
       "profiles": [
@@ -79565,7 +79565,7 @@
     "cockpit_accounts_validate": {
       "handler": "OlivOSCockpit.read_tools._metadata_spec.<locals>.handle",
       "handler_file": "OlivOSCockpit/read_tools.py",
-      "handler_line": 312,
+      "handler_line": 321,
       "required_permission": null,
       "read_only": true,
       "profiles": [
@@ -79580,7 +79580,7 @@
     "cockpit_bots": {
       "handler": "OlivOSCockpit.host._bots",
       "handler_file": "OlivOSCockpit/host.py",
-      "handler_line": 344,
+      "handler_line": 356,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -79595,7 +79595,7 @@
     "cockpit_capabilities": {
       "handler": "OlivOSCockpit.read_tools._capabilities",
       "handler_file": "OlivOSCockpit/read_tools.py",
-      "handler_line": 465,
+      "handler_line": 480,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80187,7 +80187,7 @@
     "cockpit_plugin_diagnose": {
       "handler": "OlivOSCockpit.plugin_diagnostics.cockpit_plugin_diagnose",
       "handler_file": "OlivOSCockpit/plugin_diagnostics.py",
-      "handler_line": 258,
+      "handler_line": 343,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80235,7 +80235,7 @@
     "cockpit_plugin_loaded_list": {
       "handler": "OlivOSCockpit.read_tools._metadata_spec.<locals>.handle",
       "handler_file": "OlivOSCockpit/read_tools.py",
-      "handler_line": 312,
+      "handler_line": 321,
       "required_permission": null,
       "read_only": true,
       "profiles": [
@@ -80271,7 +80271,7 @@
     "cockpit_plugin_schedule": {
       "handler": "OlivOSCockpit.schedule_tools.cockpit_plugin_schedule",
       "handler_file": "OlivOSCockpit/schedule_tools.py",
-      "handler_line": 152,
+      "handler_line": 193,
       "required_permission": "real_account_read",
       "read_only": true,
       "profiles": [
@@ -80629,7 +80629,7 @@
     "cockpit_status": {
       "handler": "OlivOSCockpit.host._status",
       "handler_file": "OlivOSCockpit/host.py",
-      "handler_line": 310,
+      "handler_line": 320,
       "required_permission": null,
       "read_only": true,
       "profiles": [

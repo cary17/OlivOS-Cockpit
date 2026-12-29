@@ -186,8 +186,8 @@ class SDK:
             self.on_fake(kwargs['bot_info'])
         return SimpleNamespace(bot_info=kwargs['bot_info'])
 
-    def get_metadata(self):
-        self.calls.append(('metadata',))
+    def get_metadata(self, language=None):
+        self.calls.append(('metadata', language))
         return self.metadata
 
     def validate(self, account):
@@ -799,11 +799,29 @@ class MetadataTests(unittest.TestCase):
             self.assertEqual(out.data, before)
             out.data['type_list'].append('changed')
             self.assertEqual(sdk.metadata, before)
-        self.assertEqual(sdk.calls, [('metadata',), ('metadata',)])
+        self.assertEqual(sdk.calls, [('metadata', None), ('metadata', None)])
         sdk.metadata = None
         self.assertTrue(spec('accounts_schema').handler(ctx, {}).is_error)
         sdk.metadata = {'bad': object()}
         self.assertTrue(spec('account_type_catalog').handler(ctx, {}).is_error)
+
+    def test_metadata_accepts_optional_language_and_fails_when_host_lacks_it(self):
+        ctx, _, sdk, _ = make()
+        out = spec('account_type_catalog').handler(ctx, {'language': 'en-US'})
+        self.assertFalse(out.is_error)
+        self.assertEqual(sdk.calls[-1], ('metadata', 'en-US'))
+        for bad in ({'language': 'x'}, {'language': 'x' * 33}, {'language': 1}):
+            with self.assertRaises(ToolError):
+                spec('accounts_schema').handler(ctx, bad)
+        class NoLanguage:
+            def getAccountEditorMetadata(self):
+                self.calls += 1
+                return {}
+        sdk.accountMetadataAPI = NoLanguage()
+        sdk.calls.append(('metadata', 'before'))
+        out = spec('accounts_schema').handler(ctx, {'language': 'en-US'})
+        self.assertTrue(out.is_error)
+        self.assertEqual(sdk.calls[-1], ('metadata', 'before'))
 
     def test_pure_validation_copies_input_and_returns_native_error_rows(self):
         ctx, _, sdk, _ = make()

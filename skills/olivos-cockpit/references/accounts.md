@@ -8,8 +8,8 @@
 |---|---|---|
 | `cockpit_bots` | 无 | 加载器账号字典的配置账号（需真实账号读权限；Lite 默认关闭）。存在不等于在线，`connection` 恒为 `'unknown'`。`bots[].hash` 原样取作下游 `bot_hash` 参数，不计算或猜 hash，不把账号 `id` 当 `bot_hash`。同时返回 `debug_terminal` 状态 |
 | `cockpit_accounts_config` | 可选 offset、limit（每页最多 50） | 磁盘启动链声明的账号存档，含停用项；不是总控当前内存配置。返回 `offset/limit/total/truncated`；`accounts[].index` 是文件索引，`sha256` 是整份原文修订，读页期间核对修订一致。存档含停用账号且 `runtime_active_config='unknown'`，不代表运行状态 |
-| `cockpit_account_type_catalog` | 无 | 宿主声明的账号类型清单，不是当前账号 |
-| `cockpit_accounts_schema` | 无 | 账号输入 schema，不读取现有凭据 |
+| `cockpit_account_type_catalog` | 可选 language（2–32 字符） | 宿主声明的账号类型清单，不是当前账号；标签随宿主语言或显式 language 变化；旧宿主不支持显式 language 时返回结构化错误 |
+| `cockpit_accounts_schema` | 可选 language（2–32 字符） | 账号输入 schema，不读取现有凭据；标签随宿主语言或显式 language 变化 |
 | `cockpit_accounts_validate` | account | 对给定账号配置做校验；不创建账号、不证明能连接 |
 
 - `cockpit_bots` 与 `cockpit_accounts_config` 对超出 JavaScript 安全整数的账号 `id` 返回十进制字符串：比较/转述保留原字符串，不转浮点；账号 `id` 不是 `bot_hash`。

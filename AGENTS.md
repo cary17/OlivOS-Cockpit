@@ -24,6 +24,8 @@ OlivOS 的 MCP 调试工具。以 OPK 插件形态运行在 OlivOS 插件加载�
 
 **增量源码核查（2026-12-28）**：按 §8.0 核实最新公开版 **1.0.9-beta.1**，固定 commit [`fb6bcebd8d5f`](https://github.com/OlivOS-Team/OlivOS/tree/fb6bcebd8d5f6147a8af2f641cdb318c24529dc1)。核对插件分派 support 单条目三维匹配、qqGuildv2 额外接受配置账号 model、`conf/plugin_accounts.json` 分账号禁用与 `plugin_accounts_reload`、`platform_event` 事件、qqGuildv2 群信息/公告/机器人状态与未映射事件接口、`API.Event` 的 QQ 群路由；`compatible_svn`、`plugin_priority_path`、`getBotHash`、`set_restart`、调度与 OPK 校验未变。不代表实机验收，历史台账的 `source` 不重标。
 
+**增量源码核查（2026-12-29）**：按 §8.0 核实最新公开版 **1.1.0**，固定 commit [`f17b13c5`](https://github.com/OlivOS-Team/OlivOS/tree/f17b13c53a769b38f4a607817b7524bf0e8ef8c0)。核对版本/SVN 常量、本地化与语言探测、插件分派与 OPK 校验错误文本、qqGuildv2 WAL `fetchall()` 修复；加载器 `Proc`/调度/WebUI 桥接/事件分发结构未变。只做源码核查，不代表实机验收，历史台账的 `source` 不重标。
+
 **发布版本约定**：Full / Lite 两个 OPK 与配套 skill 使用同一发布版本；`OlivOSCockpit/app.json` 的整数 `svn` 是插件自身清单字段，`compatible_svn` 是独立的宿主兼容闸门，二者不互相推导。任何插件能力、工具 schema、权限或失败语义变更，必须在同一变更中同步 skill 的功能路由与使用指引（`skills/olivos-cockpit/`），并保持现有构建/测试中的版本一致性与 Lite 物理剔除校验。
 
 ## 开发约定

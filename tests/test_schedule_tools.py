@@ -224,6 +224,25 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(schedule.epoch, 0)
         self.assertTrue(schedule._accepting)
 
+    def test_auto_restart_projection(self):
+        ctx = self.make(FakeSchedule({('Demo', 'tick'): object()}))
+        ctx.proc.Proc_config = {'ready_for_restart': False, 'enable_auto_restart': True,
+                                'restart_at': {'23:05', '01:00'}, 'restart_interval': 3600}
+        ctx.proc.Proc_data = {'restart_at_last': '2026-12-29 01:00', 'restart_interval_base': 123.5}
+        data = schedule_tools.cockpit_plugin_schedule(ctx, {}).data['auto_restart']
+        self.assertEqual(data, {
+            'enabled': True, 'restart_at': ['01:00', '23:05'],
+            'restart_interval_seconds': 3600, 'restart_at_last': '2026-12-29 01:00',
+        })
+        ctx.proc.Proc_config = {'enable_auto_restart': True, 'restart_at': {'bad', '24:00'},
+                                'restart_interval': True}
+        ctx.proc.Proc_data = {'restart_at_last': 'x' * 33, 'restart_interval_base': float('nan')}
+        data = schedule_tools.cockpit_plugin_schedule(ctx, {}).data['auto_restart']
+        self.assertEqual(data, {
+            'enabled': True, 'restart_at': None, 'restart_interval_seconds': None,
+            'restart_at_last': None,
+        })
+
     def test_scalars_hidden_when_shape_unexpected(self):
         schedule = FakeSchedule({('Demo', 'x'): object()}, generation=7, epoch=object(),
                                 accepting='yes')

@@ -27,7 +27,7 @@ class PluginDiagnosticsTests(unittest.TestCase):
             get_plugin_list=lambda: list(self.models), plugin_models_dict=self.models,
             plugin_models_call_list=['Earlier', 'Demo'],
             Proc_data={'bot_info_dict': {
-                'bot': SimpleNamespace(hash='bot', platform={'sdk': 'onebot', 'platform': 'qq', 'model': 'v11'})
+                'bot': SimpleNamespace(hash='bot', platform={'sdk': 'onebot', 'platform': 'qq', 'model': 'napcat'})
             }},
         )
         self.ctx = Context(self.proc, str(self.root), str(self.root / 'plugin' / 'data'),
@@ -81,19 +81,30 @@ class PluginDiagnosticsTests(unittest.TestCase):
     def test_support_matching_requires_one_entry_and_platform_event_callback(self):
         self.package('Demo')
         self.runtime(support=[{'sdk': 'onebot', 'platform': 'wrong', 'model': 'wrong'},
-                              {'sdk': 'wrong', 'platform': 'qq', 'model': 'v11'}])
+                              {'sdk': 'wrong', 'platform': 'qq', 'model': 'default'}])
         route = self.diagnose(bot_hash='bot').data['route']
         self.assertFalse(route['match'])
         self.assertEqual(route['matched_fields'], ['platform', 'model'])
         self.assertFalse(route['execution_confirmed'])
         self.assertEqual(route['call_order'], ['Earlier', 'Demo'])
         self.assertEqual(route['target_position'], 1)
-        self.models['Demo']['support'] = [{'sdk': 'onebot', 'platform': 'qq', 'model': 'v11'}]
+        self.models['Demo']['support'] = [{'sdk': 'onebot', 'platform': 'qq', 'model': 'default'}]
         self.assertTrue(self.diagnose(bot_hash='bot').data['route']['match'])
         self.models['Demo']['support'] = [{'sdk': 'onebot', 'platform': 'qq', 'model': 'v12'}]
         self.assertFalse(self.diagnose(bot_hash='bot').data['route']['match'])
         self.models['Demo']['support'] = [{'sdk': 'all'}]
         self.assertIsNone(self.diagnose(bot_hash='bot').data['route']['match'])
+        # OneBot 原生事件固定 model='default'；配置账号 napcat 时按 default 判断，
+        # 不把配置 model 当作事件 model。
+        self.models['Demo']['support'] = [{'sdk': 'onebot', 'platform': 'qq', 'model': 'napcat'}]
+        self.assertFalse(self.diagnose(bot_hash='bot').data['route']['match'])
+        self.models['Demo']['support'] = [{'sdk': 'onebot', 'platform': 'qq', 'model': 'default'}]
+        self.assertTrue(self.diagnose(bot_hash='bot').data['route']['match'])
+        self.proc.Proc_data['bot_info_dict']['unknown'] = SimpleNamespace(
+            hash='unknown', platform={'sdk': 'custom_sdk', 'platform': 'custom', 'model': 'm'})
+        self.models['Demo']['support'] = [{'sdk': 'custom_sdk', 'platform': 'custom', 'model': 'm'}]
+        self.assertIsNone(self.diagnose(bot_hash='unknown').data['route']['match'])
+        self.assertIn('unknown', self.diagnose(bot_hash='unknown').data['route']['reason'])
         class PlatformEvent:
             @staticmethod
             def platform_event(*args):
@@ -115,7 +126,7 @@ class PluginDiagnosticsTests(unittest.TestCase):
 
     def test_disabled_account_reported_without_inventing_state(self):
         self.package('Demo')
-        self.runtime(support=[{'sdk': 'onebot', 'platform': 'qq', 'model': 'v11'}])
+        self.runtime(support=[{'sdk': 'onebot', 'platform': 'qq', 'model': 'default'}])
         self.assertIsNone(self.diagnose(bot_hash='bot').data['route']['disabled_for_account'])
         self.proc.plugin_disabled_accounts = {'Demo': {'bot'}, 'Other': set()}
         route = self.diagnose(bot_hash='bot').data['route']

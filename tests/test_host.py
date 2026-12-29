@@ -230,6 +230,21 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(data['olivos_version'], '1.0.0')
         self.assertEqual(data['olivos_svn'], 300)
 
+    def test_status_reports_host_language_when_available(self):
+        ctx, _, _ = make(BOTS)
+        self.assertEqual(host.TOOLS[0].handler(ctx, {}).data['olivos_language'], 'unknown')
+        class L10N:
+            def get_language(self):
+                return 'en-US'
+        sdk = SDK()
+        sdk.L10NAPI = L10N()
+        ctx, _, _ = make(BOTS, olivos=sdk)
+        self.assertEqual(host.TOOLS[0].handler(ctx, {}).data['olivos_language'], 'en-US')
+        sdk.L10NAPI = SimpleNamespace(get_language=lambda: 123)
+        self.assertEqual(host.TOOLS[0].handler(ctx, {}).data['olivos_language'], 'unknown')
+        sdk.L10NAPI = SimpleNamespace(get_language=Mock(side_effect=SystemExit()))
+        self.assertEqual(host.TOOLS[0].handler(ctx, {}).data['olivos_language'], 'unknown')
+
     def test_status_zero_svn_is_kept(self):
         class Info:
             OlivOS_SVN = 0

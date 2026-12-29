@@ -294,6 +294,16 @@ def olivos_info(ctx, key):
     return None
 
 
+def _olivos_language(ctx):
+    """读取宿主当前界面语言；缺少 L10NAPI 或形状不符时安全返回 None。"""
+    l10n = safe(lambda: getattr(ctx.olivos, 'L10NAPI', None))
+    getter = getattr(l10n, 'get_language', None)
+    if l10n is MISSING or not callable(getter):
+        return None
+    value = safe(getter)
+    return value if type(value) is str and 0 < len(value) <= 64 else None
+
+
 def _olivos_build(ctx):
     # 只取内嵌身份；update_settings 还会读取宿主更新配置。
     identity = safe(lambda: ctx.olivos.updateAPI.update_identity())
@@ -326,12 +336,14 @@ def _status(ctx, args):
     if bots is not None and allowed(ctx, REAL_ACCOUNT_READ):
         configured = len(bots)
     diagnostics = safe(ctx.runtime_diagnostics) if callable(ctx.runtime_diagnostics) else None
+    language = _olivos_language(ctx)
     return Outcome({
         'cockpit_version': VERSION,
         'profile': ctx.permission_mode,
         'python': platform.python_version(),
         'olivos_version': 'unknown' if version is None else version,
         'olivos_svn': 'unknown' if svn is None else svn,
+        'olivos_language': 'unknown' if language is None else language,
         'olivos_build': _olivos_build(ctx),
         'plugins': plugins,
         'configured_bot_count': configured,
@@ -364,8 +376,8 @@ TOOLS = (
         name='cockpit_status',
         description=(
             'Host and plugin loader overview: running Cockpit version and edition, Python '
-            'and OlivOS versions, host build tag and target platform when available, '
-            'loaded plugin namespaces, and configured account count.'
+            'and OlivOS versions, current host language when available, host build tag and '
+            'target platform when available, loaded plugin namespaces, and configured account count.'
         ),
         schema=object_schema(),
         handler=_status,
