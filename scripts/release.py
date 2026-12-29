@@ -74,6 +74,12 @@ def render_notes(subjects):
     return '\n\n'.join(blocks) + '\n' if blocks else ''
 
 
+def subjects_since(base, commit):
+    if subprocess.run(['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', base, commit]).returncode:
+        raise ValueError('Version baseline commit is not an ancestor of HEAD')
+    return git('log', '--no-merges', '--reverse', '--format=%s', f'{base}..{commit}').splitlines()
+
+
 def release_subjects(tag, commit):
     try:
         base = git('rev-parse', '--verify', '--quiet', '--end-of-options', f'refs/tags/{tag}^{{commit}}')
@@ -83,7 +89,7 @@ def release_subjects(tag, commit):
     if subprocess.run(['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', base, commit]).returncode:
         raise ValueError(f'Cannot verify previous public release tag {tag!r} as an ancestor; '
                          'check the tag and release commit history before rerunning')
-    return git('log', '--no-merges', '--reverse', '--format=%s', f'{base}..{commit}').splitlines()
+    return subjects_since(base, commit)
 
 
 def notes(repo, version, commit):
@@ -110,13 +116,39 @@ def version_key(version):
     return parts, 0, tokens
 
 
+def version_baseline(version, commit):
+    def declared(data):
+        text = data.decode('utf-8')
+        return re.search(rf"(?m)^VERSION\s*=\s*['\"]{re.escape(version)}['\"]\s*$", text) is not None
+
+    candidates = git('log', '--format=%H', '-S', version, commit, '--',
+                     'OlivOSCockpit/contracts.py').splitlines()
+    for candidate in candidates:
+        try:
+            if not declared(git('show', f'{candidate}:OlivOSCockpit/contracts.py', raw=True)):
+                continue
+        except subprocess.CalledProcessError:
+            continue
+        try:
+            parent = git('rev-parse', '--verify', '--quiet', f'{candidate}^')
+            try:
+                parent_data = git('show', f'{parent}:OlivOSCockpit/contracts.py', raw=True)
+            except subprocess.CalledProcessError:
+                parent_data = b''
+            if declared(parent_data):
+                continue
+        except subprocess.CalledProcessError:
+            pass
+        return candidate
+    raise ValueError(f'Cannot locate the commit that set source version {version}; '
+                     'use the manual release flow')
+
+
 def next_release_version(repo, commit):
-    previous = previous_release(releases(repo))
-    if previous is None:
-        raise ValueError('No previous public release; use the manual release flow for the first release')
-    tag = previous['tag_name']
-    x, y, z = stable_parts(tag)
-    subjects = release_subjects(tag, commit)
+    current = release_version(ROOT)
+    x, y, z = stable_parts(current)
+    baseline = version_baseline(current, commit)
+    subjects = subjects_since(baseline, commit)
     if any(re.fullmatch(r'chore\(release\)!:\s*\S.*', subject) for subject in subjects):
         return f'v{x + 1}.0.0'
     changes = {kind for kind, _ in functional_changes(subjects)}

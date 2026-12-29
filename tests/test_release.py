@@ -96,10 +96,44 @@ class ReleaseTests(unittest.TestCase):
                     release, 'releases', return_value=[row('v0.0.1'), row('v9.0.0', draft=True)]):
                 head = git('rev-parse', 'HEAD')
                 body = release.notes(REPO, VERSION, head)
-                self.assertEqual(release.next_release_version(REPO, head), 'v0.1.0')
             self.assertIn('撤回版本里的新功能', body)
             self.assertIn('后续修复', body)
             self.assertNotIn('首次功能', body)
+
+    def test_automatic_version_uses_testing_version_and_changes_since_that_version(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+                release, 'ROOT', Path(directory) / 'work'):
+            release.ROOT.mkdir()
+            root = release.ROOT
+            git = release.git
+            git('init', '--quiet')
+            git('config', 'user.name', 'Release Test')
+            git('config', 'user.email', 'release@example.invalid')
+            version_sources(root)
+            current = 'v0.8.1'
+            for relative, data in SOURCES.items():
+                (root / relative).write_bytes(data.replace(VERSION.encode(), current.encode(), 1))
+            git('add', '.')
+            git('commit', '--quiet', '-m', 'chore(release): v0.8.1')
+            git('tag', 'v0.8.0')
+            baseline_head = git('rev-parse', 'HEAD')
+            git('commit', '--quiet', '--allow-empty', '-m', 'ci: 仅内部维护')
+            none_head = git('rev-parse', 'HEAD')
+            with patch.object(release, 'releases', return_value=[row('v0.8.0')]):
+                self.assertEqual(release.next_release_version(REPO, none_head), None)
+            git('commit', '--quiet', '--allow-empty', '-m', 'fix(plugin): 适配宿主更新')
+            fix_head = git('rev-parse', 'HEAD')
+            with patch.object(release, 'releases', return_value=[row('v0.8.0')]):
+                self.assertEqual(release.next_release_version(REPO, fix_head), 'v0.8.2')
+            git('commit', '--quiet', '--allow-empty', '-m', 'feat(plugin): 新功能')
+            feat_head = git('rev-parse', 'HEAD')
+            self.assertEqual(release.next_release_version(REPO, feat_head), 'v0.9.0')
+            git('commit', '--quiet', '--allow-empty', '-m', 'chore(release)!: 升级主版本')
+            major_head = git('rev-parse', 'HEAD')
+            self.assertEqual(release.next_release_version(REPO, major_head), 'v1.0.0')
+            with patch.object(release, 'release_version', return_value='v0.9.0-beta.1'):
+                with self.assertRaisesRegex(ValueError, 'manual release flow'):
+                    release.next_release_version(REPO, baseline_head)
 
     def test_notes_fail_with_recovery_guidance_for_invalid_previous_tag(self):
         with patch.object(release, 'releases', return_value=[row('v0.0.1')]), patch.object(
@@ -121,17 +155,18 @@ class ReleaseTests(unittest.TestCase):
             (['feat(plugin): 功能', 'chore(release)!: 显式升级主版本'], 'v1.0.0'),
             (['perf(plugin): 优化', 'fix(ci): 修复', 'chore(release): v0.5.3'], None),
         )
-        with patch.object(release, 'releases', return_value=[row('v0.5.3')]), patch.object(
-                release, 'release_subjects') as subjects:
+        with patch.object(release, 'release_version', return_value='v0.5.3'), patch.object(
+                release, 'version_baseline', return_value=COMMIT) as baseline, patch.object(
+                release, 'subjects_since') as subjects:
             for titles, version in cases:
                 with self.subTest(titles=titles):
                     subjects.return_value = titles
                     self.assertEqual(release.next_release_version(REPO, COMMIT), version)
-            subjects.assert_called_with('v0.5.3', COMMIT)
-        for rows in ([], [row('v0.5.3-beta.1')]):
-            with patch.object(release, 'releases', return_value=rows), self.assertRaisesRegex(
-                    ValueError, 'manual release flow'):
-                release.next_release_version(REPO, COMMIT)
+            baseline.assert_called_with('v0.5.3', COMMIT)
+            subjects.assert_called_with(COMMIT, COMMIT)
+        with patch.object(release, 'release_version', return_value='v0.5.3-beta.1'), self.assertRaisesRegex(
+                ValueError, 'manual release flow'):
+            release.next_release_version(REPO, COMMIT)
 
     def test_testing_ci_must_be_successful_manual_dispatch_of_exact_commit(self):
         good = {'head_sha': COMMIT, 'head_branch': 'testing', 'event': 'workflow_dispatch',

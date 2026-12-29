@@ -867,7 +867,7 @@ handler（模块内，含权限/只读元数据）→ ToolSpec（schema、requir
 
 ### 8.5 自动发布与版本同步
 
-1. **版本规则。** 自动算号取最近仍公开的 Release 为基线，且该版须为正式 `vX.Y.Z`。用 `feat(plugin)` 或 `feat(skill)` 标记功能增删，升 `Y` 并重置 `Z`；没有功能增删但有 `fix(plugin)` 或 `fix(skill)` 时升 `Z`；仅 `perf` 或内部维护不产生候选版本，不发布。确需升 `X` 时在 `testing` 上使用非合并的 `chore(release)!: <标题>` 提交，升 `X` 并重置 `Y` 和 `Z`；该提交不进发布说明，普通 `feat!` 不升主版本。插件整数 `svn` 与宿主 `compatible_svn` 均独立于发布版本。
+1. **版本规则。** 自动算号以当前 `testing` 源码中声明的版本（必要时为正式 `vX.Y.Z`）为基线，统计该版本声明所在提交之后的非合并提交。用 `feat(plugin)` 或 `feat(skill)` 标记功能增删，升 `Y` 并重置 `Z`；没有功能增删但有 `fix(plugin)` 或 `fix(skill)` 时升 `Z`；仅 `perf` 或内部维护不产生候选版本，不发布。确需升 `X` 时在 `testing` 上使用非合并的 `chore(release)!: <标题>` 提交，升 `X` 并重置 `Y` 和 `Z`；该提交不进发布说明，普通 `feat!` 不升主版本。插件整数 `svn` 与宿主 `compatible_svn` 均独立于发布版本。发布说明仍按仍公开的上一个 Release 生成，与自动算号基线分开。
 2. **testing 手动测试与手动版本，main 只发版。** `test.yml` 仅通过 **Actions → Cross-platform tests → Run workflow** 手动触发，推送 `testing` 不再自动触发七平台 CI；手动触发时可提供可选 `version` 输入。输入非空时按该版本号作为最终版本（须为合法且高于源码当前版本的 `vX.Y.Z` 或预发布版本，与当前版本相同则跳过），留空则沿用上述自动算号规则。七平台 CI 全部通过后，位于 `testing` 的 bump job 才生成仅更新 `app.json`、`contracts.VERSION` 和 skill `metadata.version` 的 `chore(release): vX.Y.Z` 子提交，以受租约保护的 fast-forward 推回 `testing`（`testing` 已移动则拒绝），不自动派发后续测试；无候选版本、已到候选版本或手动版本与当前一致时跳过。
 3. **手动快进，自动发布。** 按 §8.2 把 `testing` 上已通过 CI 的同一 SHA 快进推到 `main`（通常是版本子提交本身，或无需升版的普通提交）。`release.yml` 只核验，不再修改版本号或写回分支：确认 fast-forward、存在候选版本或合法的手动版本子提交、源码版本匹配、且对应测试通过的提交有 `test.yml` 成功记录（版本子提交则校验其唯一父提交为仅含版本字段的合法子提交并核验父提交的 CI；手动版本须高于上一个公开 Release）；无候选版本则跳过。核验通过后直接为该 commit 预留草稿、构建并发布；`main` 已推进到其他提交时停止，不覆盖。
 4. **手动恢复入口。** 首版、预发布（源码或基线为预发布版）或需人工恢复时，使用 **Actions → Release → Run workflow** 选择 `main`。手动入口不算号、不写回分支，有独立全量测试预检，按已经写入源码的版本发布。
