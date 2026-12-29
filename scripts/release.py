@@ -368,13 +368,13 @@ def main():
     if args.command == 'bump':
         version = bump(repo, args.version)
         if version is not None:
-            print(f'Bumped testing to {version}')
+            print(version)
     elif args.command == 'verify-promotion':
         if os.environ.get('GITHUB_EVENT_NAME') != 'push' or os.environ.get('GITHUB_REF') != 'refs/heads/main':
             parser.error('Promotion verification requires the main push event')
         version = verify_promotion(repo, args.before)
         if version is not None:
-            print(f'Bumped testing to {version}')
+            print(version)
     elif args.command == 'prepare':
         prepare(repo, args.version, args.state)
     else:
