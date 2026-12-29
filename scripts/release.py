@@ -152,7 +152,7 @@ def write_version(version):
 def require_testing_ci(repo, commit):
     runs = api(f'repos/{repo}/actions/workflows/test.yml/runs?'
                f'head_sha={commit}&branch=testing&per_page=10')['workflow_runs']
-    run = next((row for row in runs if row.get('event') in ('push', 'workflow_dispatch')), {})
+    run = next((row for row in runs if row.get('event') == 'workflow_dispatch'), {})
     if (run.get('head_sha') != commit or run.get('head_branch') != 'testing'
             or run.get('status') != 'completed' or run.get('conclusion') != 'success'
             or (run.get('head_repository') or {}).get('full_name', '').lower() != repo.lower()):
@@ -188,11 +188,6 @@ def push_testing(commit, release_commit):
         f'{release_commit}:{TESTING_REF}')
 
 
-def trigger_testing(repo, version):
-    api(f'repos/{repo}/actions/workflows/test.yml/dispatches', '--method', 'POST',
-        body={'ref': 'testing', 'inputs': {'version': version}})
-
-
 def bump(repo, version=None):
     commit = git('rev-parse', '--verify', 'HEAD^{commit}')
     current = release_version(ROOT)
@@ -208,7 +203,6 @@ def bump(repo, version=None):
             raise ValueError(f'Refusing to replace source version {current} with non-increasing {version}')
     release_commit = create_version_commit(commit, version)
     push_testing(commit, release_commit)
-    trigger_testing(repo, version)
     return version
 
 

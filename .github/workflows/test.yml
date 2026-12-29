@@ -1,8 +1,6 @@
 name: Cross-platform tests
 
 on:
-  push:
-    branches: [testing]
   workflow_dispatch:
     inputs:
       version:
