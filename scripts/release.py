@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from build_opk import release_version
+from build_opk import release_version, VERSION_RE
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_SUBJECT = re.compile(r'(feat|fix|perf)\((?:plugin|skill)\)!?:\s*(.+)')
@@ -37,7 +37,7 @@ def api(endpoint, *options, body=None, missing_ok=False):
         if missing_ok and '(HTTP 404)' in result.stderr:
             return None
         raise RuntimeError(result.stderr.strip() or 'GitHub API request failed')
-    return json.loads(result.stdout)
+    return json.loads(result.stdout) if result.stdout.strip() else None
 
 
 def git(*args, env=None, raw=False):
@@ -98,6 +98,18 @@ def stable_parts(version):
     return tuple(map(int, match.groups()))
 
 
+def version_key(version):
+    if type(version) is not str or len(version) > 48 or VERSION_RE.fullmatch(version) is None:
+        raise ValueError(f'Invalid release version {version!r}')
+    core, separator, prerelease = version[1:].partition('-')
+    parts = tuple(map(int, core.split('.')))
+    if not separator:
+        return parts, 1, ()
+    tokens = tuple((0, int(item)) if item.isdigit() else (1, item)
+                   for item in prerelease.split('.'))
+    return parts, 0, tokens
+
+
 def next_release_version(repo, commit):
     previous = previous_release(releases(repo))
     if previous is None:
@@ -127,7 +139,7 @@ def updated_version(relative, data, current, version):
 
 def write_version(version):
     current = release_version(ROOT)
-    if stable_parts(version) <= stable_parts(current):
+    if version_key(version) <= version_key(current):
         raise ValueError(f'Refusing to replace source version {current} with non-increasing {version}')
     changes = {relative: updated_version(relative, (ROOT / relative).read_bytes(), current, version)
                for relative in VERSION_FILES}
@@ -139,11 +151,10 @@ def write_version(version):
 
 def require_testing_ci(repo, commit):
     runs = api(f'repos/{repo}/actions/workflows/test.yml/runs?'
-               f'head_sha={commit}&branch=testing&event=push&per_page=1')['workflow_runs']
-    run = runs[0] if runs else {}
+               f'head_sha={commit}&branch=testing&per_page=10')['workflow_runs']
+    run = next((row for row in runs if row.get('event') in ('push', 'workflow_dispatch')), {})
     if (run.get('head_sha') != commit or run.get('head_branch') != 'testing'
-            or run.get('event') != 'push' or run.get('status') != 'completed'
-            or run.get('conclusion') != 'success'
+            or run.get('status') != 'completed' or run.get('conclusion') != 'success'
             or (run.get('head_repository') or {}).get('full_name', '').lower() != repo.lower()):
         raise ValueError(f'No successful testing workflow run for promoted SHA {commit}')
 
@@ -177,13 +188,27 @@ def push_testing(commit, release_commit):
         f'{release_commit}:{TESTING_REF}')
 
 
-def bump(repo):
+def trigger_testing(repo, version):
+    api(f'repos/{repo}/actions/workflows/test.yml/dispatches', '--method', 'POST',
+        body={'ref': 'testing', 'inputs': {'version': version}})
+
+
+def bump(repo, version=None):
     commit = git('rev-parse', '--verify', 'HEAD^{commit}')
-    version = next_release_version(repo, commit)
-    if version is None or stable_parts(version) <= stable_parts(release_version(ROOT)):
-        return None
+    current = release_version(ROOT)
+    if version is None:
+        version = next_release_version(repo, commit)
+        if version is None or version_key(version) <= version_key(current):
+            return None
+    else:
+        key = version_key(version)
+        if key == version_key(current):
+            return None
+        if key < version_key(current):
+            raise ValueError(f'Refusing to replace source version {current} with non-increasing {version}')
     release_commit = create_version_commit(commit, version)
     push_testing(commit, release_commit)
+    trigger_testing(repo, version)
     return version
 
 
@@ -208,16 +233,28 @@ def verify_promotion(repo, before):
     commit = git('rev-parse', '--verify', 'HEAD^{commit}')
     if re.fullmatch(r'[0-9a-f]{40}', before) is None or git('merge-base', before, commit) != before:
         raise ValueError('Automatic release requires a fast-forward of main')
-    version = next_release_version(repo, commit)
+    auto_error = None
+    try:
+        version = next_release_version(repo, commit)
+    except ValueError as error:
+        version, auto_error = None, error
+    current = release_version(ROOT)
+    if version == current:
+        tested = version_only_parent(commit, current) or commit
+        require_testing_ci(repo, tested)
+        return current
+    parent = version_only_parent(commit, current)
+    if parent is not None:
+        previous = previous_release(releases(repo))
+        if previous is not None and version_key(current) > version_key(previous['tag_name']):
+            require_testing_ci(repo, parent)
+            return current
+    if auto_error is not None:
+        raise auto_error
     if version is None:
         return None
-    current = release_version(ROOT)
-    if current != version:
-        raise ValueError(f'Main source version {current} must match candidate {version}; '
-                         'bump on testing before promoting')
-    tested = version_only_parent(commit, version) or commit
-    require_testing_ci(repo, tested)
-    return version
+    raise ValueError(f'Main source version {current} must match candidate {version}; '
+                     'bump on testing before promoting')
 
 
 def check_tag(repo, version, commit):
@@ -298,11 +335,12 @@ def main():
     publishing.add_argument('--assets', type=Path, required=True)
     promotion = commands.add_parser('verify-promotion')
     promotion.add_argument('--before', required=True)
-    commands.add_parser('bump')
+    bumping = commands.add_parser('bump')
+    bumping.add_argument('--version')
     args = parser.parse_args()
     repo = os.environ['GITHUB_REPOSITORY']
     if args.command == 'bump':
-        version = bump(repo)
+        version = bump(repo, args.version)
         if version is not None:
             print(f'Bumped testing to {version}')
     elif args.command == 'verify-promotion':
@@ -310,7 +348,7 @@ def main():
             parser.error('Promotion verification requires the main push event')
         version = verify_promotion(repo, args.before)
         if version is not None:
-            print(version)
+            print(f'Bumped testing to {version}')
     elif args.command == 'prepare':
         prepare(repo, args.version, args.state)
     else:

@@ -133,26 +133,93 @@ class ReleaseTests(unittest.TestCase):
                     ValueError, 'manual release flow'):
                 release.next_release_version(REPO, COMMIT)
 
-    def test_testing_ci_must_be_successful_push_of_exact_commit(self):
+    def test_testing_ci_must_be_successful_push_or_dispatch_of_exact_commit(self):
         good = {'head_sha': COMMIT, 'head_branch': 'testing', 'event': 'push', 'status': 'completed',
                 'conclusion': 'success', 'head_repository': {'full_name': REPO}}
         with patch.object(release, 'api', return_value={'workflow_runs': [good]}) as api:
             release.require_testing_ci(REPO, COMMIT)
             api.assert_called_once_with(f'repos/{REPO}/actions/workflows/test.yml/runs?'
-                                        f'head_sha={COMMIT}&branch=testing&event=push&per_page=1')
-            for key, value in [('head_sha', 'b' * 40), ('head_branch', 'main'), ('event', 'workflow_dispatch'),
-                               ('status', 'in_progress'), ('conclusion', 'failure'), ('head_repository', None)]:
+                                        f'head_sha={COMMIT}&branch=testing&per_page=10')
+            for event in ('push', 'workflow_dispatch'):
+                api.return_value = {'workflow_runs': [dict(good, event=event)]}
+                release.require_testing_ci(REPO, COMMIT)
+            api.return_value = {'workflow_runs': [dict(good, event='pull_request'), dict(good, event='workflow_dispatch')]}
+            release.require_testing_ci(REPO, COMMIT)
+            for key, value in [('head_sha', 'b' * 40), ('head_branch', 'main'), ('status', 'in_progress'),
+                               ('conclusion', 'failure'), ('head_repository', None)]:
                 with self.subTest(key=key):
                     api.return_value = {'workflow_runs': [dict(good, **{key: value}), good]}
                     with self.assertRaisesRegex(ValueError, COMMIT):
                         release.require_testing_ci(REPO, COMMIT)
 
+    def test_trigger_testing_dispatches_workflow_with_requested_version(self):
+        with patch.object(release, 'api') as api:
+            release.trigger_testing(REPO, 'v0.9.0-beta.1')
+            api.assert_called_once_with(
+                f'repos/{REPO}/actions/workflows/test.yml/dispatches', '--method', 'POST',
+                body={'ref': 'testing', 'inputs': {'version': 'v0.9.0-beta.1'}})
+
+    def test_version_key_orders_stable_and_prerelease_versions(self):
+        ordered = ['v0.8.0', 'v0.9.0-alpha', 'v0.9.0-alpha.1', 'v0.9.0-beta.1', 'v0.9.0']
+        keys = [release.version_key(version) for version in ordered]
+        self.assertEqual(sorted(keys), keys)
+        self.assertEqual(len(set(keys)), len(keys))
+        for invalid in ('0.9.0', 'V0.9.0', 'v01.2.3', 'v1.2.3-', 'v1.2.3.4'):
+            with self.assertRaises(ValueError):
+                release.version_key(invalid)
+
+    def test_manual_bump_uses_explicit_version_and_keeps_same_version_as_noop(self):
+        with patch.object(release, 'git', return_value=COMMIT), patch.object(
+                release, 'release_version', return_value='v0.8.0'), patch.object(
+                release, 'next_release_version') as auto, patch.object(
+                release, 'create_version_commit', return_value='c' * 40) as create, patch.object(
+                release, 'push_testing') as push, patch.object(release, 'trigger_testing') as trigger:
+            self.assertEqual(release.bump(REPO, 'v0.9.0-beta.1'), 'v0.9.0-beta.1')
+            auto.assert_not_called()
+            create.assert_called_once_with(COMMIT, 'v0.9.0-beta.1')
+            push.assert_called_once_with(COMMIT, 'c' * 40)
+            trigger.assert_called_once_with(REPO, 'v0.9.0-beta.1')
+            create.reset_mock(); push.reset_mock(); trigger.reset_mock()
+            self.assertIsNone(release.bump(REPO, 'v0.8.0'))
+            create.assert_not_called(); push.assert_not_called(); trigger.assert_not_called()
+            with self.assertRaisesRegex(ValueError, 'non-increasing'):
+                release.bump(REPO, 'v0.7.9')
+            with self.assertRaisesRegex(ValueError, 'Invalid release version'):
+                release.bump(REPO, '0.9.0')
+            create.assert_not_called(); push.assert_not_called(); trigger.assert_not_called()
+            create.reset_mock(); push.reset_mock(); trigger.reset_mock()
+            auto.return_value = 'v0.9.0'
+            self.assertEqual(release.bump(REPO), 'v0.9.0')
+            auto.assert_called_once_with(REPO, COMMIT)
+            create.assert_called_once_with(COMMIT, 'v0.9.0')
+            push.assert_called_once_with(COMMIT, 'c' * 40)
+            trigger.assert_called_once_with(REPO, 'v0.9.0')
+            create.reset_mock(); push.reset_mock(); trigger.reset_mock()
+            auto.reset_mock()
+            auto.return_value = 'v0.8.0'
+            self.assertIsNone(release.bump(REPO))
+            create.assert_not_called(); push.assert_not_called(); trigger.assert_not_called()
+
+    def test_promotion_accepts_manual_non_auto_version_child(self):
+        before = 'b' * 40
+        with patch.object(release, 'git', side_effect=[COMMIT, before]), patch.object(
+                release, 'next_release_version', side_effect=ValueError('manual flow')), patch.object(
+                release, 'release_version', return_value='v0.9.0-rc.1'), patch.object(
+                release, 'version_only_parent', return_value=COMMIT), patch.object(
+                release, 'releases', return_value=[row('v0.8.0')]), patch.object(
+                release, 'require_testing_ci') as ci:
+            self.assertEqual(release.verify_promotion(REPO, before), 'v0.9.0-rc.1')
+            ci.assert_called_once_with(REPO, COMMIT)
+
     def test_promotion_verifies_candidate_and_requires_matching_bumped_version(self):
         before = 'b' * 40
         with patch.object(release, 'git', side_effect=[COMMIT, before]) as git, patch.object(
                 release, 'next_release_version', return_value=None) as next_version, patch.object(
+                release, 'release_version', return_value='v0.1.0'), patch.object(
+                release, 'version_only_parent', return_value=None) as parent, patch.object(
                 release, 'require_testing_ci', side_effect=ValueError('no green CI')) as ci:
             self.assertIsNone(release.verify_promotion(REPO, before))
+            parent.assert_called_once_with(COMMIT, 'v0.1.0')
             ci.assert_not_called()
             git.side_effect = [COMMIT, 'c' * 40]
             next_version.return_value = 'v0.1.1'
@@ -164,7 +231,7 @@ class ReleaseTests(unittest.TestCase):
                         release, 'version_only_parent', return_value=None) as parent:
                     with self.assertRaisesRegex(ValueError, 'bump on testing'):
                         release.verify_promotion(REPO, before)
-                    parent.assert_not_called()
+                    parent.assert_called_once_with(COMMIT, current)
             ci.side_effect = None
             with patch.object(release, 'git', side_effect=[COMMIT, before]), patch.object(
                     release, 'release_version', return_value='v0.1.1'), patch.object(
@@ -198,7 +265,9 @@ class ReleaseTests(unittest.TestCase):
 
             for _ in range(2):
                 git('checkout', '--quiet', '--detach', commit)
-                self.assertEqual(release.bump(REPO), version)
+                with patch.object(release, 'trigger_testing') as trigger:
+                    self.assertEqual(release.bump(REPO), version)
+                    trigger.assert_called_once_with(REPO, version)
                 self.assertEqual(git('rev-parse', 'HEAD^'), commit)
                 self.assertEqual(git('status', '--porcelain'), '')
                 for relative, data in SOURCES.items():
@@ -208,13 +277,16 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(git('ls-remote', 'origin', release.TESTING_REF).split()[0], release_commit)
             self.assertEqual(release.version_only_parent(release_commit, version), commit)
 
-            with patch.object(release, 'release_version', return_value='v0.1.1'):
+            with patch.object(release, 'release_version', return_value='v0.1.1'), patch.object(
+                    release, 'trigger_testing'):
                 git('checkout', '--quiet', '--detach', release_commit)
                 self.assertEqual(release.verify_promotion(REPO, before), version)
             ci.assert_called_once_with(REPO, commit)
 
             git('checkout', '--quiet', '--detach', release_commit)
-            self.assertIsNone(release.bump(REPO))  # 已到候选版本，不重复升版。
+            with patch.object(release, 'trigger_testing') as trigger:
+                self.assertIsNone(release.bump(REPO))  # 已到候选版本，不重复升版。
+                trigger.assert_not_called()
 
             manifest = release.ROOT / 'OlivOSCockpit' / 'app.json'
             manifest.write_bytes(manifest.read_bytes().replace(b'"svn": 2', b'"svn": 3'))
@@ -237,8 +309,10 @@ class ReleaseTests(unittest.TestCase):
             git('push', '--quiet', '--force', 'origin', f'{older}:{release.TESTING_REF}')
             git('checkout', '--quiet', '--detach', commit)
             git('reset', '--quiet', '--soft', commit)
-            with self.assertRaisesRegex(ValueError, 'testing moved'):
-                release.bump(REPO)
+            with patch.object(release, 'trigger_testing') as trigger:
+                with self.assertRaisesRegex(ValueError, 'testing moved'):
+                    release.bump(REPO)
+                trigger.assert_not_called()
             with patch.object(release, 'git', side_effect=lambda *args, **kw: (
                     f'{commit}\t{release.TESTING_REF}' if 'ls-remote' in args else git(*args, **kw))):
                 with self.assertRaises(subprocess.CalledProcessError):

@@ -847,7 +847,7 @@ gh api "repos/OlivOS-Team/OlivOS/commits/$upstream_tag" --jq '{sha, html_url}'
 python -m unittest discover -s tests -p 'test_service_core.py'
 ```
 
-全量验证由 CI 承担：`.github/workflows/test.yml` 只在 push 到永久分支 `testing` 时运行完整测试、临时目录 Full/Lite/skill 构建及 Lite 剔除核对，矩阵为 Linux x64/ARM64、Windows x86/x64/ARM64 与 macOS x64/ARM64 七个平台。工作流只读仓库，不发布归档；七平台测试通过后，`testing` 上的 bump job 在需要时自动提交仅含版本字段的 `chore(release)` 子提交并推回 `testing`（由 `GITHUB_TOKEN` 推送，不再重复触发测试）；CI 通过结果不替代真实 OlivOS 宿主、目标发行包或容器验收。自动发布复用已在 `testing` 通过的 commit 的 CI 结果，不在 `main` 重跑测试，也不再在 `main` 生成版本提交（见 §8.5）。
+全量验证由 CI 承担：`.github/workflows/test.yml` 在每次 push 到永久分支 `testing` 时主动运行，也可通过 `workflow_dispatch` 手动触发，运行完整测试、临时目录 Full/Lite/skill 构建及 Lite 剔除核对，矩阵为 Linux x64/ARM64、Windows x86/x64/ARM64 与 macOS x64/ARM64 七个平台。手动触发可传入最终版本号（`vX.Y.Z` 或预发布版本），留空则沿用自动算号规则；仅 `refs/heads/testing` 上的 bump job 执行版本提交。工作流只读仓库，不发布归档；七平台测试通过后，`testing` 上的 bump job 在需要时提交仅含版本字段的 `chore(release)` 子提交并推回 `testing`，随后主动 `workflow_dispatch` 触发该版本提交的测试（`GITHUB_TOKEN` 推送本身不触发 push 事件）；CI 通过结果不替代真实 OlivOS 宿主、目标发行包或容器验收。自动发布复用已在 `testing` 通过的 commit 的 CI 结果，不在 `main` 重跑测试，也不再在 `main` 生成版本提交（见 §8.5）。
 
 手动合入 main：把 `testing` 上已通过 CI 的同一 commit 用 fast-forward（`--ff-only`）推进到 main，不 squash；若 main 与 `testing` 已分叉，先把 main 合入 `testing` 并等 CI 重新通过，再推进该新 SHA。`testing` 为永久分支，不删除。
 
@@ -868,8 +868,8 @@ handler（模块内，含权限/只读元数据）→ ToolSpec（schema、requir
 ### 8.5 自动发布与版本同步
 
 1. **版本规则。** 自动算号取最近仍公开的 Release 为基线，且该版须为正式 `vX.Y.Z`。用 `feat(plugin)` 或 `feat(skill)` 标记功能增删，升 `Y` 并重置 `Z`；没有功能增删但有 `fix(plugin)` 或 `fix(skill)` 时升 `Z`；仅 `perf` 或内部维护不产生候选版本，不发布。确需升 `X` 时在 `testing` 上使用非合并的 `chore(release)!: <标题>` 提交，升 `X` 并重置 `Y` 和 `Z`；该提交不进发布说明，普通 `feat!` 不升主版本。插件整数 `svn` 与宿主 `compatible_svn` 均独立于发布版本。
-2. **testing 自动升版，main 只发版。** `testing` push 经七平台 CI 全部通过后，bump job 按规则算号；有候选版本且高于源码当前版本时，生成仅更新 `app.json`、`contracts.VERSION` 和 skill `metadata.version` 的 `chore(release): vX.Y.Z` 子提交，以受租约保护的 fast-forward 推回 `testing`（`testing` 已移动则拒绝）。该推送由 `GITHUB_TOKEN` 发出，不再次触发测试。无候选版本或已升到候选版本时跳过。
-3. **手动快进，自动发布。** 按 §8.2 把 `testing` 上已通过 CI 的同一 SHA 快进推到 `main`（通常是版本子提交本身，或无需升版的普通提交）。`release.yml` 只核验，不再修改版本号或写回分支：确认 fast-forward、存在候选版本、源码版本已等于候选版本、且对应测试通过的提交有 `test.yml` 成功记录（版本子提交则校验其唯一父提交为仅含版本字段的合法子提交并核验父提交的 CI）；无候选版本则跳过。核验通过后直接为该 commit 预留草稿、构建并发布；`main` 已推进到其他提交时停止，不覆盖。
+2. **testing 测试与手动版本，main 只发版。** 每次向 GitHub `testing` 推送都会由 `test.yml` 主动触发七平台 CI；也可在 **Actions → Cross-platform tests → Run workflow** 手动触发并提供可选 `version` 输入。输入非空时按该版本号作为最终版本（须为合法且高于源码当前版本的 `vX.Y.Z` 或预发布版本，与当前版本相同则跳过），留空则沿用上述自动算号规则。七平台 CI 全部通过后，位于 `testing` 的 bump job 才生成仅更新 `app.json`、`contracts.VERSION` 和 skill `metadata.version` 的 `chore(release): vX.Y.Z` 子提交，以受租约保护的 fast-forward 推回 `testing`（`testing` 已移动则拒绝），并主动调用 `workflow_dispatch` 触发新版本提交的全量测试；无候选版本、已到候选版本或手动版本与当前一致时跳过。
+3. **手动快进，自动发布。** 按 §8.2 把 `testing` 上已通过 CI 的同一 SHA 快进推到 `main`（通常是版本子提交本身，或无需升版的普通提交）。`release.yml` 只核验，不再修改版本号或写回分支：确认 fast-forward、存在候选版本或合法的手动版本子提交、源码版本匹配、且对应测试通过的提交有 `test.yml` 成功记录（版本子提交则校验其唯一父提交为仅含版本字段的合法子提交并核验父提交的 CI；手动版本须高于上一个公开 Release）；无候选版本则跳过。核验通过后直接为该 commit 预留草稿、构建并发布；`main` 已推进到其他提交时停止，不覆盖。
 4. **手动恢复入口。** 首版、预发布（源码或基线为预发布版）或需人工恢复时，使用 **Actions → Release → Run workflow** 选择 `main`。手动入口不算号、不写回分支，有独立全量测试预检，按已经写入源码的版本发布。
 
 发布只附 `scripts/build_opk.py` 生成的 Full OPK、Lite OPK 和完整 skill ZIP。构建输出用临时目录，不提交归档、dist 或缓存，不捆绑宿主或其他插件。根 `LICENSE` 为 `AGPL-3.0-or-later` 完整许可证文本，三份归档必须携带同一副本。README 首次提及 OlivOS 时链接上游以声明来源；第三方项目及素材仍遵循各自许可。

@@ -3,12 +3,19 @@ name: Cross-platform tests
 on:
   push:
     branches: [testing]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Final release version (vX.Y.Z or vX.Y.Z-prerelease); leave empty for automatic rules
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: test-${{ github.workflow }}-${{ github.ref }}
+  group: test-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -116,10 +123,11 @@ jobs:
 
   bump:
     needs: test
-    if: github.event.deleted != true
+    if: github.event.deleted != true && github.ref == 'refs/heads/testing'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -132,4 +140,11 @@ jobs:
       - name: Bump release version on testing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python scripts/release.py bump
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$VERSION_INPUT" ]]; then
+            python scripts/release.py bump --version "$VERSION_INPUT"
+          else
+            python scripts/release.py bump
+          fi
